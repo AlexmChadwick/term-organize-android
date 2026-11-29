@@ -24,7 +24,7 @@ Fall 2026 (`assets/catalog/term-202710.json.gz`) and Spring 2027 (`assets/catalo
 
 **Course page.** Title, credits, NUpath, description, prerequisite and corequisite trees, "prerequisite for", and sections (`ui/Screens.kt`). Refresh seats from Banner, or ask which older terms offered the course (`ui/AppModel.kt`). A CPS-only section, or a course whose loaded sections are CPS-only, shows "Restricted to CPS (College of Professional Studies) students". A mix shows "Some sections are CPS only" (`core/model/SectionRestriction.kt`, `ui/Screens.kt`).
 
-**Seats.** A section with a waitlist queue is not open, even when Banner still reports seats remaining. Freed seats are treated as going to the waitlist first (`core/model/Models.kt`). The section line shows Open, Waitlist, or Full, the seat count, and "Waitlist 7/10" (or "Waitlist 7" when the capacity is unknown). When a queued section still has seats listed, the status word is omitted because the waitlist line already says so (`ui/Screens.kt`).
+**Seats.** A section with a waitlist queue is not open, even when Banner still reports seats remaining. Freed seats are treated as going to the waitlist first, so `openSeats` is 0 while `waitlistCount` is above 0 (`core/model/Models.kt`). The section line shows "Full", "N of M open", or "N open" when capacity is unknown, then "Waitlist 7/10" when waitlist capacity is above 0, or "Waitlist 7" when there is a queue and capacity is unknown, joined with a comma (`ui/Screens.kt`, `SectionSeatsText`). TalkBack gets one merged description that includes the waitlist numbers (`seatsSpokenLabel`).
 
 **Schedule.** Named plans for the open term, a week grid, and online or TBA sections listed under the grid (`ui/Screens.kt`). Overlapping meetings get a conflict dot and an error-colored border. The spoken description of that block says it conflicts with another class (`logic/schedule/CalendarEvent.kt`, `logic/schedule/CalendarLayout.kt`, `ui/Screens.kt`). A variable-credit row has a stepper. The choice is a whole number inside Banner's low and high (`core/model/VariableCredits.kt`, `ui/Screens.kt`).
 
@@ -76,11 +76,12 @@ export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # your JDK 17 path
 # local.properties, if the SDK is not already on ANDROID_HOME
 echo "sdk.dir=$HOME/android-sdk" > local.properties
 
-./gradlew :app:testDebugUnitTest
+./gradlew test                     # JUnit + Robolectric
+./gradlew :app:lint
 ./gradlew assemble
 ```
 
-`:app:testDebugUnitTest` runs the unit tests (JUnit and Robolectric). That is the test task CI runs. `./gradlew test` also runs `:app:testReleaseUnitTest`. Those release unit tests fail: Compose UI tests need `androidx.compose.ui:ui-test-manifest`, and that dependency is `debugImplementation` only (`app/build.gradle.kts`), so Robolectric cannot resolve the launcher activity in the release variant.
+`./gradlew test` runs the debug unit-test variant. Release unit tests are not registered: Compose hosts need `ui-test-manifest`, and that dependency stays on `debugImplementation` so the test activity is not in the release APK (`app/build.gradle.kts`). `:app:testDebugUnitTest` runs the same suite.
 
 `assemble` writes:
 
@@ -91,7 +92,7 @@ With no `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS
 
 Copy the debug APK to the phone. In Settings, Apps, Special app access, Install unknown apps, allow the file manager. Open the APK and install it. Android Studio can also run the `app` configuration.
 
-CI runs `./gradlew :app:testDebugUnitTest :app:lint :app:assembleDebug`. The same lint task locally is `./gradlew :app:lint`.
+GitHub Actions (`.github/workflows/ci.yml`) runs `./gradlew test`, lint, and `assembleDebug` on Ubuntu with JDK 17, and uploads the debug APK. The same lint task locally is `./gradlew :app:lint`.
 
 Unit tests read the bundled catalogs because the test source set includes `src/main/assets` (`app/build.gradle.kts`). The loader accepts `catalog/term-<code>.json.gz` or `catalog/term-<code>.json`, and decompresses gzip bytes (`ui/AppModel.kt`).
 
