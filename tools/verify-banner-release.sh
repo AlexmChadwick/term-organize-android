@@ -29,15 +29,19 @@ if [ "$code" != "$expected" ]; then
   echo 'Release BannerComposition.kt is not the fixed provider' >&2
   exit 1
 fi
-# Inspect every Banner client/provider/composition class, including companions, lambdas and synthetic accessors.
+# Inspect every class under the banner package, including companions, lambdas and synthetic accessors.
 # They must be immutable: no set* method and no non-final static field, whatever the name.
-all=$(find "$banner" \( -name 'BannerClient*.class' -o -name 'BannerProvider*.class' -o -name 'BannerComposition*.class' \))
+# Only the private parser node's Kotlin `var isAnd` (BannerParsers$ConditionNode.setAnd) is allowed.
+all=$(find "$banner" -name '*.class')
 if [ -z "$all" ]; then
-  echo 'No release banner composition classes found' >&2
+  echo 'No release banner classes found' >&2
   exit 1
 fi
 while IFS= read -r class; do
   members=$("$javap" -p "$class")
+  if [ "$(basename "$class")" = 'BannerParsers$ConditionNode.class' ]; then
+    members=$(grep -vE '[[:space:]]setAnd\(boolean\);' <<< "$members" || true)
+  fi
   if grep -E '[[:space:]]set[A-Za-z0-9_$]*\(' <<< "$members"; then
     echo "Release exposes a setter in $class" >&2
     exit 1
