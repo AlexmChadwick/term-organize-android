@@ -62,7 +62,7 @@ jobs:
               test -z "$(ip route show)"
               test -z "$(ip -6 route show default)"
               exec setpriv --reuid="$1" --regid="$2" --init-groups \
-                ./gradlew --offline --no-daemon :app:testDebugUnitTest --stacktrace
+                ./gradlew --offline --no-daemon test --stacktrace
             ' _ "$(id -u)" "$(id -g)"
 
       - name: Upload debug APK
