@@ -3,13 +3,14 @@
 
 package app.termorganize
 
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -48,6 +49,10 @@ class ScheduleRootTest {
 
     private fun hasNode(matcher: SemanticsMatcher) = rule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
 
+    /** The bottom bar or rail item for a tab: matched by label and Role.Tab, so a page heading with the same text never matches. */
+    private fun navItem(label: String) =
+        rule.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+
     private fun openSchedule() {
         rule.waitUntil(timeoutMillis = 90_000) { hasNode(hasText("Search the catalog")) && !hasNode(hasText("\u2014")) }
         model = ViewModelProvider(rule.activity)[AppModel::class.java]
@@ -71,9 +76,12 @@ class ScheduleRootTest {
         val shown = options()
         rule.onNodeWithTag("untimed-row").performScrollTo().performClick()
         rule.waitUntil(timeoutMillis = 10_000) { hasNode(hasTestTag("back")) }
+        navItem("Schedule").assertIsSelected()
+        navItem("Search").assertIsNotSelected()
         rule.onNodeWithTag("back").performClick()
         rule.waitUntil(timeoutMillis = 10_000) { hasNode(hasText("Generate schedules")) }
-        rule.onNode(hasText("Schedule") and isSelected()).assertIsSelected()
+        navItem("Schedule").assertIsSelected()
+        navItem("Search").assertIsNotSelected()
         rule.onNode(hasText("Schedule") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Kept draft").assertExists()
         assertEquals(shown, options())
