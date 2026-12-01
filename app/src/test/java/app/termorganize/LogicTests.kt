@@ -644,6 +644,8 @@ class LogicTests {
         assertTrue(rawEmailViolations(prose("Ask example dot com")).isNotEmpty())
         assertTrue(rawEmailViolations(prose("Ask x\\u00A0at\\u00A0example.com")).isNotEmpty())
         assertTrue(rawEmailViolations(prose("Ask x\\u202Fat\\u202Fexample.com")).isNotEmpty())
+        assertTrue(rawEmailViolations(prose("Ask x\\u2009at\\u2009example.com")).isNotEmpty())
+        assertTrue(rawEmailViolations(prose("Ask name\\u2009at\\u2009domain\\u2009dot\\u2009edu")).isNotEmpty())
         assertTrue(rawEmailViolations(prose("Ask name\\u00A0at\\u00A0domain\\u00A0dot\\u00A0edu")).isNotEmpty())
         assertTrue(rawEmailViolations(prose("Ask name\\u202Fat\\u202Fdomain\\u202Fdot\\u202Fedu")).isNotEmpty())
         assertTrue(rawEmailViolations(prose("Ask x\\u00A0at\\u00A0ab\\u00A0dot\\u00A0c")).isNotEmpty())
@@ -732,9 +734,10 @@ class LogicTests {
             }
         }
 
-        /** U+00A0 and U+202F are spaces for the word patterns, and stay glued for the address-token scan. */
+        /** Every Unicode space separator (U+00A0, U+2009, U+202F and the rest) is a space for the word patterns, and stays glued for the address-token scan. */
         private fun normalizeWordSpaces(value: String): String =
-            if ('\u00A0' !in value && '\u202F' !in value) value else value.replace('\u00A0', ' ').replace('\u202F', ' ')
+            if (value.none { it != ' ' && Character.isSpaceChar(it) }) value
+            else value.map { if (Character.isSpaceChar(it)) ' ' else it }.joinToString("")
 
         private fun hasEdgeWhitespace(value: String): Boolean =
             value.isNotEmpty() && (value.first().isWhitespace() || value.last().isWhitespace() || value.first() == '\u00A0' || value.last() == '\u00A0')
@@ -758,7 +761,7 @@ class LogicTests {
          * Email fields must hold whole allowed candidates with no surrounding whitespace. Every other string is
          * decoded, de-obfuscated and split on ASCII whitespace; each token that holds an `@` after NFKC (which also
          * exposes fullwidth forms) must itself be a whole allowed candidate after at most one sentence period.
-         * U+00A0 and U+202F become plain spaces before the word patterns run. The un-normalized text is still
+         * Unicode space separators become plain spaces before the word patterns run. The un-normalized text is still
          * scanned, so an address glued to one of those spaces stays a violation.
          */
         fun rawEmailViolations(text: String): List<String> {
