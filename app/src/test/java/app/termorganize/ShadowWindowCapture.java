@@ -9,8 +9,8 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 
 /**
- * Compose 1.9 captureToImage waits on the calling thread for a redraw. On Robolectric that wait
- * never finishes, so this shadow skips it and lets PixelCopy read the frame setContent already drew.
+ * Targets Compose 1.9 (compose-bom 2025.08.01). captureToImage waits on the calling thread for a redraw.
+ * On Robolectric that wait never finishes, so this shadow skips it and lets PixelCopy read the frame setContent already drew.
  */
 @Implements(className = "androidx.compose.ui.test.android.WindowCapture_androidKt", isInAndroidSdk = false)
 public class ShadowWindowCapture {
