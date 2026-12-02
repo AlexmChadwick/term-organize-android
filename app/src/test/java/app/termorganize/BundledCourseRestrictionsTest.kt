@@ -3,22 +3,16 @@
 
 package app.termorganize
 
-import android.content.Context
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
-import androidx.test.core.app.ApplicationProvider
 import app.termorganize.core.banner.BannerParsers
 import app.termorganize.core.banner.FakeBannerClient
 import app.termorganize.core.banner.FakeBannerRule
-import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseInfo
 import app.termorganize.core.model.CourseKey
-import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.RestrictionKind
 import app.termorganize.core.model.SectionRestriction
-import app.termorganize.core.model.Term
-import app.termorganize.core.model.TermCatalog
 import app.termorganize.data.CatalogStore
 import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
@@ -26,9 +20,7 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
-import org.junit.rules.TestRule
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
@@ -38,35 +30,14 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class BundledCourseRestrictionsTest {
-    private val term = Term("202730", "Fixture term")
-    private val course = Course("ITC", "1000", "Fixture course", detailsLoaded = true)
-    private val unknown = CourseSection(
-        crn = "30001", subject = course.subject, number = course.number, title = course.title,
-    )
-    private val open = unknown.copy(crn = "30002", restrictions = emptyList())
+    private val term = "202730"
+    private val key = CourseKey("ITC", "1000")
+    private val cpsCrn = "34087"
+    private val siblingCrn = "36864"
     private val cps = listOf(SectionRestriction(RestrictionKind.MUST, "Levels", listOf("CPS - Undergraduate Semester (UC)")))
     private val detailsCalls = AtomicInteger()
-    private val restrictionCalls = CopyOnWriteArrayList<Pair<String, List<String>>>()
-    private lateinit var store: CatalogStore
+    private val restrictionCalls = CopyOnWriteArrayList<Pair<String, Set<String>>>()
     private val compose = createAndroidComposeRule<MainActivity>()
-
-    private val seedCatalog = TestRule { base, _ ->
-        object : Statement() {
-            override fun evaluate() {
-                val context = ApplicationProvider.getApplicationContext<Context>()
-                store = CatalogStore(File(context.filesDir, "catalogs"))
-                store.save(
-                    TermCatalog(
-                        term = term,
-                        sectionsUpdatedAt = 4_000_000_000.0,
-                        courses = listOf(course),
-                        sections = listOf(unknown, open),
-                    ),
-                )
-                base.evaluate()
-            }
-        }
-    }
 
     private val banner = FakeBannerRule {
         object : FakeBannerClient() {
@@ -80,29 +51,52 @@ class BundledCourseRestrictionsTest {
             }
 
             override suspend fun fetchRestrictions(term: String, crns: List<String>): Map<String, List<SectionRestriction>> {
-                restrictionCalls += term to crns
-                return mapOf(unknown.crn to cps)
+                restrictionCalls += term to crns.toSet()
+                return when (restrictionCalls.size) {
+                    1 -> mapOf(cpsCrn to cps)
+                    else -> mapOf(siblingCrn to emptyList())
+                }
             }
         }
     }
 
     @get:Rule
-    val launch = RuleChain.outerRule(seedCatalog).around(banner).around(compose)
+    val launch = RuleChain.outerRule(banner).around(compose)
 
     @Test
     fun openingCourseWithLoadedDetailsFetchesAndCachesOnlyUnknownRestrictions() {
         val model = compose.runOnIdle { ViewModelProvider(compose.activity)[AppModel::class.java] }
-        compose.waitUntil(60_000) { model.index.value?.course(course.key)?.detailsLoaded == true }
-        compose.runOnIdle {
-            assertNull(model.index.value?.section(unknown.crn)?.restrictions)
-            model.ensureCourseDetails(course.key)
+        compose.waitUntil(timeoutMillis = 60_000) {
+            compose.runOnIdle { model.index.value != null || model.error.value != null }
         }
-        compose.waitUntil(60_000) { model.index.value?.section(unknown.crn)?.restrictions == cps }
+        assertNull(model.status.value, model.error.value)
+        assertEquals(term, model.index.value?.term?.code)
+        assertEquals(true, model.index.value?.course(key)?.detailsLoaded)
+        assertNull(model.index.value?.section(cpsCrn)?.restrictions)
+        assertNull(model.index.value?.section(siblingCrn)?.restrictions)
 
-        assertEquals(listOf(term.code to listOf(unknown.crn)), restrictionCalls.toList())
+        compose.runOnIdle { model.ensureCourseDetails(key) }
+        compose.waitUntil(timeoutMillis = 60_000) {
+            compose.runOnIdle { model.index.value?.section(cpsCrn)?.restrictions == cps }
+        }
+        assertEquals(CpsRestriction.SOME_NOTE, CpsRestriction.courseNote(model.index.value!!.sections(key)))
+        assertNull(model.index.value?.section(siblingCrn)?.restrictions)
+
+        compose.runOnIdle { model.ensureCourseDetails(key) }
+        compose.waitUntil(timeoutMillis = 60_000) {
+            compose.runOnIdle {
+                model.index.value?.section(siblingCrn)?.restrictions == emptyList<SectionRestriction>()
+            }
+        }
+        assertEquals(
+            listOf(term to setOf(cpsCrn, siblingCrn), term to setOf(siblingCrn)),
+            restrictionCalls.toList(),
+        )
         assertEquals(0, detailsCalls.get())
-        assertEquals(open, model.index.value?.section(open.crn))
-        assertEquals(CpsRestriction.SOME_NOTE, CpsRestriction.courseNote(model.index.value!!.sections(course.key)))
-        assertEquals(cps, store.load(term.code)?.sections?.single { it.crn == unknown.crn }?.restrictions)
+        assertEquals(CpsRestriction.SOME_NOTE, CpsRestriction.courseNote(model.index.value!!.sections(key)))
+        val store = CatalogStore(File(compose.activity.application.filesDir, "catalogs"))
+        val saved = store.load(term)?.sections.orEmpty().associateBy { it.crn }
+        assertEquals(cps, saved[cpsCrn]?.restrictions)
+        assertEquals(emptyList<SectionRestriction>(), saved[siblingCrn]?.restrictions)
     }
 }
