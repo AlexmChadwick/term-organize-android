@@ -35,14 +35,11 @@ object CpsRestriction {
         return false
     }
 
-    /**
-     * Course caption from the sections whose restrictions are loaded.
-     * Unknown sections add nothing. All known CPS-only sections use [SECTION_NOTE]. A mix uses [SOME_NOTE].
-     */
+    /** The full caption requires every section to be known CPS-only. */
     fun courseNote(sections: List<CourseSection>): String? {
-        val known = sections.mapNotNull { it.cpsOnly }
-        if (known.isEmpty() || known.none { it }) return null
-        return if (known.all { it }) SECTION_NOTE else SOME_NOTE
+        val statuses = sections.map { it.cpsOnly }
+        if (statuses.none { it == true }) return null
+        return if (statuses.all { it == true }) SECTION_NOTE else SOME_NOTE
     }
 
     fun apply(sections: List<CourseSection>, found: Map<String, List<SectionRestriction>>): List<CourseSection> =

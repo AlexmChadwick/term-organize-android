@@ -138,6 +138,8 @@ class AppModel internal constructor(
     private val _olderNote = MutableStateFlow<String?>(null)
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
     private val courseInfoLock = Mutex()
+    private val courseDetailsWrites = Mutex()
+    private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
     private val courseInfos by lazy {
         CourseInfoStore(
             CourseInfoRepository(BannerCourseInfoFetcher(banner), offeringDirectory),
@@ -895,42 +897,58 @@ class AppModel internal constructor(
     fun ensureCourseDetails(key: CourseKey) {
         val open = _index.value ?: return
         val course = open.course(key) ?: return
-        if (course.detailsLoaded) return
         val term = open.term.code
+        val missing = open.sections(key).filter { it.restrictions == null }.map { it.crn }
+        if (course.detailsLoaded && missing.isEmpty()) return
+        val request = term to key
+        if (!loadingCourseDetails.add(request)) return
         viewModelScope.launch {
-            val info = runCatching {
-                withContext(Dispatchers.IO) {
-                    banner.shared { client ->
-                        client.fetchCourseInfo(key, term) {
-                            BannerParsers.SubjectLookup(client.fetchSubjects(term))
+            try {
+                val info = if (course.detailsLoaded) null else runCatching {
+                    withContext(Dispatchers.IO) {
+                        banner.shared { client ->
+                            client.fetchCourseInfo(key, term) {
+                                BannerParsers.SubjectLookup(client.fetchSubjects(term))
+                            }
                         }
                     }
+                }.getOrNull()
+                val found = if (missing.isEmpty()) emptyMap() else runCatching {
+                    withContext(Dispatchers.IO) { banner.shared { it.fetchRestrictions(term, missing) } }
+                }.getOrDefault(emptyMap())
+                courseDetailsWrites.withLock {
+                    val current = _index.value ?: return@withLock
+                    if (current.term.code != term) return@withLock
+                    val existing = current.course(key) ?: return@withLock
+                    val updated = if (info == null || existing.detailsLoaded) null else existing.copy(
+                        title = info.title.ifBlank { existing.title },
+                        description = info.description.ifBlank { existing.description },
+                        minCredits = if (existing.isVariableCredit) existing.minCredits else info.minCredits ?: existing.minCredits,
+                        maxCredits = if (existing.isVariableCredit) existing.maxCredits else info.maxCredits ?: existing.maxCredits,
+                        prereqs = info.prerequisites ?: existing.prereqs,
+                        coreqs = info.corequisites ?: existing.coreqs,
+                        college = info.college ?: existing.college,
+                        department = info.department ?: existing.department,
+                        detailsLoaded = true,
+                    )
+                    val sections = current.sections(key)
+                    val enriched = CpsRestriction.apply(sections, found.filterKeys { crn ->
+                        current.section(crn)?.restrictions == null
+                    })
+                    if (updated == null && enriched == sections) return@withLock
+                    val next = current.catalog.copy(
+                        courses = if (updated == null) current.catalog.courses else {
+                            current.catalog.courses.map { if (it.key == key) updated else it }
+                        },
+                        sections = current.catalog.sections.filter { it.courseKey != key } + enriched,
+                    )
+                    val catalog = if (updated == null) next else next.recomputePostreqs()
+                    withContext(Dispatchers.IO) { catalogs.save(catalog) }
+                    if (_index.value === current) adopt(catalog)
                 }
-            }.getOrNull() ?: return@launch
-            val current = _index.value ?: return@launch
-            if (current.term.code != term) return@launch
-            val existing = current.course(key) ?: return@launch
-            if (existing.detailsLoaded) return@launch
-            val keepRange = existing.isVariableCredit
-            val updated = existing.copy(
-                title = info.title.ifBlank { existing.title },
-                description = info.description.ifBlank { existing.description },
-                minCredits = if (keepRange) existing.minCredits else info.minCredits ?: existing.minCredits,
-                maxCredits = if (keepRange) existing.maxCredits else info.maxCredits ?: existing.maxCredits,
-                creditHours = existing.creditHours,
-                prereqs = info.prerequisites ?: existing.prereqs,
-                coreqs = info.corequisites ?: existing.coreqs,
-                college = info.college ?: existing.college,
-                department = info.department ?: existing.department,
-                detailsLoaded = true,
-            )
-            val sections = withRestrictions(term, current.sections(key))
-            val next = current.catalog.copy(
-                courses = current.catalog.courses.map { if (it.key == key) updated else it },
-                sections = current.catalog.sections.filter { it.courseKey != key } + sections,
-            ).recomputePostreqs()
-            withContext(Dispatchers.IO) { catalogs.save(next) }
-            adopt(next)
+            } finally {
+                loadingCourseDetails.remove(request)
+            }
         }
     }
 
@@ -957,15 +975,6 @@ class AppModel internal constructor(
                 onDone(sections)
             }.onFailure { _error.value = it.message ?: "Couldn’t refresh seats" }
         }
-    }
-
-    private suspend fun withRestrictions(term: String, sections: List<CourseSection>): List<CourseSection> {
-        val missing = sections.filter { it.restrictions == null }.map { it.crn }
-        if (missing.isEmpty()) return sections
-        val found = runCatching {
-            withContext(Dispatchers.IO) { banner.shared { it.fetchRestrictions(term, missing) } }
-        }.getOrDefault(emptyMap())
-        return CpsRestriction.apply(sections, found)
     }
 
     fun exportUser(): Uri = writeShare("term-organize-data.json", UserJson.encode(_user.value).toByteArray(), "application/json")
