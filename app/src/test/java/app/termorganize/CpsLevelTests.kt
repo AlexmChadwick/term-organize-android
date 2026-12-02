@@ -66,10 +66,12 @@ class CpsLevelTests {
         val cps = section("34087", listOf(mustLevels("CPS - Undergraduate Semester (UC)")))
         val open = section("34629", listOf(mustLevels("Graduate", "Undergraduate")))
         val unknown = section("30000", null)
-        assertEquals(CpsRestriction.SECTION_NOTE, CpsRestriction.courseNote(listOf(cps, unknown)))
+        assertEquals(CpsRestriction.SECTION_NOTE, CpsRestriction.courseNote(listOf(cps, cps.copy(crn = "34088"))))
+        assertEquals(CpsRestriction.SOME_NOTE, CpsRestriction.courseNote(listOf(cps, unknown)))
         assertEquals(CpsRestriction.SOME_NOTE, CpsRestriction.courseNote(listOf(cps, open)))
         assertNull(CpsRestriction.courseNote(listOf(unknown, unknown)))
-        assertNull(CpsRestriction.courseNote(listOf(open)))
+        assertNull(CpsRestriction.courseNote(listOf(open, unknown)))
+        assertNull(CpsRestriction.courseNote(emptyList()))
         assertEquals(
             "Restricted to CPS (College of Professional Studies) students",
             CpsRestriction.SECTION_NOTE,
