@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
@@ -112,6 +113,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1177,7 +1179,10 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                         CreditStepper(chosen, low, high) { model.setScheduleCredits(plan.id, rowIndex, it) }
                     }
                 }
-                TextButton(onClick = { model.removeCourse(plan.id, course.key, course.crn) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    onClick = { model.removeCourse(plan.id, course.key, course.crn, rowIndex = rowIndex) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
             }
         }
         Text("Autofill", style = MaterialTheme.typography.titleMedium)
@@ -1512,10 +1517,9 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         )
         val duplicateCount = DegreePlanAnalysis.duplicateKeys(plan).size
         if (duplicateCount > 0) {
-            Text(
-                DegreePlanAnalysis.duplicateHeader(duplicateCount),
+            DuplicateWarningNote(
+                text = DegreePlanAnalysis.duplicateHeader(duplicateCount),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         ChipFlow {
@@ -1550,26 +1554,20 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         OutlinedTextField(credits, { credits = it }, label = { Text("Hours") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         val parsedKey = CourseKey.parse(code)
         val listedCourse = parsedKey?.let { index?.course(it) }
-        val seededCredits = VariableCredits.seed(listedCourse, credits.toDoubleOrNull() ?: 0.0)
+        val enteredCredits = credits.toDoubleOrNull() ?: 0.0
         val alreadyThere = parsedKey?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) }
         if (alreadyThere != null) {
-            Text(
-                alreadyThere,
+            DuplicateWarningNote(
+                text = alreadyThere,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         ChipFlow {
             Button(onClick = {
-                val course = DegreePlanCourse.of(
-                    parsedKey,
-                    title.ifBlank { parsedKey?.description ?: code },
-                    seededCredits.credits,
-                    code,
-                    creditLow = seededCredits.low,
-                    creditHigh = seededCredits.high,
+                model.addCompleted(
+                    plan.id,
+                    DegreePlanAnalysis.courseFromDraft(code, title, enteredCredits, listedCourse),
                 )
-                model.addCompleted(plan.id, course)
             }) { Text("Completed") }
             val next = DegreePlanAutofill.nextSemesters(plan, 1).firstOrNull()
             if (next != null) {
@@ -1579,14 +1577,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     model.addPlanned(
                         plan.id,
                         termId,
-                        DegreePlanCourse.of(
-                            parsedKey,
-                            title.ifBlank { parsedKey?.description ?: code },
-                            seededCredits.credits,
-                            code,
-                            creditLow = seededCredits.low,
-                            creditHigh = seededCredits.high,
-                        ),
+                        DegreePlanAnalysis.courseFromDraft(code, title, enteredCredits, listedCourse),
                     )
                 }) { Text("Next semester") }
             }
@@ -1704,38 +1695,68 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
 }
 
 @Composable
+private fun DuplicateWarningNote(text: String, style: TextStyle) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            Icons.Filled.ContentCopy,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.tertiary,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text,
+            style = style,
+            color = MaterialTheme.colorScheme.tertiary,
+        )
+    }
+}
+
+@Composable
 internal fun DegreeDuplicateRows(plan: DegreePlan) {
     val duplicateCount = DegreePlanAnalysis.duplicateKeys(plan).size
     val already = (plan.completed + plan.terms.flatMap { it.courses })
         .firstNotNullOfOrNull { course -> course.key?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) } }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (duplicateCount > 0) {
-            Text(
-                DegreePlanAnalysis.duplicateHeader(duplicateCount),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            DuplicateWarningNote(
+                text = DegreePlanAnalysis.duplicateHeader(duplicateCount),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        (plan.completed + plan.terms.flatMap { it.courses }).forEach { course ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    course.label.ifBlank { course.key?.description ?: "Course" },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (course.title.isNotBlank()) Text(course.title, style = MaterialTheme.typography.bodyLarge)
-                Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        plan.completed.forEach { course ->
+            DegreeDuplicateRowSummary(plan, course, termName = null)
+        }
+        plan.terms.forEach { term ->
+            term.courses.forEach { course ->
+                DegreeDuplicateRowSummary(plan, course, termName = term.shortName)
             }
         }
         Text("Add a course", style = MaterialTheme.typography.titleSmall)
         if (already != null) {
-            Text(
-                already,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            DuplicateWarningNote(
+                text = already,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+    }
+}
+
+@Composable
+private fun DegreeDuplicateRowSummary(plan: DegreePlan, course: DegreePlanCourse, termName: String?) {
+    val dupNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            DegreePlanAnalysis.courseCopyLabel(plan, course),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        if (course.title.isNotBlank()) Text(course.title, style = MaterialTheme.typography.bodyLarge)
+        Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (dupNote != null) DuplicateWarningNote(text = dupNote, style = MaterialTheme.typography.bodySmall)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -1783,11 +1804,34 @@ private fun CourseRow(
             courseInfo.equivalences,
         )
     } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
+    val termName = if (completed) null else plan.terms.getOrNull(termIndex)?.shortName
+    DegreeCourseRow(
+        plan = plan,
+        course = course,
+        index = index,
+        status = status,
+        termName = termName,
+        onSetCredits = { model.setDegreeCredits(plan.id, course.id, it) },
+        onRemove = { model.removeDegreeCourse(plan.id, course.id) },
+    )
+}
+
+@Composable
+internal fun DegreeCourseRow(
+    plan: DegreePlan,
+    course: DegreePlanCourse,
+    index: app.termorganize.logic.search.CatalogIndex? = null,
+    status: DegreePlanAnalysis.PrerequisiteStatus = DegreePlanAnalysis.PrerequisiteStatus.Met,
+    termName: String? = null,
+    onSetCredits: (Double) -> Unit = {},
+    onRemove: () -> Unit = {},
+) {
+    val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    course.label.ifBlank { course.key?.description ?: "Course" },
+                    DegreePlanAnalysis.courseCopyLabel(plan, course),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1800,7 +1844,7 @@ private fun CourseRow(
                 val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
                 val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
                 if (low != null && high != null && VariableCredits.isVariable(low, high)) {
-                    CreditStepper(course.credits, low, high) { model.setDegreeCredits(plan.id, course.id, it) }
+                    CreditStepper(course.credits, low, high, onSetCredits)
                 } else {
                     Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1808,8 +1852,11 @@ private fun CourseRow(
                 if (note != null) {
                     Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (duplicateNote != null) {
+                    DuplicateWarningNote(text = duplicateNote, style = MaterialTheme.typography.bodySmall)
+                }
             }
-            TextButton(onClick = { model.removeDegreeCourse(plan.id, course.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Remove", color = MaterialTheme.colorScheme.error)
             }
         }

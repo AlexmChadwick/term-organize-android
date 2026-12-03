@@ -133,6 +133,40 @@ object PlanEditing {
         else -> plan.copy(filters = relaxation.apply(plan.filters))
     }
 
+    /**
+     * Removes a single course row (by [rowIndex], or the first matching row for [key] and [crn])
+     * without dropping sibling copies of the same course number.
+     */
+    fun removeCourse(
+        plan: SchedulePlan,
+        key: CourseKey,
+        crn: String? = null,
+        rowIndex: Int? = null,
+        sectionsOfCourse: Set<String> = emptySet(),
+    ): SchedulePlan {
+        val manual = crn?.trim()?.takeIf { it.isNotEmpty() }
+        val targetIndex = when {
+            rowIndex != null -> rowIndex.takeIf { it in plan.courses.indices && plan.courses[it].key == key }
+            manual != null -> plan.courses.indexOfFirst { it.key == key && it.manualCRN == manual }.takeIf { it >= 0 }
+            else -> (plan.courses.indexOfFirst { it.key == key && it.manualCRN == null }.takeIf { it >= 0 }
+                ?: plan.courses.indexOfFirst { it.key == key }.takeIf { it >= 0 })
+        } ?: return plan
+        val target = plan.courses[targetIndex]
+        val kept = plan.courses.filterIndexed { index, _ -> index != targetIndex }
+        val protected = kept.mapNotNull { it.manualCRN }.toSet()
+        val targetManual = target.manualCRN
+        val drop = when {
+            targetManual != null -> setOf(targetManual)
+            kept.any { it.key == key && it.manualCRN == null } -> emptySet()
+            else -> sectionsOfCourse
+        } - protected
+        return plan.copy(
+            courses = kept,
+            selectedCRNs = plan.selectedCRNs.filter { it !in drop },
+            favoriteCombinations = if (drop.isEmpty()) plan.favoriteCombinations else plan.favoriteCombinations.filter { combo -> combo.none { it in drop } },
+        )
+    }
+
     fun makeOptional(keys: List<CourseKey>, plan: SchedulePlan): SchedulePlan {
         var next = plan
         for (key in keys) next = setRequired(false, key, next)
@@ -859,13 +893,21 @@ object SchedulePlanActions {
         crns += entry.selected.map { it.crn }
         if (index != null && entry.planCourse.manualCRN == null) crns += index.sections(entry.key).map { it.crn }
         crns -= protected
+        val rowIndex = plan.courses.indexOfFirst { it === entry.planCourse }.takeIf { it >= 0 }
+            ?: plan.courses.indexOfFirst { it.key == entry.key && it.manualCRN == entry.planCourse.manualCRN }
         val removal = PlanCourseRemoval(
             entry.planCourse,
-            plan.courses.indexOfFirst { it.key == entry.key && it.manualCRN == entry.planCourse.manualCRN }.let { if (it < 0) plan.courses.size else it },
+            if (rowIndex < 0) plan.courses.size else rowIndex,
             plan.selectedCRNs.filter { it in crns },
             plan.favoriteCombinations.filter { combo -> combo.any { it in crns } },
         )
-        userData.removeCourse(entry.key, plan.id, crns.toList(), entry.planCourse.crn)
+        userData.removeCourse(
+            entry.key,
+            plan.id,
+            crns.toList(),
+            entry.planCourse.crn,
+            rowIndex = rowIndex.takeIf { it >= 0 },
+        )
         return removal
     }
 
