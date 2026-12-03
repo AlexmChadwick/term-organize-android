@@ -455,7 +455,7 @@ class AppModel internal constructor(
         val selected = crn in plan.selectedCRNs || plan.courses.any { it.manualCRN == crn }
         if (selected) {
             val cleared = plan.courses.map { if (it.manualCRN == crn) it.copy(crn = null) else it }
-            return plan.copy(courses = collapseUnpinned(cleared), selectedCRNs = plan.selectedCRNs.filter { it != crn })
+            return plan.copy(courses = cleared, selectedCRNs = plan.selectedCRNs.filter { it != crn })
         }
         if (key == null) return plan.copy(selectedCRNs = if (crn in plan.selectedCRNs) plan.selectedCRNs else plan.selectedCRNs + crn)
         val open = plan.courses.indexOfFirst { it.key == key && it.manualCRN == null }
@@ -497,13 +497,6 @@ class AppModel internal constructor(
         update { CreditSync.setScheduleCredits(it, planId, index, credits) }
         publishWidget()
     }
-
-    private fun collapseUnpinned(courses: List<PlanCourse>): List<PlanCourse> =
-        courses.filter { course ->
-            if (course.manualCRN != null) true
-            else courses.none { it.key == course.key && it.manualCRN != null } &&
-                courses.indexOfFirst { it.key == course.key && it.manualCRN == null } == courses.indexOf(course)
-        }
 
     fun generate(plan: SchedulePlan): ScheduleGenerationResult {
         val index = _index.value ?: return ScheduleGenerationResult()
@@ -569,18 +562,15 @@ class AppModel internal constructor(
         update { it.copy(plans = it.plans + copy) }
     }
 
-    fun removeCourse(planId: String, key: CourseKey, crn: String? = null) {
+    fun removeCourse(planId: String, key: CourseKey, crn: String? = null, rowIndex: Int? = null) {
         updatePlan(planId) { plan ->
-            val manual = crn?.trim()?.takeIf { it.isNotEmpty() }
-            val removing = plan.courses.filter { it.key == key && (manual == null || it.manualCRN == manual) }
-            val kept = plan.courses.filter { it !in removing }
-            val protected = kept.mapNotNull { it.manualCRN }.toSet()
-            val catalog = if (manual == null) _index.value?.sections(key)?.map { it.crn }?.toSet().orEmpty() else emptySet()
-            val drop = removing.mapNotNull { it.manualCRN }.toSet() + catalog
-            plan.copy(
-                courses = kept,
-                selectedCRNs = plan.selectedCRNs.filter { it !in drop || it in protected },
-                favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in drop && it !in protected } },
+            val sections = _index.value?.sections(key)?.map { it.crn }?.toSet().orEmpty()
+            PlanEditing.removeCourse(
+                plan = plan,
+                key = key,
+                crn = crn,
+                rowIndex = rowIndex,
+                sectionsOfCourse = sections,
             )
         }
     }

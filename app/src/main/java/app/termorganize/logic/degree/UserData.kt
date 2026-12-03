@@ -529,21 +529,21 @@ class UserDataStore(var data: UserData = UserData()) {
         return added
     }
 
-    fun removeCourse(key: CourseKey, planId: String, sectionsOfCourse: List<String> = emptyList(), crn: String? = null) {
+    fun removeCourse(
+        key: CourseKey,
+        planId: String,
+        sectionsOfCourse: List<String> = emptyList(),
+        crn: String? = null,
+        rowIndex: Int? = null,
+    ) {
         val drop = sectionsOfCourse.toSet()
-        val manual = crn?.trim()?.takeIf { it.isNotEmpty() }
         updatePlan(planId) { plan ->
-            val courses = if (manual == null) plan.courses.filter { it.key != key }
-            else plan.courses.filter { !(it.key == key && it.manualCRN == manual) }
-            val protected = courses.mapNotNull { it.manualCRN }.toSet()
-            plan.copy(
-                courses = courses,
-                selectedCRNs = plan.selectedCRNs.filter { selected ->
-                    if (selected in protected) true
-                    else if (manual != null && selected == manual) false
-                    else drop.isEmpty() || selected !in drop
-                },
-                favoriteCombinations = if (drop.isEmpty()) plan.favoriteCombinations else plan.favoriteCombinations.filter { combo -> combo.none { it in drop && it !in protected } },
+            app.termorganize.logic.schedule.PlanEditing.removeCourse(
+                plan = plan,
+                key = key,
+                crn = crn,
+                rowIndex = rowIndex,
+                sectionsOfCourse = drop,
             )
         }
     }

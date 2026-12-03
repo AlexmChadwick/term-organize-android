@@ -6,6 +6,7 @@ package app.termorganize
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
@@ -15,13 +16,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.performClick
 import app.termorganize.core.model.CourseKey
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.ui.DegreeCourseRow
 import app.termorganize.ui.DegreeDuplicateRows
 import app.termorganize.ui.TermOrganizeTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +44,7 @@ class DegreeDuplicateScreenshotTest {
         val key = CourseKey("CS", "4973")
         val header = "1 course appears more than once in this plan. Each copy still counts."
         val adding = "Already in Fall 2026. Adding it again keeps both copies."
+        val rowNote = "Listed more than once in Fall 2026. Each copy still counts."
         val plan = DegreePlan(
             name = "Seminars",
             terms = listOf(
@@ -63,7 +68,9 @@ class DegreeDuplicateScreenshotTest {
         }
         compose.onAllNodesWithText(header, substring = false).assertCountEquals(1)
         compose.onAllNodesWithText(adding, substring = false).assertCountEquals(1)
-        compose.onAllNodesWithText("CS 4973", substring = false).assertCountEquals(2)
+        compose.onAllNodesWithText(rowNote, substring = false).assertCountEquals(2)
+        compose.onAllNodesWithText("CS 4973", substring = false).assertCountEquals(1)
+        compose.onAllNodesWithText("CS 4973 (2)", substring = false).assertCountEquals(1)
         compose.onAllNodesWithText("Seminar", substring = false).assertCountEquals(2)
         compose.waitForIdle()
         save(draw(), "degree-duplicates-light.png")
@@ -71,7 +78,65 @@ class DegreeDuplicateScreenshotTest {
         compose.waitForIdle()
         compose.onAllNodesWithText(header, substring = false).assertCountEquals(1)
         compose.onAllNodesWithText(adding, substring = false).assertCountEquals(1)
+        compose.onAllNodesWithText(rowNote, substring = false).assertCountEquals(2)
+        compose.onAllNodesWithText("CS 4973", substring = false).assertCountEquals(1)
+        compose.onAllNodesWithText("CS 4973 (2)", substring = false).assertCountEquals(1)
         save(draw(), "degree-duplicates-dark.png")
+    }
+
+    @Test fun degreeCourseRowWarnsEachCopyAndRemovesOnlyChosenRow() {
+        val key = CourseKey("CS", "4973")
+        val rowNote = "Listed more than once in Fall 2026. Each copy still counts."
+        var plan by mutableStateOf(
+            DegreePlan(
+                name = "Seminars",
+                terms = listOf(
+                    DegreePlanTerm(
+                        id = "fall",
+                        season = PlanSeason.FALL,
+                        year = 2026,
+                        courses = listOf(
+                            DegreePlanCourse.of(key, "Seminar", 4.0, id = "row-a"),
+                            DegreePlanCourse.of(key, "Seminar", 4.0, id = "row-b"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        compose.setContent {
+            TermOrganizeTheme(dynamic = false, dark = false) {
+                Surface(Modifier.fillMaxSize()) {
+                    Column {
+                        val term = plan.terms.single()
+                        term.courses.forEach { course ->
+                            DegreeCourseRow(
+                                plan = plan,
+                                course = course,
+                                termName = term.shortName,
+                                onRemove = {
+                                    plan = plan.copy(
+                                        terms = plan.terms.map { t ->
+                                            t.copy(courses = t.courses.filter { it.id != course.id })
+                                        },
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        compose.onAllNodesWithText("CS 4973", substring = false).assertCountEquals(1)
+        compose.onAllNodesWithText("CS 4973 (2)", substring = false).assertCountEquals(1)
+        compose.onAllNodesWithText(rowNote, substring = false).assertCountEquals(2)
+
+        compose.onAllNodesWithText("Remove")[0].performClick()
+        compose.waitForIdle()
+
+        assertEquals(listOf("row-b"), plan.terms.single().courses.map { it.id })
+        compose.onAllNodesWithText("CS 4973", substring = false).assertCountEquals(1)
+        compose.onAllNodesWithText("CS 4973 (2)", substring = false).assertCountEquals(0)
+        compose.onAllNodesWithText(rowNote, substring = false).assertCountEquals(0)
     }
 
     private fun draw(): Bitmap {

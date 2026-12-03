@@ -1,0 +1,97 @@
+// Copyright (C) 2026 Term Organize contributors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package app.termorganize
+
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
+import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.core.model.CourseKey
+import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanTerm
+import app.termorganize.logic.degree.PlanCourse
+import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.ui.AppModel
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = TermOrganizeApp::class, qualifiers = "w411dp-h840dp-mdpi")
+class DuplicateRowAppModelTest {
+    @get:Rule(order = 0)
+    val fakeBannerRule = FakeBannerRule()
+
+    @get:Rule(order = 1)
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    @Before fun freshDatabase() {
+        System.setProperty("termorganize.freshdb", "1")
+        System.setProperty("termorganize.dbname", "duplicate-row-appmodel.db")
+    }
+
+    @Test fun removeCourseAndToggleCrnPreserveSiblingDuplicates() {
+        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        val key = CourseKey("CS", "4973")
+        val other = CourseKey("MATH", "2331")
+
+        model.createSchedule("Dup Test")
+        rule.waitForIdle()
+        val planId = model.user.value.plans.last().id
+        val first = PlanCourse(key, colorIndex = 0, crn = null)
+        val second = PlanCourse(key, colorIndex = 1, crn = null)
+        val math = PlanCourse(other, colorIndex = 2, crn = "33333")
+        model.updatePlan(planId) {
+            it.copy(courses = listOf(first, second, math), selectedCRNs = listOf("33333"))
+        }
+        rule.waitForIdle()
+
+        // Unpinning MATH 2331 must not collapse the two unpinned CS 4973 rows.
+        model.toggleCrn(planId, "33333")
+        rule.waitForIdle()
+        val afterUnpin = model.user.value.plans.first { it.id == planId }
+        assertEquals(listOf(key, key, other), afterUnpin.courses.map { it.key })
+        assertEquals(listOf(null, null, null), afterUnpin.courses.map { it.crn })
+
+        // Removing rowIndex = 0 drops only the first CS 4973 row.
+        model.removeCourse(planId, key, crn = null, rowIndex = 0)
+        rule.waitForIdle()
+        val afterFirstRemove = model.user.value.plans.first { it.id == planId }
+        assertEquals(listOf(second, math.copy(crn = null)), afterFirstRemove.courses)
+
+        // Removing without rowIndex also drops only one row.
+        model.updatePlan(planId) { it.copy(courses = listOf(first, second)) }
+        rule.waitForIdle()
+        model.removeCourse(planId, key, crn = null)
+        rule.waitForIdle()
+        assertEquals(listOf(second), model.user.value.plans.first { it.id == planId }.courses)
+    }
+
+    @Test fun removeDegreeCourseRemovesOnlyChosenRowId() {
+        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        val key = CourseKey("CS", "4973")
+        model.addDegreePlan(false)
+        rule.waitForIdle()
+        val degreeId = model.user.value.degreePlans.last().id
+        val rowA = DegreePlanCourse.of(key, "Seminar", 4.0, id = "row-a")
+        val rowB = DegreePlanCourse.of(key, "Seminar", 4.0, id = "row-b")
+        model.updateDegree(degreeId) {
+            DegreePlan(
+                id = it.id,
+                name = it.name,
+                terms = listOf(DegreePlanTerm(id = "fall", season = PlanSeason.FALL, year = 2026, courses = listOf(rowA, rowB))),
+            )
+        }
+        rule.waitForIdle()
+
+        model.removeDegreeCourse(degreeId, "row-a")
+        rule.waitForIdle()
+        val remaining = model.user.value.degreePlans.first { it.id == degreeId }.terms.single().courses
+        assertEquals(listOf("row-b"), remaining.map { it.id })
+    }
+}

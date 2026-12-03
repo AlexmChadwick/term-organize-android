@@ -26,6 +26,7 @@ import app.termorganize.logic.degree.DegreePlanEditing
 import app.termorganize.logic.degree.DegreePlanReordering
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.degree.ProgramRequirements
 import app.termorganize.logic.degree.RequirementGroup
@@ -33,8 +34,10 @@ import app.termorganize.logic.degree.RequirementRule
 import app.termorganize.logic.degree.RequirementSection
 import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.offering.OfferingHistory
+import app.termorganize.logic.schedule.PlanEditing
 import app.termorganize.logic.schedule.SchedulePlanActions
 import app.termorganize.logic.search.CatalogIndex
 import org.junit.Assert.assertEquals
@@ -372,6 +375,163 @@ class DegreeDuplicateTests {
         )
         assertEquals(listOf("row-a"), updated.terms.first { it.id == "fall" }.courses.map { it.id })
         assertEquals(listOf("row-b"), updated.terms.first { it.id == "spring" }.courses.map { it.id })
+    }
+
+    @Test fun duplicateRowNoteWarnsEachCopyAndCopyLabelsNumberThem() {
+        val first = copy("row-a")
+        val second = copy("row-b")
+        val sameTerm = DegreePlan(
+            name = "Same term",
+            terms = listOf(DegreePlanTerm(id = "fall", season = PlanSeason.FALL, year = 2026, courses = listOf(first, second))),
+        )
+        val sameTermNote = "Listed more than once in Fall 2026. Each copy still counts."
+        assertEquals(sameTermNote, DegreePlanAnalysis.duplicateRowNote(sameTerm, first, "Fall 2026"))
+        assertEquals(sameTermNote, DegreePlanAnalysis.duplicateRowNote(sameTerm, second, "Fall 2026"))
+        assertEquals("CS 4973", DegreePlanAnalysis.courseCopyLabel(sameTerm, first))
+        assertEquals("CS 4973 (2)", DegreePlanAnalysis.courseCopyLabel(sameTerm, second))
+
+        val mixed = DegreePlan(
+            name = "Mixed",
+            completed = listOf(first),
+            terms = listOf(DegreePlanTerm(id = "spring", season = PlanSeason.SPRING, year = 2027, courses = listOf(second))),
+        )
+        assertEquals("Also planned in Spring 2027. Each copy still counts.", DegreePlanAnalysis.duplicateRowNote(mixed, first))
+        assertEquals("Already in your completed courses. Each copy still counts.", DegreePlanAnalysis.duplicateRowNote(mixed, second, "Spring 2027"))
+        assertEquals("CS 4973", DegreePlanAnalysis.courseCopyLabel(mixed, first))
+        assertEquals("CS 4973 (2)", DegreePlanAnalysis.courseCopyLabel(mixed, second))
+
+        val across = DegreePlan(
+            name = "Across",
+            terms = listOf(
+                DegreePlanTerm(id = "fall", season = PlanSeason.FALL, year = 2026, courses = listOf(first)),
+                DegreePlanTerm(id = "spring", season = PlanSeason.SPRING, year = 2027, courses = listOf(second)),
+            ),
+        )
+        assertEquals("Also planned in Spring 2027. Each copy still counts.", DegreePlanAnalysis.duplicateRowNote(across, first, "Fall 2026"))
+        assertEquals("Also planned in Fall 2026. Each copy still counts.", DegreePlanAnalysis.duplicateRowNote(across, second, "Spring 2027"))
+
+        val doneTwice = DegreePlan(name = "Completed twice", completed = listOf(first, second))
+        assertEquals("Listed more than once in completed courses. Each copy still counts.", DegreePlanAnalysis.duplicateRowNote(doneTwice, first))
+        assertEquals("Listed more than once in completed courses. Each copy still counts.", DegreePlanAnalysis.duplicateRowNote(doneTwice, second))
+
+        val distinctCrn = DegreePlan(
+            name = "Distinct",
+            terms = listOf(
+                DegreePlanTerm(
+                    id = "fall",
+                    season = PlanSeason.FALL,
+                    year = 2026,
+                    courses = listOf(copy("row-a", crn = "11111"), copy("row-b", crn = "22222")),
+                ),
+            ),
+        )
+        assertNull(DegreePlanAnalysis.duplicateRowNote(distinctCrn, distinctCrn.terms.single().courses[0], "Fall 2026"))
+        assertNull(DegreePlanAnalysis.duplicateRowNote(distinctCrn, distinctCrn.terms.single().courses[1], "Fall 2026"))
+
+        val sameCrnPlusOther = DegreePlan(
+            name = "Mixed CRN",
+            completed = listOf(copy("row-c", crn = "22222")),
+            terms = listOf(
+                DegreePlanTerm(
+                    id = "fall",
+                    season = PlanSeason.FALL,
+                    year = 2026,
+                    courses = listOf(copy("row-a", crn = "11111"), copy("row-b", crn = "11111")),
+                ),
+            ),
+        )
+        assertEquals(sameTermNote, DegreePlanAnalysis.duplicateRowNote(sameCrnPlusOther, sameCrnPlusOther.terms.single().courses[0], "Fall 2026"))
+        assertEquals(sameTermNote, DegreePlanAnalysis.duplicateRowNote(sameCrnPlusOther, sameCrnPlusOther.terms.single().courses[1], "Fall 2026"))
+        assertNull(DegreePlanAnalysis.duplicateRowNote(sameCrnPlusOther, sameCrnPlusOther.completed.single()))
+
+        val topical = DegreePlan(
+            name = "Topics",
+            terms = listOf(
+                DegreePlanTerm(
+                    id = "fall",
+                    season = PlanSeason.FALL,
+                    year = 2026,
+                    courses = listOf(copy("row-a", title = "Special Topics"), copy("row-b", title = "Special Topics")),
+                ),
+            ),
+        )
+        assertNull(DegreePlanAnalysis.duplicateRowNote(topical, topical.terms.single().courses[0], "Fall 2026"))
+        assertNull(DegreePlanAnalysis.duplicateRowNote(topical, topical.terms.single().courses[1], "Fall 2026"))
+
+        val placeholder = DegreePlanCourse.of(null, "Elective note", 4.0, label = "General Elective", id = "note-1")
+        val plain = DegreePlan(
+            name = "Plain",
+            terms = listOf(DegreePlanTerm(id = "fall", season = PlanSeason.FALL, year = 2026, courses = listOf(first, placeholder))),
+        )
+        assertNull(DegreePlanAnalysis.duplicateRowNote(plain, first, "Fall 2026"))
+        assertNull(DegreePlanAnalysis.duplicateRowNote(plain, placeholder, "Fall 2026"))
+        assertEquals("General Elective", DegreePlanAnalysis.courseCopyLabel(plain, placeholder))
+    }
+
+    @Test fun courseFromDraftKeepsCatalogTitleSoTopicExemptionWorks() {
+        val topicsCourse = Course("CS", "4973", "Special Topics in Computer Science", minCredits = 4.0, maxCredits = 4.0, detailsLoaded = true)
+        val first = DegreePlanAnalysis.courseFromDraft("cs 4973", "", 4.0, topicsCourse)
+        val second = DegreePlanAnalysis.courseFromDraft("CS 4973", "", 4.0, topicsCourse)
+        assertEquals("CS 4973", first.label)
+        assertEquals("Special Topics in Computer Science", first.title)
+        assertEquals("Special Topics in Computer Science", second.title)
+        val plan = DegreePlan(
+            name = "Topics",
+            terms = listOf(DegreePlanTerm(id = "fall", season = PlanSeason.FALL, year = 2026, courses = listOf(first, second))),
+        )
+        assertTrue(DegreePlanAnalysis.duplicateKeys(plan).isEmpty())
+        assertNull(DegreePlanAnalysis.duplicateRowNote(plan, second, "Fall 2026"))
+
+        val unlisted = DegreePlanAnalysis.courseFromDraft("CS 4973", "", 4.0, null)
+        val unlisted2 = DegreePlanAnalysis.courseFromDraft("CS 4973", "", 4.0, null)
+        assertEquals("CS 4973", unlisted.title)
+        val fallbackPlan = DegreePlan(
+            name = "Fallback",
+            terms = listOf(DegreePlanTerm(id = "fall", season = PlanSeason.FALL, year = 2026, courses = listOf(unlisted, unlisted2))),
+        )
+        assertEquals(setOf(key), DegreePlanAnalysis.duplicateKeys(fallbackPlan))
+        assertEquals(
+            "Listed more than once in Fall 2026. Each copy still counts.",
+            DegreePlanAnalysis.duplicateRowNote(fallbackPlan, unlisted2, "Fall 2026"),
+        )
+    }
+
+    @Test fun scheduleRemoveCourseRemovesOnlyTheChosenRow() {
+        val unpinnedA = PlanCourse(key, colorIndex = 0, crn = null)
+        val unpinnedB = PlanCourse(key, colorIndex = 1, crn = null)
+        val schedule = SchedulePlan(
+            name = "Plan A",
+            termCode = "202710",
+            courses = listOf(unpinnedA, unpinnedB),
+            selectedCRNs = listOf("11111"),
+        )
+        val afterFirst = PlanEditing.removeCourse(schedule, key, crn = null, rowIndex = 0, sectionsOfCourse = setOf("11111", "22222"))
+        assertEquals(listOf(unpinnedB), afterFirst.courses)
+        assertEquals(listOf("11111"), afterFirst.selectedCRNs)
+
+        val afterSecond = PlanEditing.removeCourse(afterFirst, key, crn = null, rowIndex = 0, sectionsOfCourse = setOf("11111", "22222"))
+        assertTrue(afterSecond.courses.isEmpty())
+        assertTrue(afterSecond.selectedCRNs.isEmpty())
+
+        val mixed = SchedulePlan(
+            name = "Mixed",
+            termCode = "202710",
+            courses = listOf(unpinnedA, PlanCourse(key, colorIndex = 1, crn = "11111")),
+            selectedCRNs = listOf("11111", "22222"),
+        )
+        val withoutUnpinned = PlanEditing.removeCourse(mixed, key, crn = null, rowIndex = null, sectionsOfCourse = setOf("11111", "22222"))
+        assertEquals(listOf("11111"), withoutUnpinned.courses.map { it.crn })
+        assertEquals(listOf("11111"), withoutUnpinned.selectedCRNs)
+
+        val store = UserDataStore()
+        val created = store.createPlan("Topics", "202710")
+        store.updatePlan(created.id) {
+            it.copy(courses = listOf(unpinnedA, unpinnedB), selectedCRNs = listOf("11111"))
+        }
+        store.removeCourse(key, created.id, sectionsOfCourse = listOf("11111", "22222"), crn = null, rowIndex = 1)
+        val remaining = store.plan(created.id)!!
+        assertEquals(listOf(unpinnedA), remaining.courses)
+        assertEquals(listOf("11111"), remaining.selectedCRNs)
     }
 
     private fun copy(id: String, crn: String? = null, title: String = "Seminar") =
