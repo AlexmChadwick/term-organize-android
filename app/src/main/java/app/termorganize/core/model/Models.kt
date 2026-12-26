@@ -401,18 +401,12 @@ data class CourseSection(
     }
     /** Spoken form of the seats row, carrying the waitlist numbers the visible text abbreviates. */
     val seatsSpokenLabel: String get() {
-        val clamped = if (seatCapacity > 0) openSeats.coerceAtMost(seatCapacity) else openSeats
-        val status = if (seatsRemaining <= 0) "Full" else null
-        val seats = when {
-            seatCapacity > 0 -> "$clamped of $seatCapacity open"
-            else -> "$clamped open"
-        }
         val queue = when {
             waitlistCapacity > 0 -> "$waitlistCount of $waitlistCapacity on the waitlist"
             waitlistCount > 0 -> "$waitlistCount on the waitlist"
             else -> null
         }
-        return listOfNotNull(status, seats, queue).joinToString(", ")
+        return listOfNotNull(seatsLabel, queue).joinToString(", ")
     }
 
     fun conflicts(other: CourseSection): Boolean {
