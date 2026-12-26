@@ -192,7 +192,45 @@ class IcsRfcComplianceTests {
         assertTrue(text.contains("DESCRIPTION:Section Fallback Title\\nCRN 55555 · Lab 02"))
     }
 
-    @Test fun invalidDatesAndUntimedFinalsSkippedWithoutThrowing() {
+    @Test fun mixedCalendarKeepsRecurrenceAndTimeZonesScopedToEachEvent() {
+        val partialFinal = section().copy(
+            crn = "22222", number = "3500",
+            meetings = listOf(Meeting(DaySet.TUESDAY, 540, null, kind = "Final Exam", startDate = "2028-02-29")),
+        )
+        val catalog = CatalogIndex.build(TermCatalog(
+            term = Term("202710", "Fall 2026"), sections = listOf(section(), partialFinal),
+        ))
+        val plan = SchedulePlan(
+            id = "Mixed", name = "Mixed", termCode = "202710", selectedCRNs = listOf("11111", "22222", "11111"),
+        )
+        val (events, summary) = ScheduleExporter.events(plan, catalog)
+        assertEquals(2, summary.classCount)
+        assertEquals(1, summary.weeklyMeetings)
+        assertEquals(2, summary.finalExams)
+        assertEquals(2, events.count { it.isFinalExam && !it.isRecurring })
+
+        val ics = ScheduleExporter.calendarText(events, "Mixed", 0L)
+        val blocks = ics.split("BEGIN:VEVENT").drop(1).map { it.substringBefore("END:VEVENT").lines() }
+        assertEquals(3, blocks.size)
+        fun dates(id: String) = blocks.single { "UID:mixed-$id@neuclasssearch" in it }
+            .filter { it.startsWith("DTSTART") || it.startsWith("DTEND") || it.startsWith("RRULE") }
+
+        assertEquals(listOf(
+            "DTSTART;TZID=America/New_York:20260909T100000",
+            "DTEND;TZID=America/New_York:20260909T111500",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261214T045959Z",
+        ), dates("11111-0"))
+        assertEquals(listOf(
+            "DTSTART;TZID=America/New_York:20261215T080000",
+            "DTEND;TZID=America/New_York:20261215T100000",
+        ), dates("11111-final"))
+        assertEquals(listOf(
+            "DTSTART;VALUE=DATE:20280229",
+            "DTEND;VALUE=DATE:20280301",
+        ), dates("22222-final"))
+    }
+
+    @Test fun invalidDatesSkippedAndUntimedFinalExportedAsAllDay() {
         val sectionWithBadDates = CourseSection(
             crn = "66666", subject = "CS", number = "2500", classType = "Lecture",
             meetings = listOf(
