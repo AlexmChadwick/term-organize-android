@@ -84,6 +84,59 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 class ScheduleScoringTests {
+    @Test fun generatedAndSavedSchedulesUseTheSamePresetScores() {
+        val sections = listOf(
+            section("A1", "A", "1", listOf(5), 8.5, 9.5),
+            section("B1", "B", "1", listOf(5), 10.0, 11.0),
+            section("C1", "C", "1", listOf(1), 18.5, 19.5, method = "Online"),
+        )
+        val courses = sections.map { course(it.subject, it.number, listOf(it)) }
+        val base = SchedulePreferences()
+        val compact = SchedulePreset.COMPACT_DAYS.apply(base)
+        // Default days and the half-hour gap cost 13. Time presets replace both comfort penalties.
+        val cases = listOf(
+            base to 77.5,
+            SchedulePreset.MORNING_PERSON.apply(base) to 87.0,
+            SchedulePreset.NIGHT_OWL.apply(base) to 78.0,
+            SchedulePreset.LONG_WEEKENDS.apply(compact) to 63.0,
+            base.copy(dayLayout = DayLayout.SPREAD_OUT) to 96.5,
+        )
+        for ((prefs, expected) in cases) {
+            val generated = generate(courses, prefs).schedules.single()
+            assertEquals(prefs.summary(), expected, generated.score, 0.000001)
+            assertEquals(GeneratedSchedule.measured(sections, prefs), generated)
+            assertEquals(1, generated.daysOnCampus)
+            assertEquals(2, generated.classDays)
+            assertEquals(30, generated.totalGapMinutes)
+        }
+    }
+
+    @Test fun gapAndBackToBackThresholdsAreIndependent() {
+        val first = section("A1", "A", "1", listOf(1), 9.0, 10.0)
+        val next = section("B1", "B", "1", listOf(1), 10.5, 11.5)
+        val prefs = SchedulePreferences(breaks = BreakPreference.AVOID_BACK_TO_BACK)
+        for ((gap, score) in listOf(19 to 82.0, 20 to 80.0, 29 to 79.1, 30 to 89.0)) {
+            val second = next.copy(meetings = listOf(next.meetings.single().copy(start = 600 + gap)))
+            val measured = GeneratedSchedule.measured(listOf(first, second), prefs)
+            assertEquals("gap $gap", score, measured.score, 0.000001)
+        }
+    }
+
+    @Test fun boundedRankingKeepsTheFirstExactTieAfterReplacingAWorseResult() {
+        val sections = listOf("low", "first", "second").mapIndexed { i, crn ->
+            section(crn, "A", "1", listOf(1), 9.0, 10.0, seats = if (i == 0) 3 else 4)
+        }
+        for (sort in ScheduleSortOption.entries) {
+            val result = ScheduleGenerator.generate(
+                listOf(course("A", "1", sections)), ScheduleFilters(), sort = sort,
+                limits = ScheduleGenerator.Limits(maxResults = 1),
+            )
+            assertEquals(3, result.totalFound)
+            assertTrue(result.isExhaustive)
+            assertEquals(sort.name, listOf("first"), result.schedules.single().crns)
+        }
+    }
+
     @Test fun weightTableFollowsThePreferences() {
         val defaults = ScheduleScoring.Weights()
         assertEquals(100.0, defaults.base, 0.0)
@@ -1093,6 +1146,21 @@ class SchedulePreferencesModelTests {
         p = SchedulePreset.NIGHT_OWL.toggled(p)
         p = SchedulePreset.LONG_WEEKENDS.toggled(p)
         assertTrue(p.isDefault)
+    }
+
+    @Test fun clearingEitherLayoutPresetPreservesTheOtherAndUnrelatedRules() {
+        val base = SchedulePreferences(
+            daysOff = DaySet.MONDAY, daysOffStrength = PreferenceStrength.REQUIRED,
+            earliestStart = TimeLimit(600), lunch = LunchBreak(),
+        )
+        val compact = SchedulePreset.COMPACT_DAYS
+        val weekends = SchedulePreset.LONG_WEEKENDS
+        val both = weekends.apply(compact.apply(base))
+        assertEquals(both, compact.apply(weekends.apply(base)))
+        assertEquals(compact.apply(base), weekends.toggled(both))
+        assertEquals(weekends.apply(base), compact.toggled(both))
+        assertEquals(base, weekends.toggled(compact.toggled(both)))
+        assertEquals(base, compact.toggled(weekends.toggled(both)))
     }
 
     @Test fun compactDaysSetsLayoutAndGaps() {
