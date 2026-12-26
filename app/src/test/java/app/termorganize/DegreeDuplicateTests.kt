@@ -45,6 +45,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 
 class DegreeDuplicateTests {
     private val key = CourseKey("CS", "4973")
@@ -172,6 +173,7 @@ class DegreeDuplicateTests {
             null,
             listOf(created.plan.copy(isPrimary = true)),
             { code -> if (code == "202710") catalog else null },
+            now = Instant.parse("2026-10-01T12:00:00Z"),
         )
         assertEquals(listOf(key, key), back.terms.single().courses.map { it.key })
         assertEquals(listOf(null, "11111"), back.terms.single().courses.map { it.crn })
