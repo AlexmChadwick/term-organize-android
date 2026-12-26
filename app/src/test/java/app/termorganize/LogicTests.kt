@@ -404,6 +404,30 @@ class LogicTests {
         assertNull(store.activePrimaryPlan(ZonedDateTime.of(2027, 7, 1, 12, 0, 0, 0, zone).toInstant()))
     }
 
+    // Swift DegreePlanTests: closest semester, partial schedules and course availability.
+    @Test fun autofillFallsBackToTheClosestPlannedSemester() {
+        val plan = DegreePlanFormat.parse(sampleExport).plan
+        val fall = Term("202710", "Fall 2026 Semester")
+        val suggestion = DegreePlanAutofill.scheduleSuggestions(fall, listOf(plan), emptyList()).single()
+        assertFalse(suggestion.isExactTerm)
+        assertEquals("Spring 2027", suggestion.semester)
+        assertEquals(listOf("CS 3650", "CS 4530", "CS 2963"), suggestion.courses.map { it.description })
+    }
+
+    @Test fun exactAutofillSeparatesUnavailableCoursesAfterRemovingExistingOnes() {
+        val plan = DegreePlanFormat.parse(sampleExport).plan
+        val spring = Term("202730", "Spring 2027 Semester")
+        val index = CatalogIndex.build(TermCatalog(
+            term = spring, sections = listOf(CourseSection(crn = "12345", subject = "CS", number = "4530")),
+        ))
+        val suggestion = DegreePlanAutofill.scheduleSuggestions(
+            spring, listOf(plan), emptyList(), alreadyInPlan = setOf(CourseKey("CS", "3650")), index = index,
+        ).single()
+        assertTrue(suggestion.isExactTerm)
+        assertEquals(listOf(CourseKey("CS", "4530")), suggestion.courses)
+        assertEquals(listOf(CourseKey("CS", "2963")), suggestion.unavailable)
+    }
+
     @Test fun degreePlanImportExportAndPdf() {
         val parsed = DegreePlanFormat.parse(sampleExport, "view-plan.pdf")
         val plan = parsed.plan
@@ -462,9 +486,12 @@ class LogicTests {
             listOf(SchedulePlan(name = "Plan A", termCode = "202730", courses = listOf(PlanCourse(CourseKey("CS", "3650")), PlanCourse(CourseKey("MATH", "2331"))), isPrimary = true)),
             { null }, Instant.parse("2026-10-01T16:00:00Z"),
         )
+        assertEquals(plan.completed.size, draft.completed.size)
+        assertTrue(plan.completed.first().id != draft.completed.first().id)
         val springTerm = draft.terms.first { it.season == PlanSeason.SPRING && it.year == 2027 }
         assertEquals(listOf("CS 3650", "CS 4530", "CS 2963", "MATH 2331"), springTerm.courses.map { it.label })
         assertTrue(DegreePlanTerm(season = PlanSeason.SUMMER_A, year = 2027).matches(Term("202740", "")))
+        assertTrue(DegreePlanTerm(season = PlanSeason.SUMMER_A, year = 2027).matches(Term("202750", "")))
         assertFalse(DegreePlanTerm(season = PlanSeason.SUMMER_A, year = 2027).matches(Term("202760", "")))
         val store = UserDataStore()
         val first = store.addDegreePlan(DegreePlan(name = "A"))

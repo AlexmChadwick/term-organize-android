@@ -372,6 +372,37 @@ class DegreeAuditTests {
         assertEquals(2000, CourseNumberChoice.suggestedMinimum(ranges, null))
     }
 
+    // Swift DegreeRequirementsTests.plannedTopicsAttemptsKeepTheirOwnStatusOnASubstitution
+    @Test fun plannedTopicsAttemptsKeepTheirOwnStatusOnASubstitution() {
+        val requirements = requirements()
+        val science = requirements.allRules.first { it.label.startsWith("Complete two courses") }
+        val electives = requirements.allRules.first { it.label.startsWith("Complete 8 semester hours of CS") }
+        fun topics() = course("CS 4973", 4.0, "Special Topics")
+        val completed = topics()
+        val spring = DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(topics(), topics()))
+        val plan = DegreePlan(
+            name = "Topics attempts", completed = listOf(completed), terms = listOf(spring),
+            substitutions = listOf(RequirementSubstitution(
+                ruleID = science.id, ruleTitle = "Science Requirement",
+                change = SubstitutionChange.Replace(RequirementReplacement(
+                    count = 2, likeRuleID = electives.id, likeRuleTitle = "Khoury Elective Courses",
+                )),
+            )),
+        )
+        val audit = DegreeAudit.run(plan, requirements)
+        val result = audit.result(science.id)!!
+        assertEquals(DegreeAudit.Status.PLANNED, result.status)
+        assertEquals(0, result.remainingCount)
+        assertEquals(2, result.used.size)
+        assertEquals(2, result.used.map { it.instance }.toSet().size)
+        assertEquals(completed.id, result.used.single { it.semester == null }.rowId)
+        val planned = result.used.single { it.semester == "Spring 2027" }
+        assertTrue(spring.courses.any { it.id == planned.rowId })
+        val counted = audit.ruleResults.flatMap { it.used } + audit.unused
+        assertEquals(3, counted.size)
+        assertEquals(3, counted.map { it.rowId }.toSet().size)
+    }
+
     @Test fun topicsCoursesCountEachTime() {
         val requirements = requirements()
         val electives = requirements.allRules.first { it.label.startsWith("Complete 8 semester hours of CS") }
