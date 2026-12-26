@@ -83,6 +83,7 @@ import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.ScheduleReorderOption
+import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.inputs
 import app.termorganize.logic.schedule.ScheduleExporter
@@ -508,16 +509,10 @@ class AppModel internal constructor(
         return result.copy(noResults = ScheduleGenerator.analyzeEmptyResult(inputs, plan.filters, preferences, result.diagnostics))
     }
 
-    fun scheduleMoves(blocking: List<CourseKey>): List<ScheduleReorderOption> {
-        if (blocking.isEmpty()) return emptyList()
+    fun scheduleMoves(blockers: ScheduleBlockerAnalysis): List<ScheduleReorderOption> {
         val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return emptyList()
         val term = _index.value?.term ?: return emptyList()
-        val origin = degree.sorted().termMatching(term) ?: return emptyList()
-        if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
-        val suggestions = DegreePlanReordering.suggestions(
-            degree, origin.id, blocking, _offering.value, ::prerequisitesOf, degree.declaredEquivalences,
-        )
-        return suggestions.map { ScheduleReorderSuggestions.option(it, origin) }
+        return ScheduleReorderSuggestions.fromHistory(blockers, degree, term, _offering.value, ::prerequisitesOf)
     }
 
     fun applyReorder(option: ScheduleReorderOption) {

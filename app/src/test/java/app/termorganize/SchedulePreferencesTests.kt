@@ -44,6 +44,7 @@ import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
+import app.termorganize.logic.schedule.ScheduleBlockerOption
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.SchedulePreferencesContext
 import app.termorganize.logic.schedule.ScheduleReorderOption
@@ -1627,6 +1628,41 @@ class ScheduleReorderBridgeTests {
             CourseKey.parse("CS 4100")!! to (fall + spring),
         ),
     )
+
+    private fun moves(plan: DegreePlan, vararg keys: String): List<ScheduleReorderOption> {
+        val blockers = ScheduleBlockerAnalysis(options = keys.map {
+            ScheduleBlockerOption(listOf(CourseKey.parse(it)!!), 1, false)
+        })
+        return ScheduleReorderSuggestions.fromHistory(blockers, plan, Term("202710", "Fall 2026 Semester"), history()) {
+            PrerequisiteLookup.None
+        }
+    }
+
+    @Test fun laterBlockerOptionsCanGiveASimpleMoveWithoutShowingSwaps() {
+        val plan = degreePlan()
+        val option = moves(plan, "CS 9001", "CS 3386").single()
+        assertEquals(listOf(CourseKey.parse("CS 3386")), option.movedAway)
+        assertTrue(option.movedIn.isEmpty())
+        assertFalse(option.addsSemester)
+    }
+
+    @Test fun onlyTheFirstFourDistinctBlockersAreConsidered() {
+        val plan = degreePlan()
+        assertTrue(moves(plan, "CS 9001", "CS 9002", "CS 9003", "CS 9004", "CS 3386").isEmpty())
+        assertEquals(1, moves(plan, "CS 9001", "CS 9001", "CS 9002", "CS 9003", "CS 3386").size)
+    }
+
+    @Test fun swapsRemainAvailableWhenTheNextSemesterIsFull() {
+        val plan = degreePlan()
+        val spring = plan.terms.last().copy(courses = (4100..4104).map { planned("CS $it") })
+        val full = plan.copy(terms = listOf(plan.terms.first(), spring))
+        val options = moves(full, "CS 3386")
+        assertTrue(options.isNotEmpty())
+        assertTrue(options.all { it.movedIn.size == 1 && !it.addsSemester })
+        val changed = options.first().apply(full)
+        assertEquals(20.0, changed.terms.last().credits, 0.0)
+        assertTrue(changed.terms.first().courses.any { it.key == options.first().movedIn.single() })
+    }
 
     @Test fun aSuggestionBecomesAnOptionThatMovesTheCourseOutOfTheSchedule() {
         val plan = degreePlan()

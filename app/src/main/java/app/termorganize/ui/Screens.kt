@@ -1227,7 +1227,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 analysis?.blockers?.options?.forEach { option ->
                     Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
                 }
-                val moves = analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
+                val moves = analysis?.blockers?.let { model.scheduleMoves(it) }.orEmpty()
                 moves.forEach { option ->
                     TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
                     if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)

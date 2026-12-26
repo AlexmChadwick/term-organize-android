@@ -1029,6 +1029,27 @@ data class ScheduleReorderResult(
 )
 
 object ScheduleReorderSuggestions {
+    /** Both Swift generator screens consider the first four distinct blockers across all options. */
+    fun fromHistory(
+        blockers: ScheduleBlockerAnalysis,
+        degreePlan: DegreePlan,
+        term: Term,
+        history: OfferingHistory,
+        prerequisites: (CourseKey) -> PrerequisiteLookup,
+    ): List<ScheduleReorderOption> {
+        val origin = degreePlan.sorted().termMatching(term) ?: return emptyList()
+        val inSemester = origin.courses.mapNotNull { it.key }.toSet()
+        val candidates = blockers.allBlockingCourses.take(4).filter { it in inSemester }
+        if (candidates.isEmpty()) return emptyList()
+        val found = DegreePlanReordering.suggestions(
+            degreePlan, origin.id, candidates, history, prerequisites, degreePlan.declaredEquivalences,
+        )
+        return preferSingleMoves(found).map { option(it, origin) }
+    }
+
+    private fun preferSingleMoves(found: List<DegreePlanReordering.Suggestion>): List<DegreePlanReordering.Suggestion> =
+        found.filter { it.moves.size == 1 }.ifEmpty { found }
+
     fun semester(plan: SchedulePlan, degreePlan: DegreePlan?, terms: List<Term>, index: CatalogIndex?): Pair<DegreePlan, Term>? {
         degreePlan ?: return null
         val term = ScheduleAutofillSupport.term(plan.termCode, terms, index)
@@ -1057,9 +1078,8 @@ object ScheduleReorderSuggestions {
         val later = plan.terms.dropWhile { it.id != origin.id }.drop(1).flatMap { termRow -> termRow.courses.mapNotNull { it.key } }
         var history = historyOf(candidates)
         fun suggestions() = DegreePlanReordering.suggestions(degreePlan, origin.id, candidates, history, prerequisites, equivalences)
-        var found = suggestions()
-        if (found.any { it.moves.size == 1 }) found = found.filter { it.moves.size == 1 }
-        else if (later.isNotEmpty()) {
+        var found = preferSingleMoves(suggestions())
+        if (found.none { it.moves.size == 1 } && later.isNotEmpty()) {
             history = history.merging(historyOf(later))
             found = suggestions()
         }
