@@ -398,6 +398,70 @@ object DegreePlanAnalysis {
 
     fun duplicateKeys(plan: DegreePlan): Set<CourseKey> = warnedRows(plan).mapNotNull { it.key }.toSet()
 
+    /**
+     * Non-blocking warning for one duplicated row, or null when the row is not
+     * duplicated. Covers completed-vs-completed, completed-vs-planned, and planned-vs-planned.
+     */
+    fun duplicateRowNote(plan: DegreePlan, course: DegreePlanCourse, termName: String? = null): String? {
+        val key = course.key ?: return null
+        if (course.id !in duplicatedRowIds(plan)) return null
+        fun holds(courses: List<DegreePlanCourse>): Boolean =
+            courses.any { item ->
+                item.id != course.id && item.key == key && !DegreeCourseRepeats.countsSeparately(item, course)
+            }
+        if (plan.completed.any { it.id == course.id }) {
+            val planned = plan.terms.filter { holds(it.courses) }
+            return if (planned.isNotEmpty()) {
+                "Also planned in ${planned.joinToString(", ") { it.shortName }}. Each copy still counts."
+            } else {
+                "Listed more than once in completed courses. Each copy still counts."
+            }
+        }
+        if (holds(plan.completed)) return "Already in your completed courses. Each copy still counts."
+        val ownTerm = plan.terms.firstOrNull { term -> term.courses.any { it.id == course.id } }
+        if (ownTerm != null && holds(ownTerm.courses)) {
+            return "Listed more than once in ${termName ?: ownTerm.shortName}. Each copy still counts."
+        }
+        val others = plan.terms.filter { it.id != ownTerm?.id && holds(it.courses) }
+        if (others.isNotEmpty()) {
+            return "Also planned in ${others.joinToString(", ") { it.shortName }}. Each copy still counts."
+        }
+        return null
+    }
+
+    /** First copy keeps the course code. Later copies are "CS 4973 (2)", including warned ones. */
+    fun courseCopyLabel(plan: DegreePlan, course: DegreePlanCourse): String {
+        val key = course.key ?: return course.label.ifBlank { "Course" }
+        val id = key.description
+        val copies = planRows(plan).filter { it.key == key }
+        val index = copies.indexOfFirst { it.id == course.id }
+        return if (index > 0) "$id (${index + 1})" else id
+    }
+
+    /**
+     * Builds a degree-plan row from form inputs, keeping the catalog title when [title] is blank
+     * so the "topic" duplicate exemption still applies to special-topics courses.
+     */
+    fun courseFromDraft(
+        code: String,
+        title: String,
+        enteredCredits: Double,
+        listed: Course? = null,
+    ): DegreePlanCourse {
+        val parsedKey = CourseKey.parse(code)
+        val seeded = VariableCredits.seed(listed, enteredCredits)
+        val fallbackLabel = parsedKey?.description ?: code.trim()
+        val resolvedTitle = title.trim().ifBlank { listed?.title?.takeIf { it.isNotBlank() } ?: fallbackLabel }
+        return DegreePlanCourse.of(
+            parsedKey,
+            resolvedTitle,
+            seeded.credits,
+            fallbackLabel,
+            creditLow = seeded.low,
+            creditHigh = seeded.high,
+        )
+    }
+
     private fun planRows(plan: DegreePlan): List<DegreePlanCourse> =
         plan.completed + plan.terms.flatMap { it.courses }
 
