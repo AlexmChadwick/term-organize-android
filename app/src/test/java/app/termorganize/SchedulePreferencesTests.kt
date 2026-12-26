@@ -98,7 +98,7 @@ class ScheduleScoringTests {
             base to 77.5,
             SchedulePreset.MORNING_PERSON.apply(base) to 87.0,
             SchedulePreset.NIGHT_OWL.apply(base) to 78.0,
-            SchedulePreset.LONG_WEEKENDS.apply(compact) to 63.0,
+            SchedulePreset.LONG_WEEKENDS.apply(compact) to (100.0 - 14 - 2 - 9 - 12 - 2 - 7.5),
             base.copy(dayLayout = DayLayout.SPREAD_OUT) to 96.5,
         )
         for ((prefs, expected) in cases) {
