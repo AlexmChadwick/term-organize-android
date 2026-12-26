@@ -1207,7 +1207,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             { sentence = it },
             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             label = { Text("Describe the week") },
-            supportingText = { Text("Example: morning person, no class after 4pm, Fridays off, in person.") },
+            supportingText = { Text("Example: morning person, nothing after 4pm, Fridays off, in person.") },
         )
         Button(onClick = { model.applyPreferences(plan.id, sentence) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply description") }
         SettingSwitch("Hide full sections", plan.filters.hideFullSections) { model.setFilters(plan.id, plan.filters.copy(hideFullSections = it)) }
