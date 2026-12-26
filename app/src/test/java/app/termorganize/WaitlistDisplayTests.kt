@@ -19,6 +19,7 @@ import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleGenerator
 import app.termorganize.logic.schedule.inputs
 import app.termorganize.logic.search.CatalogIndex
+import app.termorganize.logic.watchlist.WatchlistAlert
 import app.termorganize.logic.watchlist.WatchlistComparison
 import app.termorganize.logic.watchlist.newWatchItem
 import app.termorganize.logic.schedule.ScheduleEngine
@@ -204,6 +205,37 @@ class WaitlistDisplayTests {
         assertEquals(listOf("CS 3100", "CS 3000"), codes)
     }
 
+    @Test fun openSeatsSearchRanksMixedCoursesByAvailableSeatsAndDropsQueuedOnlyCourses() {
+        val queued = gsec("1", seats = 30, count = 1, start = 9).copy(waitlistCapacity = 0)
+        val open = gsec("2", seats = 2, count = 0, start = 11)
+        val index = CatalogIndex.build(
+            TermCatalog(
+                term = Term("202710", "Fall 2026 Semester"),
+                courses = listOf("3000", "3100", "3200").map { Course("CS", it, "CS $it") },
+                sections = listOf(
+                    queued, open,
+                    open.copy(crn = "3", number = "3100", seatsRemaining = 3),
+                    queued.copy(crn = "4", number = "3200"),
+                ),
+            ),
+        )
+        val query = SearchQuery(filters = SearchFilters(openSeatsOnly = true), sort = SearchSort.OPEN_SEATS)
+        val results = SearchEngine.search(query, index).results
+        assertEquals(listOf("CS 3100", "CS 3000"), results.map { it.course.code })
+        assertEquals(listOf(3, 2), results.map { it.stats.seatsRemaining })
+        assertEquals(1, results.last().stats.sectionCount)
+    }
+
+    @Test fun scheduleTreatsAQueueOfUnknownCapacityLikeAFullSection() {
+        val queued = gsec("1", seats = 5, count = 1, start = 9).copy(waitlistCapacity = 0)
+        val full = queued.copy(seatsRemaining = 0, waitlistCount = 0)
+        val measured = ScheduleEngine.measure(listOf(queued))
+        assertEquals(0, measured.minSeats)
+        assertEquals(0, measured.totalSeats)
+        assertEquals(1, measured.fullSections)
+        assertEquals(ScheduleEngine.measure(listOf(full)).score, measured.score, 0.0)
+    }
+
     @Test fun scheduleMeasureCountsOnlyOpenSeats() {
         val g = ScheduleEngine.measure(listOf(gsec("1", seats = 30, count = 3, start = 9), gsec("2", seats = 4, count = 0, start = 11)))
         assertEquals(0, g.minSeats)
@@ -226,6 +258,20 @@ class WaitlistDisplayTests {
     @Test fun watchSeedsOpenSeatsWhenNoQueue() {
         val item = newWatchItem(section(seats = 2, cap = 10, count = 0), "Title")
         assertEquals(2, item.lastSeatsRemaining)
+    }
+
+    @Test fun seededWatchAlertsOnceWhenQueueClearsWithoutAChangeInReportedSeats() {
+        val queued = section(seats = 2, cap = 10, count = 3).copy(waitlistRemaining = 7)
+        val item = newWatchItem(queued, "Title", termCode = "202730")
+        assertEquals(7, item.lastWaitlistRemaining)
+        val unchanged = WatchlistComparison.compare(listOf(item), live(queued), 1L)
+        assertTrue(unchanged.alerts.isEmpty())
+
+        val cleared = live(queued.copy(waitlistCount = 0, waitlistRemaining = 10))
+        val opened = WatchlistComparison.compare(unchanged.items, cleared, 2L)
+        assertEquals(WatchlistAlert.Kind.SEATS, opened.alerts.single().kind)
+        assertEquals(2, opened.items.single().lastSeatsRemaining)
+        assertTrue(WatchlistComparison.compare(opened.items, cleared, 3L).alerts.isEmpty())
     }
 
     private fun watch(seats: Int) = WatchItem(
