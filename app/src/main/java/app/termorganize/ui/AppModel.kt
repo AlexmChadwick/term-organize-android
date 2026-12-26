@@ -139,6 +139,7 @@ class AppModel internal constructor(
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
     private val courseInfoLock = Mutex()
     private val courseDetailsWrites = Mutex()
+    internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
     private val courseInfos by lazy {
         CourseInfoStore(
@@ -943,6 +944,8 @@ class AppModel internal constructor(
                         sections = current.catalog.sections.filter { it.courseKey != key } + enriched,
                     )
                     val catalog = if (updated == null) next else next.recomputePostreqs()
+                    beforeCourseDetailsSave?.invoke()
+                    if (_index.value !== current) return@withLock
                     withContext(Dispatchers.IO) { catalogs.save(catalog) }
                     if (_index.value === current) adopt(catalog)
                 }
@@ -969,10 +972,13 @@ class AppModel internal constructor(
                 }
             }
             fresh.onSuccess { sections ->
-                val next = _index.value?.replacingCourse(key, null, sections)?.catalog ?: return@onSuccess
-                withContext(Dispatchers.IO) { catalogs.save(next) }
-                adopt(next)
-                onDone(sections)
+                val applied = courseDetailsWrites.withLock {
+                    val next = _index.value?.replacingCourse(key, null, sections)?.catalog ?: return@withLock false
+                    withContext(Dispatchers.IO) { catalogs.save(next) }
+                    adopt(next)
+                    true
+                }
+                if (applied) onDone(sections)
             }.onFailure { _error.value = it.message ?: "Couldn’t refresh seats" }
         }
     }
