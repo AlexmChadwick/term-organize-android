@@ -772,7 +772,6 @@ object ScheduleGenerator {
         if (!filters.freeDays.isEmpty) out += "Allow classes on ${filters.freeDays.shortLabel}."
         if (filters.hideFullSections || filters.minSeats > 0 || prefs.seats == SeatPolicy.OPEN_ONLY) out += "Include full sections or a waitlist."
         if (prefs.activeBlockedTimes.isNotEmpty()) out += "Shorten or turn off a blocked time."
-        if (out.isEmpty()) out += "Two required courses overlap in every combination. Move one to another semester if your degree plan allows it."
         return out.distinct()
     }
 }

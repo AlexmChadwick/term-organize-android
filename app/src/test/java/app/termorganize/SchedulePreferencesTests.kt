@@ -45,6 +45,7 @@ import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
 import app.termorganize.logic.schedule.ScheduleBlockerOption
+import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.SchedulePreferencesContext
 import app.termorganize.logic.schedule.ScheduleReorderOption
@@ -329,6 +330,41 @@ class SchedulePreferencesFilterTests {
         val relaxed = generate(courses, required.copy(minimumBreakStrength = PreferenceStrength.PREFERRED))
         assertEquals(1, relaxed.totalFound)
         assertTrue(relaxed.schedules.first().reasons.any { it.isCaveat && it.text == "Tight between buildings" })
+    }
+
+    @Test fun mixedPairsReportWalkingTimeUntilEveryCombinationOverlaps() {
+        val a = course("A", "1", listOf(section("A1", "A", "1", listOf(1), 9.0, 10.0)))
+        val overlap = section("B1", "B", "1", listOf(1), 9.5, 10.5)
+        val walk = section("B2", "B", "1", listOf(1), 10.0, 11.0, building = "SL")
+        val b = course("B", "1", listOf(overlap, walk))
+        val prefs = SchedulePreferences(
+            breaks = BreakPreference.AT_LEAST, minimumBreakMinutes = 15, minimumBreakStrength = PreferenceStrength.REQUIRED,
+        )
+        val courses = listOf(a, b)
+        val diagnostics = generate(courses, prefs).diagnostics
+        assertEquals(ConflictReason.TRAVEL_TIME, diagnostics.conflictingPairs.single().reason)
+        assertTrue(diagnostics.suggestions.single().contains("walking time"))
+        val blockers = ScheduleGenerator.analyzeBlockers(courses, ScheduleFilters(), prefs, diagnostics)
+        assertEquals(2, blockers.options.size)
+        for (option in blockers.options) {
+            val detail = ScheduleNoResultsText.detail(option, blockers, "Fall")
+            assertTrue(detail.contains("walking time"))
+            assertFalse(detail.contains("overlaps"))
+        }
+        val onlyOverlap = generate(listOf(a, b.copy(excludedCRNs = setOf("B2"))), prefs).diagnostics
+        assertEquals(ConflictReason.OVERLAP, onlyOverlap.conflictingPairs.single().reason)
+        assertTrue(onlyOverlap.suggestions.single().contains("overlap"))
+    }
+
+    @Test fun aDailyLimitDoesNotImplyATimeConflict() {
+        val courses = listOf(
+            course("A", "1", listOf(section("A1", "A", "1", listOf(1), 9.0, 10.0))),
+            course("B", "1", listOf(section("B1", "B", "1", listOf(1), 11.0, 12.0))),
+        )
+        val result = generate(courses, SchedulePreferences(maxClassesPerDay = 1))
+        assertEquals(0, result.totalFound)
+        assertTrue(result.diagnostics.conflictingPairs.isEmpty())
+        assertTrue(result.diagnostics.suggestions.none { "overlap" in it })
     }
 
     @Test fun halfTermSectionsAtTheSameTimeStillDontConflictWithPreferences() {
@@ -1477,7 +1513,7 @@ class ScheduleBlockerTests {
         assertEquals(listOf(missing.key, pinned.key, early.key), analysis.unschedulable)
         val option = analysis.options.single()
         assertEquals(listOf(pinned.key, missing.key, early.key), option.courses)
-        val detail = app.termorganize.logic.schedule.ScheduleNoResultsText.detail(option, analysis, "Fall")
+        val detail = ScheduleNoResultsText.detail(option, analysis, "Fall")
         assertTrue(detail.contains("A 1's chosen section is unavailable"))
         assertFalse(detail.contains("A 1 isn’t offered"))
     }

@@ -252,10 +252,14 @@ internal object ScheduleEngine {
         }
         if (totalFound == 0) {
             val pairs = if (exhaustive) conflictingPairs(search, slots, courses) else emptyList()
-            diagnostics = diagnostics.copy(
-                conflictingPairs = pairs,
-                suggestions = ScheduleGenerator.suggestions(courses, kept, filters, preferences),
-            )
+            val suggestions = ScheduleGenerator.suggestions(courses, kept, filters, preferences).toMutableList()
+            if (pairs.any { it.reason == ConflictReason.TRAVEL_TIME }) {
+                suggestions += "Lower the required walking time or make a course optional."
+            }
+            if (pairs.any { it.reason == ConflictReason.OVERLAP }) {
+                suggestions += "Two required courses overlap in every combination. Move one to another semester if your degree plan allows it."
+            }
+            diagnostics = diagnostics.copy(conflictingPairs = pairs, suggestions = suggestions)
             return ScheduleGenerationResult(totalFound = 0, isExhaustive = exhaustive, diagnostics = diagnostics)
         }
         val schedules = ArrayList<GeneratedSchedule>(collector.count)

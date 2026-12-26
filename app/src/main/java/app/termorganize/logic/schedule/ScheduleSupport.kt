@@ -554,7 +554,8 @@ data class ScheduleBlockerAnalysis(
     val isIncomplete: Boolean = false,
     val unavailable: List<CourseKey> = emptyList(),
 ) {
-    fun clashes(key: CourseKey): List<CourseKey> = conflictingPairs.mapNotNull { pair ->
+    fun clashes(key: CourseKey, reason: ConflictReason? = null): List<CourseKey> = conflictingPairs.mapNotNull { pair ->
+        if (reason != null && pair.reason != reason) return@mapNotNull null
         when (key) {
             pair.first -> pair.second
             pair.second -> pair.first
@@ -706,8 +707,11 @@ object ScheduleNoResultsText {
             }
         }
         if (option.courses.size == 1) {
-            val clashes = blockers.clashes(option.courses.first())
-            if (clashes.isNotEmpty()) parts += "overlaps ${list(clashes)}"
+            val key = option.courses.single()
+            val overlaps = blockers.clashes(key, ConflictReason.OVERLAP)
+            val walks = blockers.clashes(key, ConflictReason.TRAVEL_TIME)
+            if (overlaps.isNotEmpty()) parts += "overlaps ${list(overlaps)}"
+            if (walks.isNotEmpty()) parts += "too little walking time between ${key.description} and ${list(walks)}"
         }
         return parts.joinToString(" · ")
     }
