@@ -1462,6 +1462,25 @@ class ScheduleDraftTests {
 }
 
 class ScheduleBlockerTests {
+    @Test fun missingPinsAreDistinctFromMissingCoursesAndFilteredSections() {
+        val pinned = course("A", "1", emptyList()).copy(locked = true, unavailableCRN = "12345")
+        val missing = course("B", "1", emptyList())
+        val early = course("C", "1", listOf(section("C1", "C", "1", listOf(2), 8.0, 9.0)))
+        val viable = course("D", "1", listOf(section("D1", "D", "1", listOf(2), 10.0, 11.0)))
+        val analysis = ScheduleGenerator.analyzeBlockers(
+            listOf(pinned, missing, early, viable), ScheduleFilters(earliestStart = 540),
+        )
+        assertEquals(listOf(pinned.key), analysis.unavailable)
+        assertEquals(listOf(missing.key), analysis.notOffered)
+        assertEquals(listOf(early.key), analysis.filteredOut)
+        assertEquals(listOf(missing.key, pinned.key, early.key), analysis.unschedulable)
+        val option = analysis.options.single()
+        assertEquals(listOf(pinned.key, missing.key, early.key), option.courses)
+        val detail = app.termorganize.logic.schedule.ScheduleNoResultsText.detail(option, analysis, "Fall")
+        assertTrue(detail.contains("A 1's chosen section is unavailable"))
+        assertFalse(detail.contains("A 1 isn’t offered"))
+    }
+
     @Test fun findsTheCourseThatAlwaysClashes() {
         val courses = listOf(
             course("A", "1", listOf(section("A1", "A", "1", listOf(1), 9.0, 10.0))),

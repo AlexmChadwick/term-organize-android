@@ -552,6 +552,7 @@ data class ScheduleBlockerAnalysis(
     val options: List<ScheduleBlockerOption> = emptyList(),
     val conflictingPairs: List<ConflictPair> = emptyList(),
     val isIncomplete: Boolean = false,
+    val unavailable: List<CourseKey> = emptyList(),
 ) {
     fun clashes(key: CourseKey): List<CourseKey> = conflictingPairs.mapNotNull { pair ->
         when (key) {
@@ -561,7 +562,7 @@ data class ScheduleBlockerAnalysis(
         }
     }
 
-    val unschedulable: List<CourseKey> get() = notOffered + filteredOut
+    val unschedulable: List<CourseKey> get() = notOffered + unavailable + filteredOut
     val blockingCourses: List<CourseKey> get() = options.firstOrNull()?.courses.orEmpty()
     val allBlockingCourses: List<CourseKey>
         get() {
@@ -606,11 +607,17 @@ fun ScheduleGenerator.analyzeBlockers(
     }
     val dead = ArrayList<Int>()
     val notOffered = ArrayList<CourseKey>()
+    val unavailable = ArrayList<CourseKey>()
     val filteredOut = ArrayList<CourseKey>()
     for (index in required) {
         if (!base.courses[index].isBlocked) continue
         dead += index
-        if (base.courses[index].totalSections == 0) notOffered += courses[index].key else filteredOut += courses[index].key
+        val report = base.courses[index]
+        when {
+            report.unavailableCRN != null -> unavailable += report.key
+            report.totalSections == 0 -> notOffered += report.key
+            else -> filteredOut += report.key
+        }
     }
     val others = required.filter { it !in dead }
     var probes = 0
@@ -651,7 +658,15 @@ fun ScheduleGenerator.analyzeBlockers(
         found = hits
     }
     val options = found.sortedWith(compareBy<ScheduleBlockerOption> { it.courses.size }.thenByDescending { it.scheduleCount })
-    return ScheduleBlockerAnalysis(required.size, notOffered, filteredOut, options, base.conflictingPairs, incomplete)
+    return ScheduleBlockerAnalysis(
+        requiredCount = required.size,
+        notOffered = notOffered,
+        unavailable = unavailable,
+        filteredOut = filteredOut,
+        options = options,
+        conflictingPairs = base.conflictingPairs,
+        isIncomplete = incomplete,
+    )
 }
 
 object ScheduleNoResultsText {
@@ -685,6 +700,7 @@ object ScheduleNoResultsText {
         parts += if (option.isLowerBound) "${option.scheduleCount}+ $noun" else "${option.scheduleCount} $noun"
         for (key in option.courses) {
             when (key) {
+                in blockers.unavailable -> parts += "${key.description}'s chosen section is unavailable"
                 in blockers.notOffered -> parts += "${key.description} isn’t offered in $termName"
                 in blockers.filteredOut -> parts += "your rules rule out every ${key.description} section"
             }
