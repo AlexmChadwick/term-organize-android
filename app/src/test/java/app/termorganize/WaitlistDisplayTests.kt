@@ -2,7 +2,7 @@ package app.termorganize
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import app.termorganize.core.model.AppJson
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
@@ -95,6 +95,7 @@ class WaitlistDisplayTests {
     @Test fun waitlistWithoutCapacityIsNotOpenAndShowsTheCount() {
         val s = section(seats = 2, cap = 0, count = 4)
         assertEquals("Waitlist 4", s.waitlistLabel)
+        assertEquals("0 of 15 open, 4 on the waitlist", s.seatsSpokenLabel)
         assertFalse(s.isOpen)
         assertTrue(s.isFull)
     }
@@ -122,13 +123,14 @@ class WaitlistDisplayTests {
 
     @Test fun seatsRowIsSpokenAsOneMergedDescriptionWithTheWaitlistNumbers() {
         rule.setContent { SectionSeatsText(section(seats = 0, cap = 10, count = 3)) }
-        rule.onNodeWithContentDescription("Full, 0 of 15 open, 3 of 10 on the waitlist").assertExists()
+        rule.onNodeWithText("Full, Waitlist 3/10")
+            .assertContentDescriptionEquals("Full, 3 of 10 on the waitlist")
     }
 
     @Test fun spokenLabelForQueuedSectionWithSeatsAndOpenSection() {
         assertEquals("0 of 15 open, 3 of 10 on the waitlist", section(seats = 2, cap = 10, count = 3).seatsSpokenLabel)
         assertEquals("2 of 15 open, 0 of 10 on the waitlist", section(seats = 2, cap = 10, count = 0).seatsSpokenLabel)
-        assertEquals("Full, 0 of 15 open", section(seats = 0).seatsSpokenLabel)
+        assertEquals("Full", section(seats = 0).seatsSpokenLabel)
     }
 
     @Test fun seatsLabelFollowsAndroidCapacityPolicy() {
