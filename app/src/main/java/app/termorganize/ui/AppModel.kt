@@ -97,9 +97,6 @@ import app.termorganize.logic.schedule.events
 import app.termorganize.logic.schedule.insertAll
 import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.logic.search.CourseAppSearch
-import app.termorganize.logic.search.SearchEngine
-import app.termorganize.logic.search.SearchFilters
-import app.termorganize.logic.search.SearchQuery
 import app.termorganize.logic.widget.WidgetMeeting
 import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
@@ -409,9 +406,6 @@ class AppModel internal constructor(
             dao.upsert(UserRow(json = UserJson.encode(next)))
         }
     }
-
-    fun search(text: String, filters: SearchFilters = SearchFilters()) =
-        _index.value?.let { SearchEngine.search(SearchQuery(text, filters), it) }
 
     fun course(key: CourseKey): Course? = _index.value?.course(key)
     fun sections(key: CourseKey): List<CourseSection> = _index.value?.sections(key).orEmpty()

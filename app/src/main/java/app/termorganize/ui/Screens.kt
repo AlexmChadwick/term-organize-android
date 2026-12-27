@@ -161,7 +161,9 @@ import app.termorganize.logic.schedule.SchedulePreferences
 import app.termorganize.logic.schedule.SchedulePreset
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
+import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
+import app.termorganize.logic.search.SearchQuery
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
@@ -464,27 +466,48 @@ internal fun SectionSeatsText(section: CourseSection) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Unit, listDetail: Boolean = false) {
     val index by model.index.collectAsState()
     val user by model.user.collectAsState()
+    SearchContent(
+        catalog = index, initial = initial, open = open, listDetail = listDetail,
+        history = user.searchHistory, saveSearch = model::rememberSearch, indexSearch = model::courseIndexHits,
+    ) { course ->
+        CourseScreen(course, model, back = {}, embedded = true)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SearchContent(
+    catalog: CatalogIndex?,
+    initial: String,
+    open: (String) -> Unit,
+    listDetail: Boolean,
+    history: List<String>,
+    saveSearch: (String) -> Unit,
+    indexSearch: (CatalogIndex, String) -> List<CourseAppSearch.Hit>,
+    detail: @Composable (Course) -> Unit,
+) {
     var text by remember(initial) { mutableStateOf(initial) }
     var filters by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
-    val response = remember(text, filters, index) { model.search(text, filters) }
-    val catalog = index
-    var indexed by remember(text, filters, catalog) { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
-    LaunchedEffect(text, filters, catalog) {
-        if (catalog != null && text.isNotBlank() && filters.isEmpty && response?.isEmpty == true) {
-            indexed = withContext(Dispatchers.IO) { model.courseIndexHits(catalog, text) }
+    val query = SearchQuery(text, filters)
+    val response = remember(query, catalog) {
+        if (catalog == null || (query.text.isBlank() && query.filters.isEmpty)) null
+        else SearchEngine.search(query, catalog)
+    }
+    var indexed by remember(query, catalog) { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
+    LaunchedEffect(query, catalog) {
+        if (catalog != null && query.text.isNotBlank() && query.filters.isEmpty && response?.isEmpty == true) {
+            indexed = withContext(Dispatchers.IO) { indexSearch(catalog, query.text) }
         }
     }
-    val browsing = response == null || (text.isBlank() && filters.isEmpty)
     val catalogRows = response?.results?.take(80).orEmpty()
     val rows = if (catalogRows.isNotEmpty()) {
         catalogRows.map { result ->
-            val note = index?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
+            val note = catalog?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
             val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote, note).joinToString(" · ")
             CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
         }
@@ -510,16 +533,16 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                 )
                 ChipFlow {
                     FilterChip(selected = showFilters, onClick = { showFilters = true }, label = { Text(if (filters.activeCount == 0) "Filters" else "Filters · ${filters.activeCount}") })
-                    if (text.isNotBlank()) TextButton(onClick = { model.rememberSearch(text) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save search") }
+                    if (text.isNotBlank()) TextButton(onClick = { saveSearch(text) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save search") }
                 }
             }
             when {
-                index == null -> CircularProgressIndicator(Modifier.padding(24.dp))
-                browsing -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                catalog == null -> CircularProgressIndicator(Modifier.padding(24.dp))
+                response == null -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Recent searches", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                    if (user.searchHistory.isEmpty()) EmptyText("Nothing saved yet.")
+                    if (history.isEmpty()) EmptyText("Nothing saved yet.")
                     ChipFlow {
-                        user.searchHistory.forEach { item -> AssistChip(onClick = { text = item }, label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
+                        history.forEach { item -> AssistChip(onClick = { text = item }, label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
                     }
                 }
                 else -> Column(Modifier.weight(1f).fillMaxWidth()) {
@@ -589,22 +612,22 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
     if (listDetail) {
         Row(Modifier.fillMaxSize()) {
             listPane(Modifier.weight(0.42f).fillMaxHeight())
-            val shown = catalogRows.getOrNull(safeSelected)?.course
+            val shown = rows.getOrNull(safeSelected)?.let { catalog?.course(CourseKey(it.subject, it.number)) }
             Box(Modifier.weight(0.58f).fillMaxHeight()) {
                 if (shown == null) {
                     EmptyText("Select a course to see its sections.")
                 } else {
-                    CourseScreen(shown, model, back = {}, embedded = true)
+                    detail(shown)
                 }
             }
         }
     } else {
         listPane(Modifier.fillMaxSize())
     }
-    if (showFilters && index != null) {
+    if (showFilters && catalog != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState) {
-            FilterSheet(index!!, filters, { filters = it }, { showFilters = false })
+            FilterSheet(catalog, filters, { filters = it }, { showFilters = false })
         }
     }
 }
