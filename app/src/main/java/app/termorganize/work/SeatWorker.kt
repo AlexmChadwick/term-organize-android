@@ -33,7 +33,7 @@ class SeatCheckWorker internal constructor(
     override suspend fun doWork(): Result {
         val dao = AppDatabase.create(applicationContext).userDao()
         val stored = dao.get() ?: return Result.success()
-        val data = UserJson.decode(stored.json)
+        val data = UserJson.recoverStored(stored.json) ?: return Result.success()
         if (!data.preferences.backgroundRefreshEnabled || data.watchlist.isEmpty()) return Result.success()
         val live = mutableMapOf<String, MutableMap<CourseKey, MutableList<CourseSection>>>()
         val client = banner.create()

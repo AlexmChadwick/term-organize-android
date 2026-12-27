@@ -17,6 +17,7 @@ import app.termorganize.core.model.AppJson
 import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.widget.WidgetScheduleData
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 
 @Entity(tableName = "user_document")
@@ -64,4 +65,21 @@ object WidgetFiles {
 object UserBackup {
     fun encode(data: UserData) = UserJson.encode(data)
     fun decode(text: String) = UserJson.decode(text)
+
+    // A replacement must not silently discard broken records as local recovery does.
+    fun decodeForImport(text: String): UserData? {
+        return try {
+            val root = AppJson.user.parseToJsonElement(text) as? JsonObject ?: return null
+            val data = AppJson.user.decodeFromJsonElement(UserData.serializer(), root)
+            // An intentionally empty export still has the complete backup structure.
+            if (data == UserData(version = data.version) && !root.keys.containsAll(backupFields)) return null
+            data.copy(version = maxOf(data.version, UserData().version))
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private val backupFields = setOf(
+        "preferences", "saved", "recents", "plans", "watchlist", "searchHistory", "degreePlans",
+    )
 }

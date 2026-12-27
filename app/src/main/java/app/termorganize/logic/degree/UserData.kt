@@ -416,6 +416,13 @@ object UserJson {
     fun encode(data: UserData): String = AppJson.user.encodeToString(UserData.serializer(), data)
     fun decode(text: String): UserData = decodeElement(AppJson.user.parseToJsonElement(text))
 
+    fun recoverStored(text: String): UserData? = try {
+        val root = AppJson.user.parseToJsonElement(text) as? JsonObject
+        root?.let(::decodeElement)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
     fun decodeElement(element: JsonElement): UserData {
         val obj = element.jsonObject
         return UserData(

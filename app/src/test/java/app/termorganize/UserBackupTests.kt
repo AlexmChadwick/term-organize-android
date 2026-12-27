@@ -27,6 +27,7 @@ class UserBackupTests {
         val text = UserBackup.encode(data)
         val restored = UserBackup.decode(text)
         assertEquals(data, restored)
+        assertEquals(data, UserBackup.decodeForImport(text))
         assertEquals(data, UserJson.decode(text))
         assertEquals(data, UserBackup.decode(UserBackup.encode(restored)))
     }
@@ -155,5 +156,33 @@ class UserBackupTests {
         assertEquals(SubstitutionChange.Waive, plan.substitutions.single().change)
         assertEquals(key, plan.courseEquivalences.single().course)
         roundTrip(data)
+    }
+
+    @Test fun unreadableDocumentsNeverProduceReplacementData() {
+        for (text in listOf("", " ", "null", "[]", "true", "42", "\"text\"", "{", """{"plans":[""", "{} trailing")) {
+            assertNull(text, UserJson.recoverStored(text))
+            assertNull(text, UserBackup.decodeForImport(text))
+        }
+    }
+
+    @Test fun unrelatedOrDamagedObjectsCannotReplaceExistingData() {
+        for (text in listOf(
+            "{}", """{"version":2}""", """{"other":"data"}""", """{"preferences":{"unknown":true}}""",
+            """{"plans":[]}""", """{"plans":{}}""", """{"saved":[{}]}""",
+            """{"plans":[{"name":"Good","termCode":"202710"},{}]}""",
+            """{"preferences":false,"searchHistory":["keep"]}""",
+            """{"searchHistory":["good",false]}""",
+        )) {
+            assertNull(text, UserBackup.decodeForImport(text))
+        }
+    }
+
+    @Test fun importsUpgradeLegacyVersionsAndReadAdditiveFutureFields() {
+        val old = UserBackup.decodeForImport("""{"version":1,"searchHistory":["x"]}""")
+        assertEquals(UserData(searchHistory = listOf("x")), old)
+        val future = UserBackup.decodeForImport("""
+            {"version":42,"newSection":true,"preferences":{"showWeekends":true,"newField":7}}
+        """.trimIndent())
+        assertEquals(UserData(version = 42, preferences = AppPreferences(showWeekends = true)), future)
     }
 }

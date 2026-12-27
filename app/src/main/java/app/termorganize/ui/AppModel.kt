@@ -37,6 +37,7 @@ import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.TermMenu
 import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
+import app.termorganize.data.UserBackup
 import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.CatalogProgram
@@ -167,8 +168,12 @@ class AppModel internal constructor(
     init {
         viewModelScope.launch {
             try {
-                val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
-                if (stored != null) _user.value = stored
+                val stored = withContext(Dispatchers.IO) { dao.get() }
+                if (stored != null) {
+                    val data = withContext(Dispatchers.IO) { UserJson.recoverStored(stored.json) }
+                    if (data != null) _user.value = data
+                    else report("Saved data could not be read. You can import a backup in Settings.")
+                }
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -973,15 +978,26 @@ class AppModel internal constructor(
         }
     }
 
-    fun exportUser(): Uri = writeShare("term-organize-data.json", UserJson.encode(_user.value).toByteArray(), "application/json")
+    fun exportUser(): Uri = writeShare("term-organize-data.json", UserBackup.encode(_user.value).toByteArray(), "application/json")
 
     fun importUser(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }?.decodeToString() ?: return@launch
-            val decoded = runCatching { UserJson.decode(text) }.getOrNull() ?: return@launch
+            val decoded = try {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+                    UserBackup.decodeForImport(it.readBytes().decodeToString(throwOnInvalidSequence = true))
+                }
+            } catch (_: java.io.IOException) {
+                null
+            } catch (_: SecurityException) {
+                null
+            }
+            if (decoded == null) {
+                report("Could not read this backup. Your data was not changed.")
+                return@launch
+            }
+            dao.upsert(UserRow(json = UserJson.encode(decoded)))
             withContext(Dispatchers.Main) {
                 _user.value = decoded
-                dao.upsert(UserRow(json = UserJson.encode(decoded)))
                 publishWidget()
             }
         }
