@@ -7,6 +7,7 @@ import app.termorganize.core.banner.BannerSection
 import app.termorganize.core.banner.CatalogBuilder
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.VariableCredits
@@ -16,6 +17,7 @@ import app.termorganize.logic.degree.CourseRange
 import app.termorganize.logic.degree.CreditSync
 import app.termorganize.logic.degree.DegreeAudit
 import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanCourse
@@ -30,6 +32,7 @@ import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.schedule.ResolvedPlan
 import app.termorganize.logic.search.CatalogIndex
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -49,6 +52,47 @@ class VariableCreditTests {
         assertEquals("Credits: 4 (1 to 8)", VariableCredits.label(4.0, 1.0, 8.0))
         assertFalse(VariableCredits.isVariable(4.0, 4.0))
         assertTrue(VariableCredits.isVariable(1.0, 8.0))
+    }
+
+    @Test fun draftAppliesEachScheduleChoiceOnceToPlannedThenCompletedCopies() {
+        val row = DegreePlanCourse.of(readings, "Readings", 2.0, creditLow = 1.0, creditHigh = 8.0)
+        val source = DegreePlan(
+            name = "Original",
+            completed = listOf(row),
+            terms = listOf(DegreePlanTerm(season = PlanSeason.FALL, year = 2026, courses = listOf(row.copy(id = "planned")))),
+        )
+        val schedule = SchedulePlan(
+            name = "Copies", termCode = "202710", isPrimary = true,
+            courses = listOf(3.0, 7.0, 5.0).map { PlanCourse(readings, credits = it) },
+        )
+        val draft = DegreePlanAutofill.newDegreePlanDraft("Draft", source, listOf(schedule), { null }, Instant.EPOCH)
+        assertEquals(listOf(3.0, 5.0), draft.terms.single().courses.map { it.credits })
+        assertEquals(7.0, draft.completed.single().credits, 0.0)
+        assertTrue(draft.completed.single().isVariableCredit)
+        assertEquals(2.0, source.completed.single().credits, 0.0)
+    }
+
+    @Test fun draftUsesAnUnambiguousSectionRangeAndKeepsSiblingChoicesSeparate() {
+        val catalog = CatalogIndex.build(TermCatalog(
+            term = Term("202710", "Fall 2026"),
+            courses = listOf(Course("CS", "8982", "Readings", minCredits = 1.0, maxCredits = 8.0, creditHours = 4.0)),
+            sections = listOf(CourseSection("11111", "CS", "8982", creditHourLow = 2.0, creditHourHigh = 5.0, creditHours = 3.0)),
+        ))
+        fun draft(vararg rows: PlanCourse): List<DegreePlanCourse> {
+            val schedule = SchedulePlan(
+                name = "Readings", termCode = "202710", isPrimary = true,
+                courses = rows.toList(), selectedCRNs = listOf("11111"),
+            )
+            return DegreePlanAutofill.newDegreePlanDraft("Draft", null, listOf(schedule), { catalog }, Instant.EPOCH)
+                .terms.single().courses
+        }
+        val single = draft(PlanCourse(readings)).single()
+        assertEquals("11111", single.crn)
+        assertEquals(3.0, single.credits, 0.0)
+        val copies = draft(PlanCourse(readings, crn = "11111", credits = 7.0), PlanCourse(readings, credits = 7.0))
+        assertEquals(listOf("11111", null), copies.map { it.crn })
+        assertEquals(listOf(5.0, 7.0), copies.map { it.credits })
+        assertEquals(listOf(5.0, 8.0), copies.map { it.creditHigh })
     }
 
     @Test fun duplicateCopiesKeepDifferentChoicesAndBothCount() {

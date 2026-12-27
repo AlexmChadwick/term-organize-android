@@ -6,6 +6,7 @@ package app.termorganize.logic.degree
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseEquivalences
 import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.VariableCredits
@@ -684,6 +685,20 @@ object DegreePlanAutofill {
         return exact + copies + closest
     }
 
+    private fun draftCredits(row: PlanCourse, course: Course?, section: CourseSection?): VariableCredits.Seed {
+        val sectionLow = section?.creditHourLow ?: section?.creditHours
+        val low = sectionLow ?: course?.minCredits
+        val high = if (sectionLow != null) section?.creditHourHigh ?: sectionLow else course?.maxCredits
+        if (low == null || high == null) {
+            return VariableCredits.Seed(row.credits ?: 4.0, row.creditLow, row.creditHigh)
+        }
+        if (!VariableCredits.isVariable(low, high)) return VariableCredits.Seed(low, null, null)
+        val hours = if (sectionLow != null) section?.creditHours else course?.creditHours
+        val chosen = row.credits?.let { VariableCredits.clamp(it, low, high) }
+            ?: VariableCredits.defaultChosen(hours, low, high)
+        return VariableCredits.Seed(chosen, low, high)
+    }
+
     fun newDegreePlanDraft(
         name: String,
         source: DegreePlan?,
@@ -709,7 +724,7 @@ object DegreePlanAutofill {
                 },
             )
         }
-        val doneOpen = draft.completed.map { it.key to it.manualCRN }.toMutableList()
+        val completed = draft.completed.toMutableList()
         for (plan in schedulePlans) {
             if (!plan.isPrimary || plan.courses.isEmpty()) continue
             val window = TermCalendar.window(plan.termCode)
@@ -723,49 +738,47 @@ object DegreePlanAutofill {
                 terms += DegreePlanTerm(season = season, year = term.calendarYear)
                 terms.lastIndex
             }
-            val present = terms[position].courses
-            val open = present.indices.toMutableList()
-            val added = present.toMutableList()
-            val consumed = HashSet<Int>()
-            for (planCourse in plan.courses) {
-                val crn = planCourse.manualCRN
-                val inTerm = open.indexOfFirst { indexInTerm ->
-                    val course = added[indexInTerm]
-                    indexInTerm !in consumed && course.key == planCourse.key && course.manualCRN == crn
-                }
-                if (inTerm >= 0) {
-                    val indexInTerm = open.removeAt(inTerm)
-                    consumed += indexInTerm
-                    if (planCourse.credits != null) {
-                        added[indexInTerm] = added[indexInTerm].copy(
-                            credits = planCourse.credits,
-                            creditLow = planCourse.creditLow ?: added[indexInTerm].creditLow,
-                            creditHigh = planCourse.creditHigh ?: added[indexInTerm].creditHigh,
+            val added = terms[position].courses.toMutableList()
+            // Each schedule copy can claim one existing row, planned first, then completed.
+            val unmatched = (added + completed).map { it.id }.toMutableSet()
+            val counts = plan.courses.groupingBy { it.key }.eachCount()
+            for (row in plan.courses) {
+                val crn = row.manualCRN ?: if (counts[row.key] == 1) {
+                    plan.selectedCRNs.singleOrNull { index?.section(it)?.courseKey == row.key }
+                } else null
+                val course = index?.course(row.key)
+                val section = crn?.let { index?.section(it) }?.takeIf { it.courseKey == row.key }
+                val credits = draftCredits(row, course, section)
+                fun matches(course: DegreePlanCourse) =
+                    course.id in unmatched && course.key == row.key && course.manualCRN == crn
+                val target = if (added.any(::matches)) added else completed
+                val match = target.indexOfFirst(::matches)
+                if (match >= 0) {
+                    val existing = target[match]
+                    unmatched.remove(existing.id)
+                    if (row.credits != null) {
+                        val keepRange = course == null && section == null && credits.low == null
+                        target[match] = existing.copy(
+                            credits = credits.credits,
+                            creditLow = if (keepRange) existing.creditLow else credits.low,
+                            creditHigh = if (keepRange) existing.creditHigh else credits.high,
                         )
                     }
                     continue
                 }
-                val finished = doneOpen.indexOfFirst { it.first == planCourse.key && it.second == crn }
-                if (finished >= 0) {
-                    doneOpen.removeAt(finished)
-                    continue
-                }
-                val course: Course? = index?.course(planCourse.key)
-                val seeded = VariableCredits.seed(course, planCourse.credits ?: course?.minCredits ?: course?.maxCredits ?: 4.0)
-                val chosen = planCourse.credits ?: seeded.credits
                 added += DegreePlanCourse.of(
-                    planCourse.key,
-                    DegreePlanFormat.exportTitle(course?.title ?: planCourse.key.description),
-                    chosen,
+                    row.key,
+                    DegreePlanFormat.exportTitle(course?.title ?: row.key.description),
+                    credits.credits,
                     crn = crn,
-                    creditLow = planCourse.creditLow ?: seeded.low,
-                    creditHigh = planCourse.creditHigh ?: seeded.high,
+                    creditLow = credits.low,
+                    creditHigh = credits.high,
                 )
             }
             terms[position] = terms[position].copy(courses = added)
             draft = draft.copy(terms = terms)
         }
-        return draft.sorted()
+        return draft.copy(completed = completed).sorted()
     }
 
     fun nextSemesters(plan: DegreePlan, count: Int = 4, now: Instant = Instant.now()): List<DegreePlanTerm> {
