@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -82,6 +83,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
@@ -108,6 +111,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -1515,6 +1519,32 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             "${plan.completedCredits} completed · ${plan.plannedCredits} planned · ${plan.completedCredits + plan.plannedCredits} total hours",
             style = MaterialTheme.typography.bodyLarge,
         )
+        var showExport by remember(plan.id) { mutableStateOf(false) }
+        if (showExport) {
+            var includeStudent by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { showExport = false },
+                title = { Text("Export PDF") },
+                text = {
+                    Row(
+                        modifier = Modifier.heightIn(min = 48.dp).toggleable(
+                            value = includeStudent, role = Role.Checkbox, onValueChange = { includeStudent = it },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = includeStudent, onCheckedChange = null)
+                        Text("Include student name and ID")
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showExport = false
+                        share(context, model.exportPlanPdf(plan, includeStudent), "application/pdf")
+                    }) { Text("Share PDF") }
+                },
+                dismissButton = { TextButton(onClick = { showExport = false }) { Text("Cancel") } },
+            )
+        }
         val duplicateCount = DegreePlanAnalysis.duplicateKeys(plan).size
         if (duplicateCount > 0) {
             DuplicateWarningNote(
@@ -1525,7 +1555,13 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         ChipFlow {
             if (!plan.isPrimary) TextButton(onClick = { model.setPrimaryDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make primary") }
             TextButton(onClick = { model.duplicateDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
-            TextButton(onClick = { share(context, model.exportPlanPdf(plan), "application/pdf") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export PDF") }
+            TextButton(onClick = {
+                if (plan.studentName.isNullOrBlank() && plan.studentID.isNullOrBlank()) {
+                    share(context, model.exportPlanPdf(plan), "application/pdf")
+                } else {
+                    showExport = true
+                }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export PDF") }
             TextButton(onClick = { model.deleteDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
         Text("Completed", style = MaterialTheme.typography.titleMedium)

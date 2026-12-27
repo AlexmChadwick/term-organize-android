@@ -824,9 +824,11 @@ class AppModel internal constructor(
         }
     }
 
-    fun exportPlanPdf(plan: DegreePlan): Uri {
-        val bytes = DegreePlanPdf.render(plan, includeStudent = plan.studentName != null)
-        return writeShare("${plan.name.ifBlank { "Degree Plan" }} – view-plan.pdf", bytes, "application/pdf")
+    fun exportPlanPdf(plan: DegreePlan, includeStudent: Boolean = false): Uri {
+        val bytes = DegreePlanPdf.render(plan, includeStudent = includeStudent)
+        // A prior recipient's URI must never point to a later export with student details.
+        val directory = "share/${java.util.UUID.randomUUID()}"
+        return writeShare("${plan.name.ifBlank { "Degree Plan" }} - view-plan.pdf", bytes, "application/pdf", directory)
     }
 
     fun exportIcs(plan: SchedulePlan): Uri {
@@ -1018,8 +1020,8 @@ class AppModel internal constructor(
         }
     }
 
-    private fun writeShare(name: String, bytes: ByteArray, unusedType: String): Uri {
-        val dir = File(getApplication<Application>().cacheDir, "share").apply { mkdirs() }
+    private fun writeShare(name: String, bytes: ByteArray, unusedType: String, directory: String = "share"): Uri {
+        val dir = File(getApplication<Application>().cacheDir, directory).apply { mkdirs() }
         val file = File(dir, name.replace(Regex("""[\\/:*?"<>|]"""), "-"))
         file.writeBytes(bytes)
         return FileProvider.getUriForFile(getApplication(), getApplication<Application>().packageName + ".files", file)

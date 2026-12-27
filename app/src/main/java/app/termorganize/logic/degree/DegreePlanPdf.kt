@@ -16,7 +16,7 @@ object DegreePlanPdf {
     private const val LAST = 774
     private val INDENT = intArrayOf(36, 96, 126)
 
-    fun render(plan: DegreePlan, printedAt: Long = System.currentTimeMillis(), includeStudent: Boolean): ByteArray {
+    fun render(plan: DegreePlan, printedAt: Long = System.currentTimeMillis(), includeStudent: Boolean = false): ByteArray {
         data class Line(val indent: Int, val text: String, val header: Boolean)
         val blank = Line(0, " ", false)
         val lines = mutableListOf(blank, blank)

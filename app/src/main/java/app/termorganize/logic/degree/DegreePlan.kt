@@ -197,7 +197,7 @@ object DegreePlanFormat {
         return "Printed:  ${formatter.format(Instant.ofEpochMilli(epochMillis))}"
     }
 
-    fun headerLines(plan: DegreePlan, printedAt: Long, includeStudent: Boolean): List<String> {
+    fun headerLines(plan: DegreePlan, printedAt: Long, includeStudent: Boolean = false): List<String> {
         val lines = mutableListOf(printedLine(printedAt))
         if (includeStudent) {
             lines += "Student:  ${plan.studentName ?: ""}"
@@ -219,7 +219,7 @@ object DegreePlanFormat {
         return lines
     }
 
-    fun text(plan: DegreePlan, printedAt: Long = System.currentTimeMillis(), includeStudent: Boolean): String {
+    fun text(plan: DegreePlan, printedAt: Long = System.currentTimeMillis(), includeStudent: Boolean = false): String {
         val header = headerLines(plan, printedAt, includeStudent)
         val body = bodyLines(plan).map { "  ".repeat(it.first) + it.second }
         return (header + body).joinToString("\n")
