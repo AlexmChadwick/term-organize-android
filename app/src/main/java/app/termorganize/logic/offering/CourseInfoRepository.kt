@@ -131,7 +131,15 @@ class CourseInfoRepository(
         for ((position, term) in terms.withIndex()) {
             try {
                 val info = fetcher.catalogEntry(key, term)
-                if (info != null) return CourseInfoLookup.Found(info.copy(isRetired = position > 0))
+                if (info != null) {
+                    val previous = found[key]?.takeIf { it.sourceTerm == info.sourceTerm }
+                    return CourseInfoLookup.Found(
+                        info.copy(
+                            isRetired = position > 0,
+                            description = info.description.ifBlank { previous?.description.orEmpty() },
+                        ),
+                    )
+                }
             } catch (_: Exception) {
                 return CourseInfoLookup.Failed
             }
@@ -205,6 +213,7 @@ class CourseInfoRepository(
             return CourseInfo(
                 key = course.key,
                 title = course.title,
+                description = course.description,
                 minCredits = course.minCredits,
                 maxCredits = course.maxCredits,
                 prerequisites = course.prereqs,

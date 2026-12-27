@@ -14,6 +14,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.URLDecoder
 
@@ -77,5 +78,35 @@ class BannerClientTest {
         assertEquals(term, combo.queryParameter("term"))
         val expected = mapOf("term" to term, "subjectCode" to key.subject, "courseNumber" to key.number)
         assertEquals(List(5) { expected }, forms.drop(2))
+    }
+
+    @Test fun descriptionErrorPageIsNeverReturnedAsCourseText() = runBlocking {
+        reply = { path ->
+            when (path) {
+                "get_subjectcoursecombo" -> 200 to """[{"code":"${key.description}"}]"""
+                "getCourseDescription" -> 503 to "<p>Service unavailable</p>"
+                else -> 200 to ""
+            }
+        }
+        val failure = runCatching {
+            client.fetchCourseInfo(key, term) { BannerParsers.SubjectLookup(emptyList()) }
+        }.exceptionOrNull()
+        assertEquals("Banner request failed (HTTP 503)", failure?.message)
+    }
+
+    @Test fun malformedListingsAreFailuresInsteadOfNegativeLookups() = runBlocking {
+        reply = { 200 to "<html>Unavailable</html>" }
+        assertTrue(runCatching { client.fetchTerms() }.isFailure)
+        assertTrue(runCatching {
+            client.fetchCourseInfo(key, term) { BannerParsers.SubjectLookup(emptyList()) }
+        }.isFailure)
+    }
+
+    @Test fun failedOrIncompleteSearchCannotReplaceKnownSections() = runBlocking {
+        reply = { 200 to """{"success":false,"data":[]}""" }
+        assertTrue(runCatching { client.refreshCourse(term, key, emptyList()) }.isFailure)
+        reply = { 200 to """{"success":true,"totalCount":2,"data":[{"courseReferenceNumber":"1"}]}""" }
+        val failure = runCatching { client.fetchAllSections(term) }.exceptionOrNull()
+        assertEquals("Banner returned an incomplete catalog", failure?.message)
     }
 }

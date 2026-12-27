@@ -359,6 +359,25 @@ class CourseInfoRepositoryTests {
         assertEquals(requisite("CS 2000"), fresh.info.prerequisites)
     }
 
+    @Test fun staleDescriptionSurvivesFailureAndBlankRefreshUntilReplaced() = runBlocking {
+        val directory = tempDir()
+        val banner = FakeBanner(clock, bannerTerms)
+        val info = courseInfo("CS 3386", "202710").copy(description = "Existing description")
+        suspend fun lookup() = (repository(banner, directory).lookup(info.key) as CourseInfoLookup.Found).info
+        banner.list(info, info.sourceTerm)
+        assertEquals(info.description, lookup().description)
+        clock.advance(200)
+        banner.fail(info.sourceTerm)
+        assertEquals(info.description, lookup().description)
+        banner.fail(info.sourceTerm, false)
+        banner.list(info.copy(description = " ", title = "Updated"), info.sourceTerm)
+        assertEquals("Updated", lookup().title)
+        assertEquals(info.description, lookup().description)
+        clock.advance(200)
+        banner.list(info.copy(description = "Replacement"), info.sourceTerm)
+        assertEquals("Replacement", lookup().description)
+    }
+
     @Test fun missingCoursesAreRememberedForAWeek() = runBlocking {
         val directory = tempDir()
         val banner = FakeBanner(clock, bannerTerms)

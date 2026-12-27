@@ -26,6 +26,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.http.formUrlEncode
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -58,11 +59,17 @@ open class BannerClient(
     }
     private val base = "https://nubanner.neu.edu/StudentRegistrationSsb/ssb/"
 
+    private fun HttpResponse.checked(): HttpResponse {
+        check(status.isSuccess()) { "Banner request failed (HTTP ${status.value})" }
+        return this
+    }
+
     open suspend fun fetchTerms(): List<Term> {
         val terms = BannerTermList.collect { page ->
-            val text = httpClient.get(base + "classSearch/getTerms?offset=$page&max=${BannerTermList.PAGE_SIZE}&searchTerm=").bodyAsText()
-            runCatching { AppJson.catalog.decodeFromString<List<BannerTerm>>(text) }.getOrDefault(emptyList())
+            val text = httpClient.get(base + "classSearch/getTerms?offset=$page&max=${BannerTermList.PAGE_SIZE}&searchTerm=").checked().bodyAsText()
+            AppJson.catalog.decodeFromString<List<BannerTerm>>(text)
         }
+        check(terms.isNotEmpty()) { "Banner returned no terms" }
         return terms.map { Term(it.code, HTMLText.decodeEntities(it.description)) }
     }
 
@@ -76,7 +83,7 @@ open class BannerClient(
                 ).formUrlEncode(),
             )
         }
-        val cookies = response.headers.getAll("Set-Cookie").orEmpty()
+        val cookies = response.checked().headers.getAll("Set-Cookie").orEmpty()
             .map { it.substringBefore(';') }
             .filter { it.contains('=') }
         if (cookies.isEmpty()) error("Banner did not start a search session")
@@ -123,7 +130,7 @@ open class BannerClient(
             parameter("term", term)
             parameter("courseReferenceNumber", crn)
             header(HttpHeaders.Cookie, cookie)
-        }.bodyAsText()
+        }.checked().bodyAsText()
         return runCatching {
             AppJson.catalog.decodeFromString(BannerFacultyMeetingTimes.serializer(), text).fmt.orEmpty()
         }.getOrDefault(emptyList())
@@ -171,7 +178,7 @@ open class BannerClient(
     open suspend fun resetSearch(cookie: String) {
         httpClient.post(base + "classSearch/resetDataForm") {
             header(HttpHeaders.Cookie, cookie)
-        }
+        }.checked()
     }
 
     /**
@@ -186,9 +193,9 @@ open class BannerClient(
         val cookie = openSession(term)
         val probe = searchPage(term, cookie, offset = 0, pageSize = 1)
         val total = probe.totalCount
-        if (total <= 0) return emptyList()
+        check(total > 0) { "Banner returned no sections" }
         onProgress(0, total)
-        val all = ArrayList<BannerSection>(total)
+        val all = ArrayList<BannerSection>()
         val seen = HashSet<String>()
         var page = 0
         while (all.size < total && page < 80) {
@@ -199,6 +206,7 @@ open class BannerClient(
             page += 1
             if (data.size < pageSize) break
         }
+        check(all.size >= total) { "Banner returned an incomplete catalog" }
         return all
     }
 
@@ -270,8 +278,8 @@ open class BannerClient(
             parameter("term", term)
             parameter("offset", 1)
             parameter("max", 10)
-        }.bodyAsText()
-        val items = runCatching { AppJson.catalog.decodeFromString<List<BannerCodeDescription>>(text) }.getOrElse { return false }
+        }.checked().bodyAsText()
+        val items = AppJson.catalog.decodeFromString<List<BannerCodeDescription>>(text)
         return BannerParsers.catalogCodes(items, course)
     }
 
@@ -281,7 +289,7 @@ open class BannerClient(
             header(HttpHeaders.Cookie, cookie)
             setBody(listOf("term" to term, "courseReferenceNumber" to crn).formUrlEncode())
         }
-        return response.bodyAsText()
+        return response.checked().bodyAsText()
     }
 
     private suspend fun postCourseForm(path: String, term: String, course: CourseKey): String {
@@ -291,7 +299,7 @@ open class BannerClient(
                 listOf("courseNumber" to course.number, "subjectCode" to course.subject, "term" to term).formUrlEncode(),
             )
         }
-        return response.bodyAsText()
+        return response.checked().bodyAsText()
     }
 
     private suspend fun searchPage(
@@ -311,8 +319,10 @@ open class BannerClient(
             parameter("txt_subject", subject)
             parameter("txt_courseNumber", number)
             header(HttpHeaders.Cookie, cookie)
-        }.bodyAsText()
-        return AppJson.catalog.decodeFromString(BannerSectionPage.serializer(), text)
+        }.checked().bodyAsText()
+        val page = AppJson.catalog.decodeFromString(BannerSectionPage.serializer(), text)
+        check(page.success != false && page.data != null) { "Banner section search failed" }
+        return page
     }
 
     private suspend fun fetchCodes(path: String, term: String, max: Int): List<BannerCodeDescription> {
@@ -321,7 +331,7 @@ open class BannerClient(
             parameter("term", term)
             parameter("offset", 1)
             parameter("max", max)
-        }.bodyAsText()
+        }.checked().bodyAsText()
         return AppJson.catalog.decodeFromString(text)
     }
 
