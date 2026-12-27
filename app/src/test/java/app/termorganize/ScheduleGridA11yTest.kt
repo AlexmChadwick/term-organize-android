@@ -20,6 +20,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -104,7 +105,11 @@ class ScheduleGridA11yTest {
             }
         }
         rule.onNodeWithText("Online / TBA").assertIsDisplayed()
-        rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)).assertIsDisplayed()
+        val heading = SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)
+        rule.onNode(heading and hasText("Online / TBA")).assertIsDisplayed()
+        rule.onNode(heading and hasContentDescription("Monday")).assertIsDisplayed()
+        rule.onNode(hasContentDescription("8:00 AM")).assertIsDisplayed()
+        rule.onNode(hasContentDescription("12:00 PM")).assertIsDisplayed()
         rule.onNode(hasContentDescription("CS 3000", substring = true) and hasContentDescription("conflicts with another class", substring = true)).assertExists()
         rule.onNode(hasContentDescription("MATH 2331", substring = true) and hasContentDescription("conflicts with another class", substring = true)).assertExists()
         assertEquals(2, rule.onAllNodesWithTag("conflict-marker", useUnmergedTree = true).fetchSemanticsNodes().size)

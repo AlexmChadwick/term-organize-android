@@ -1372,7 +1372,9 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                         TimeOfDay.hourAxisLabel(hour),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant,
-                        modifier = Modifier.height(gridHeight / hourCount),
+                        modifier = Modifier.height(gridHeight / hourCount).clearAndSetSemantics {
+                            contentDescription = TimeOfDay.label(hour * 60)
+                        },
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -1386,7 +1388,10 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.onSurface,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.height(header).fillMaxWidth(),
+                        modifier = Modifier.height(header).fillMaxWidth().clearAndSetSemantics {
+                            heading()
+                            contentDescription = DaySet.FULL[day]
+                        },
                         maxLines = 1,
                     )
                     Box(
