@@ -114,6 +114,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -126,6 +127,7 @@ import app.termorganize.R
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.EquivalenceSuggester
@@ -994,7 +996,12 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
                         Text(CpsRestriction.SECTION_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (section.honors) Text("Honors", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    TextButton(onClick = { model.watch(section, course.title) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert me if a seat opens") }
+                    TextButton(
+                        onClick = { model.watch(section, course.title) },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            contentDescription = "Alert me if a seat opens for ${course.code}, CRN ${section.crn}"
+                        },
+                    ) { Text("Alert me if a seat opens") }
                 }
             }
         }
@@ -1152,7 +1159,12 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             Text(notice.title, color = color, style = MaterialTheme.typography.titleSmall)
             notice.lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             notice.fix?.let { fix ->
-                TextButton(onClick = { model.forgetSections(plan.id, fix.removeSections) }) { Text(notice.fixTitle ?: "Remove") }
+                TextButton(
+                    onClick = { model.forgetSections(plan.id, fix.removeSections) },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Remove ${fix.removeSections.joinToString { "CRN $it" }}"
+                    },
+                ) { Text(notice.fixTitle ?: "Remove") }
             }
         }
         WeekCalendar(resolved.events, user.preferences.showWeekends, user.preferences.calendarStartHour, user.preferences.calendarEndHour)
@@ -1163,10 +1175,11 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             val listed = index?.course(course.key)
             val title = listed?.title.orEmpty()
             val sectionTitle = index?.section(course.crn ?: "")?.title?.takeIf { course.crn != null && it.isNotBlank() }
+            val courseLabel = if (course.crn != null) "${course.key.description} · CRN ${course.crn}" else course.key.description
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        if (course.crn != null) "${course.key.description} · CRN ${course.crn}" else course.key.description,
+                        courseLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -1176,13 +1189,10 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
                     val chosen = course.credits ?: listed?.creditHours
                     if (low != null && high != null && chosen != null && VariableCredits.isVariable(low, high)) {
-                        CreditStepper(chosen, low, high) { model.setScheduleCredits(plan.id, rowIndex, it) }
+                        CreditStepper(courseLabel, chosen, low, high) { model.setScheduleCredits(plan.id, rowIndex, it) }
                     }
                 }
-                TextButton(
-                    onClick = { model.removeCourse(plan.id, course.key, course.crn, rowIndex = rowIndex) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                RemoveCourseButton(courseLabel) { model.removeCourse(plan.id, course.key, course.crn, rowIndex = rowIndex) }
             }
         }
         Text("Autofill", style = MaterialTheme.typography.titleMedium)
@@ -1775,13 +1785,23 @@ private fun DegreeDuplicateRowSummary(plan: DegreePlan, course: DegreePlanCourse
 }
 
 @Composable
-internal fun CreditStepper(chosen: Double, low: Double, high: Double, onChange: (Double) -> Unit) {
+private fun RemoveCourseButton(courseLabel: String, onRemove: () -> Unit) {
+    TextButton(
+        onClick = onRemove,
+        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Remove $courseLabel" },
+    ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+internal fun CreditStepper(courseLabel: String, chosen: Double, low: Double, high: Double, onChange: (Double) -> Unit) {
+    val creditState = Modifier.semantics { stateDescription = CreditFormatter.label(chosen, chosen) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton(
             onClick = { onChange(VariableCredits.clamp(chosen - 1.0, low, high)) },
             enabled = chosen > low + 1e-6,
+            modifier = creditState,
         ) {
-            Icon(Icons.Filled.Remove, contentDescription = "Fewer credits")
+            Icon(Icons.Filled.Remove, contentDescription = "Fewer credits for $courseLabel")
         }
         Text(
             VariableCredits.label(chosen, low, high),
@@ -1792,8 +1812,9 @@ internal fun CreditStepper(chosen: Double, low: Double, high: Double, onChange: 
         FilledTonalIconButton(
             onClick = { onChange(VariableCredits.clamp(chosen + 1.0, low, high)) },
             enabled = chosen < high - 1e-6,
+            modifier = creditState,
         ) {
-            Icon(Icons.Filled.Add, contentDescription = "More credits")
+            Icon(Icons.Filled.Add, contentDescription = "More credits for $courseLabel")
         }
     }
 }
@@ -1841,11 +1862,12 @@ internal fun DegreeCourseRow(
     onRemove: () -> Unit = {},
 ) {
     val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName)
+    val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    DegreePlanAnalysis.courseCopyLabel(plan, course),
+                    courseLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1858,7 +1880,7 @@ internal fun DegreeCourseRow(
                 val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
                 val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
                 if (low != null && high != null && VariableCredits.isVariable(low, high)) {
-                    CreditStepper(course.credits, low, high, onSetCredits)
+                    CreditStepper(courseLabel, course.credits, low, high, onSetCredits)
                 } else {
                     Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1870,9 +1892,7 @@ internal fun DegreeCourseRow(
                     DuplicateWarningNote(text = duplicateNote, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Remove", color = MaterialTheme.colorScheme.error)
-            }
+            RemoveCourseButton(courseLabel, onRemove)
         }
         if (status is DegreePlanAnalysis.PrerequisiteStatus.Missing) {
             Text("Needs ${status.text}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -2100,7 +2120,12 @@ private fun WatchScreen(model: AppModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { model.removeWatch(item.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop watching") }
+                    TextButton(
+                        onClick = { model.removeWatch(item.id) },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            contentDescription = "Stop watching ${item.courseKey.description}, CRN ${item.crn}"
+                        },
+                    ) { Text("Stop watching") }
                 }
             }
         }
