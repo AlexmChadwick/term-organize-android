@@ -12,7 +12,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -27,13 +29,22 @@ import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.Subject
+import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.search.CatalogIndex
+import app.termorganize.logic.search.SearchFilters
 import app.termorganize.ui.CreditStepper
 import app.termorganize.ui.DegreeCourseRow
+import app.termorganize.ui.FilterSheet
 import app.termorganize.ui.SettingSwitch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -77,6 +88,30 @@ class ControlAccessibilityTest {
             val center = (bounds.left + bounds.right) / 2
             assertTrue("$label outside row $bounds", center in 24.dp..152.dp)
         }
+    }
+
+    @Test fun filtersExpandAbbreviationsAndDistinguishRepeatedChoices() {
+        val index = CatalogIndex.build(
+            TermCatalog(
+                term = Term("202710", "Fall 2026 Semester"),
+                courses = listOf(Course("CS", "3000", "Algorithms"), Course("MATH", "2331", "Linear Algebra")),
+                subjects = listOf(Subject("CS", "Computer Science")),
+            ),
+        )
+        val filters = mutableStateOf(SearchFilters())
+        rule.setContent { FilterSheet(index, filters.value, { filters.value = it }, {}) }
+        rule.onNodeWithText("CS").assertContentDescriptionEquals("CS, Computer Science")
+        rule.onNodeWithText("MATH").assertContentDescriptionEquals("MATH")
+        rule.onNodeWithText("WI").assertContentDescriptionEquals("WI, Writing Intensive")
+        rule.onNodeWithText("Fri").assertContentDescriptionEquals("Friday")
+        rule.onNodeWithText("1+").assertContentDescriptionEquals("At least 1 credit")
+        for (label in listOf("Any number of credits", "Any instruction", "Any start time", "Any end time")) {
+            rule.onNodeWithContentDescription(label).assertTextEquals("Any").assertHasClickAction()
+        }
+        rule.onNodeWithContentDescription("Starts at or after 12:00 PM").assertTextEquals("12:00")
+        rule.onNodeWithContentDescription("Ends by 12:00 PM").assertTextEquals("12:00")
+        rule.onNodeWithContentDescription("Ends by 3:00 PM").performScrollTo().performClick()
+        assertEquals(15 * 60, filters.value.endsBefore)
     }
 
     @Test fun duplicateRowsNameTheirOwnActionsAndReportCreditChangesAtTheLimits() {

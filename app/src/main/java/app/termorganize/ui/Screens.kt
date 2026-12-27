@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +39,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -650,7 +653,7 @@ internal fun CourseResultList(
     }
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = if (listDetail) modifier.selectableGroup() else modifier,
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -658,6 +661,14 @@ internal fun CourseResultList(
             val requester = remember { FocusRequester() }
             val row = rows[index]
             val highlighted = index == selected && (listDetail || listFocused)
+            val action = if (listDetail) {
+                Modifier.selectable(selected = index == selected) { onSelected(index) }
+            } else {
+                Modifier.clickable(onClickLabel = "Open course") {
+                    onSelected(index)
+                    onOpen(index)
+                }
+            }
             LaunchedEffect(focusGeneration) {
                 if (focusGeneration != 0 && focusIndex == index) {
                     runCatching { requester.requestFocus() }
@@ -698,10 +709,7 @@ internal fun CourseResultList(
                         }
                     }
                     .testTag("search-result-$index")
-                    .clickable {
-                        onSelected(index)
-                        if (!listDetail) onOpen(index)
-                    },
+                    .then(action),
             )
         }
     }
@@ -718,6 +726,7 @@ private fun CourseHit(
     Card(
         modifier.fillMaxWidth().padding(horizontal = 16.dp),
         colors = if (highlighted) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else CardDefaults.cardColors(),
+        border = if (highlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.onSecondaryContainer) else null,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(code, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -771,6 +780,11 @@ internal fun FilterSheet(
                         onChange(filters.copy(subjects = next))
                     },
                     label = { Text(subject.code) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (subject.name.isBlank() || subject.name == subject.code) {
+                            subject.code
+                        } else "${subject.code}, ${subject.name}"
+                    },
                 )
             }
         }
@@ -785,6 +799,7 @@ internal fun FilterSheet(
                         onChange(filters.copy(nupaths = next))
                     },
                     label = { Text(path.short) },
+                    modifier = Modifier.semantics { contentDescription = "${path.short}, ${path.title}" },
                 )
             }
         }
@@ -813,6 +828,9 @@ internal fun FilterSheet(
                     selected = filters.minCredits == value,
                     onClick = { onChange(filters.copy(minCredits = value)) },
                     label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (value == null) "Any number of credits" else "At least ${CreditFormatter.label(value, value)}"
+                    },
                 )
             }
         }
@@ -851,19 +869,38 @@ internal fun FilterSheet(
         Text("Instruction", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
             InstructionFilter.entries.forEach { mode ->
-                FilterChip(selected = filters.instruction == mode, onClick = { onChange(filters.copy(instruction = mode)) }, label = { Text(mode.label) })
+                FilterChip(
+                    selected = filters.instruction == mode,
+                    onClick = { onChange(filters.copy(instruction = mode)) },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.semantics { contentDescription = "${mode.label} instruction" },
+                )
             }
         }
         Text("Starts after", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
             listOf(null to "Any", 8 * 60 to "8:00", 9 * 60 to "9:00", 10 * 60 to "10:00", 12 * 60 to "12:00").forEach { (value, label) ->
-                FilterChip(selected = filters.startsAfter == value, onClick = { onChange(filters.copy(startsAfter = value)) }, label = { Text(label) })
+                FilterChip(
+                    selected = filters.startsAfter == value,
+                    onClick = { onChange(filters.copy(startsAfter = value)) },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (value == null) "Any start time" else "Starts at or after ${TimeOfDay.label(value)}"
+                    },
+                )
             }
         }
         Text("Ends by", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
             listOf(null to "Any", 12 * 60 to "12:00", 15 * 60 to "3:00", 17 * 60 to "5:00", 19 * 60 to "7:00").forEach { (value, label) ->
-                FilterChip(selected = filters.endsBefore == value, onClick = { onChange(filters.copy(endsBefore = value)) }, label = { Text(label) })
+                FilterChip(
+                    selected = filters.endsBefore == value,
+                    onClick = { onChange(filters.copy(endsBefore = value)) },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (value == null) "Any end time" else "Ends by ${TimeOfDay.label(value)}"
+                    },
+                )
             }
         }
         Text("Days the section may meet", style = MaterialTheme.typography.titleSmall)
@@ -879,6 +916,7 @@ internal fun FilterSheet(
                         onChange(filters.copy(allowedDays = if (next and 0x7F == 0x7F) null else DaySet(next and 0x7F)))
                     },
                     label = { Text(label) },
+                    modifier = Modifier.semantics { contentDescription = DaySet.FULL[day] },
                 )
             }
         }
