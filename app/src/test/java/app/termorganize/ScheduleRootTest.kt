@@ -21,6 +21,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseKey
+import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -68,6 +69,30 @@ class ScheduleRootTest {
     }
 
     private fun options() = rule.onAllNodesWithTag("schedule-option").fetchSemanticsNodes().size
+
+    @Test fun generatorExplainsEachBlockedCourseEvenWhenNoAlternativeFits() {
+        openSchedule()
+        val term = model.index.value!!.term.name
+        val plan = model.user.value.plans.single()
+        model.updatePlan(plan.id) {
+            it.copy(
+                courses = listOf(
+                    PlanCourse(CourseKey("AACE", "6000"), crn = "00000"),
+                    PlanCourse(CourseKey("ZZZZ", "9999")),
+                    PlanCourse(CourseKey("CS", "3000")),
+                ),
+                selectedCRNs = listOf("00000"),
+                filters = it.filters.copy(minSeats = Int.MAX_VALUE),
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("Generate schedules").performScrollTo().performClick()
+        rule.onNodeWithText("CRN 00000 is unavailable").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("ZZZZ 9999 isn’t offered in $term").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("No CS 3000 sections left").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("AACE 6000 isn’t offered in $term").assertDoesNotExist()
+        assertEquals(0, options())
+    }
 
     @Test fun untimedRowBackReturnsToScheduleWithPlanStateKept() {
         openSchedule()

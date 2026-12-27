@@ -1223,21 +1223,26 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             Text("${result.schedules.size} of ${result.totalFound} combinations", style = MaterialTheme.typography.titleMedium)
             if (result.schedules.isEmpty()) {
                 val analysis = result.noResults
-                Text(analysis?.let { ScheduleNoResultsText.headline(result.diagnostics, it.blockers) } ?: "Nothing fit.")
+                val termName = index?.term?.name ?: "this term"
+                Text(when {
+                    analysis == null -> "Nothing fit."
+                    !result.isExhaustive -> "The search stopped before it could check every combination."
+                    else -> ScheduleNoResultsText.headline(result.diagnostics, analysis.blockers)
+                })
                 analysis?.blockers?.options?.forEach { option ->
-                    Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
+                    Text(ScheduleNoResultsText.summary(option))
+                }
+                analysis?.suggestions?.forEach { suggestion ->
+                    Text(ScheduleNoResultsText.summary(suggestion))
+                }
+                ScheduleNoResultsText.reasons(result.diagnostics, termName).forEach { reason ->
+                    Text(reason.title, style = MaterialTheme.typography.titleSmall)
+                    reason.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
                 val moves = analysis?.blockers?.let { model.scheduleMoves(it) }.orEmpty()
                 moves.forEach { option ->
                     TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
                     if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
-                }
-                result.diagnostics.suggestions.forEach { Text("• $it") }
-                result.diagnostics.courses.filter { it.isBlocked }.forEach { report ->
-                    Text("${report.key.description} has no remaining sections. ${report.rejections.entries.joinToString { "${it.value} ${it.key}" }}")
-                }
-                if (result.diagnostics.conflictingPairs.isNotEmpty()) {
-                    Text("Conflicts: ${result.diagnostics.conflictingPairs.joinToString { "${it.first.description} & ${it.second.description}" }}")
                 }
             }
             result.schedules.take(12).forEachIndexed { indexNumber, schedule ->

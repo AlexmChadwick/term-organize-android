@@ -695,10 +695,20 @@ object ScheduleNoResultsText {
         }
     }
 
+    private fun count(value: Int, isLowerBound: Boolean): String = when {
+        isLowerBound -> "$value+ schedules"
+        value == 1 -> "1 schedule"
+        else -> "$value schedules"
+    }
+
+    fun summary(option: ScheduleBlockerOption): String =
+        "${count(option.scheduleCount, option.isLowerBound)} without ${list(option.courses)}"
+
+    fun summary(suggestion: ScheduleSuggestion): String =
+        "${suggestion.relaxation.title} · ${count(suggestion.scheduleCount, suggestion.isLowerBound)}"
+
     fun detail(option: ScheduleBlockerOption, blockers: ScheduleBlockerAnalysis, termName: String): String {
-        val parts = ArrayList<String>()
-        val noun = if (option.scheduleCount == 1 && !option.isLowerBound) "schedule" else "schedules"
-        parts += if (option.isLowerBound) "${option.scheduleCount}+ $noun" else "${option.scheduleCount} $noun"
+        val parts = arrayListOf(summary(option))
         for (key in option.courses) {
             when (key) {
                 in blockers.unavailable -> parts += "${key.description}'s chosen section is unavailable"
@@ -744,8 +754,8 @@ object ScheduleNoResultsText {
                 )
                 ConflictReason.TRAVEL_TIME -> Reason(
                     "figure.walk",
-                    "${pair.first.description} and ${pair.second.description} are always too close together",
-                    "Every combination leaves less than ${diagnostics.preferences.minimumBreakMinutes} minutes between them in different buildings. Lower the walking time or make one optional.",
+                    "Not enough walking time between ${pair.first.description} and ${pair.second.description}",
+                    "Even when the classes meet at separate times, the gap is under ${diagnostics.preferences.minimumBreakMinutes} minutes. Lower the walking time or make one course optional.",
                 )
             }
         }
