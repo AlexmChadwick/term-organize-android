@@ -211,15 +211,17 @@ class DegreeAuditTests {
         assertEquals(listOf("CS 4535"), engineering.used.map { it.key.description })
         val electiveResult = audit.result(electives.id)!!
         assertEquals(DegreeAudit.Status.PLANNED, electiveResult.status)
-        assertEquals(setOf("CS 3000", "CS 3800"), electiveResult.used.map { it.key.description }.toSet())
+        assertEquals(setOf("DS 3000", "CS 4410"), electiveResult.used.map { it.key.description }.toSet())
         val scienceResult = audit.result(science.id)!!
         assertEquals(DegreeAudit.Status.PLANNED, scienceResult.status)
-        assertEquals(setOf("CS 4100", "DS 3000"), scienceResult.used.map { it.key.description }.toSet())
+        assertEquals(setOf("CS 3800", "CS 4100"), scienceResult.used.map { it.key.description }.toSet())
         assertEquals("Petition approved", scienceResult.substitutions.first().note)
         assertEquals(setOf("CS 4400", "Electives"), audit.unmatchedSubstitutions.map { it.ruleTitle }.toSet())
         val counted = audit.ruleResults.flatMap { it.used }
         assertEquals(counted.size, counted.map { it.rowId ?: it.id }.toSet().size)
-        assertEquals(2, counted.count { it.key == CourseKey("CS", "3000") })
+        val attempts = plan.completed.filter { it.key == CourseKey("CS", "3000") }
+        assertEquals(attempts.single { it.credits > 0 }.id, counted.single { it.key == CourseKey("CS", "3000") }.rowId)
+        assertEquals(attempts.single { it.credits == 0.0 }.id, audit.unused.single { it.key == CourseKey("CS", "3000") }.rowId)
     }
 
     @Test fun shortfallLandsOnTheHoursRequirement() {
