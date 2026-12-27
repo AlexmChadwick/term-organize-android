@@ -17,6 +17,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -24,6 +25,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
+import io.ktor.http.formUrlEncode
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -67,7 +69,12 @@ open class BannerClient(
     open suspend fun openSession(term: String): String {
         val response: HttpResponse = httpClient.post(base + "term/search?mode=search") {
             contentType(ContentType.Application.FormUrlEncoded)
-            setBody("term=$term&studyPath=&studyPathText=&startDatepicker=&endDatepicker=")
+            setBody(
+                listOf(
+                    "term" to term, "studyPath" to "", "studyPathText" to "",
+                    "startDatepicker" to "", "endDatepicker" to "",
+                ).formUrlEncode(),
+            )
         }
         val cookies = response.headers.getAll("Set-Cookie").orEmpty()
             .map { it.substringBefore(';') }
@@ -76,17 +83,8 @@ open class BannerClient(
         return cookies.joinToString("; ")
     }
 
-    open suspend fun searchSections(term: String, cookie: String, subject: String? = null, number: String? = null, offset: Int = 0, pageSize: Int = 500): List<BannerSection> {
-        val query = buildString {
-            append("txt_term=$term&pageOffset=$offset&pageMaxSize=$pageSize&sortColumn=subjectDescription&sortDirection=asc")
-            if (subject != null) append("&txt_subject=$subject")
-            if (number != null) append("&txt_courseNumber=$number")
-        }
-        val text = httpClient.get(base + "searchResults/searchResults?$query") {
-            header(HttpHeaders.Cookie, cookie)
-        }.bodyAsText()
-        return AppJson.catalog.decodeFromString<BannerSectionPage>(text).data.orEmpty()
-    }
+    open suspend fun searchSections(term: String, cookie: String, subject: String? = null, number: String? = null, offset: Int = 0, pageSize: Int = 500): List<BannerSection> =
+        searchPage(term, cookie, offset, pageSize, subject, number).data.orEmpty()
 
     open suspend fun refreshCourse(term: String, key: CourseKey, previous: List<CourseSection>): List<CourseSection> {
         val cookie = openSession(term)
@@ -121,7 +119,9 @@ open class BannerClient(
     }
 
     open suspend fun facultyMeetings(term: String, crn: String, cookie: String): List<BannerMeetingFaculty> {
-        val text = httpClient.get(base + "searchResults/getFacultyMeetingTimes?term=$term&courseReferenceNumber=$crn") {
+        val text = httpClient.get(base + "searchResults/getFacultyMeetingTimes") {
+            parameter("term", term)
+            parameter("courseReferenceNumber", crn)
             header(HttpHeaders.Cookie, cookie)
         }.bodyAsText()
         return runCatching {
@@ -265,8 +265,12 @@ open class BannerClient(
     }
 
     private suspend fun catalogLists(course: CourseKey, term: String): Boolean {
-        val query = "searchTerm=${course.subject}%20${course.number}&term=$term&offset=1&max=10"
-        val text = httpClient.get(base + "courseSearch/get_subjectcoursecombo?$query").bodyAsText()
+        val text = httpClient.get(base + "courseSearch/get_subjectcoursecombo") {
+            parameter("searchTerm", "${course.subject} ${course.number}")
+            parameter("term", term)
+            parameter("offset", 1)
+            parameter("max", 10)
+        }.bodyAsText()
         val items = runCatching { AppJson.catalog.decodeFromString<List<BannerCodeDescription>>(text) }.getOrElse { return false }
         return BannerParsers.catalogCodes(items, course)
     }
@@ -275,7 +279,7 @@ open class BannerClient(
         val response = httpClient.post(base + "searchResults/getRestrictions") {
             contentType(ContentType.Application.FormUrlEncoded)
             header(HttpHeaders.Cookie, cookie)
-            setBody("term=$term&courseReferenceNumber=$crn")
+            setBody(listOf("term" to term, "courseReferenceNumber" to crn).formUrlEncode())
         }
         return response.bodyAsText()
     }
@@ -283,21 +287,41 @@ open class BannerClient(
     private suspend fun postCourseForm(path: String, term: String, course: CourseKey): String {
         val response = httpClient.post(base + path) {
             contentType(ContentType.Application.FormUrlEncoded)
-            setBody("courseNumber=${course.number}&subjectCode=${course.subject}&term=$term")
+            setBody(
+                listOf("courseNumber" to course.number, "subjectCode" to course.subject, "term" to term).formUrlEncode(),
+            )
         }
         return response.bodyAsText()
     }
 
-    private suspend fun searchPage(term: String, cookie: String, offset: Int, pageSize: Int): BannerSectionPage {
-        val query = "txt_term=$term&pageOffset=$offset&pageMaxSize=$pageSize&sortColumn=subjectDescription&sortDirection=asc"
-        val text = httpClient.get(base + "searchResults/searchResults?$query") {
+    private suspend fun searchPage(
+        term: String,
+        cookie: String,
+        offset: Int,
+        pageSize: Int,
+        subject: String? = null,
+        number: String? = null,
+    ): BannerSectionPage {
+        val text = httpClient.get(base + "searchResults/searchResults") {
+            parameter("txt_term", term)
+            parameter("pageOffset", offset)
+            parameter("pageMaxSize", pageSize)
+            parameter("sortColumn", "subjectDescription")
+            parameter("sortDirection", "asc")
+            parameter("txt_subject", subject)
+            parameter("txt_courseNumber", number)
             header(HttpHeaders.Cookie, cookie)
         }.bodyAsText()
         return AppJson.catalog.decodeFromString(BannerSectionPage.serializer(), text)
     }
 
     private suspend fun fetchCodes(path: String, term: String, max: Int): List<BannerCodeDescription> {
-        val text = httpClient.get(base + "$path?searchTerm=&term=$term&offset=1&max=$max").bodyAsText()
+        val text = httpClient.get(base + path) {
+            parameter("searchTerm", "")
+            parameter("term", term)
+            parameter("offset", 1)
+            parameter("max", max)
+        }.bodyAsText()
         return AppJson.catalog.decodeFromString(text)
     }
 
