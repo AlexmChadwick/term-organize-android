@@ -158,6 +158,28 @@ class UserBackupTests {
         roundTrip(data)
     }
 
+    @Test fun damagedCourseDoesNotDiscardItsTermOrRepeatedCoursesDuringRecovery() {
+        val text = """
+            {"degreePlans":[{"name":"Plan","terms":[
+                {"id":"fall","season":"FALL","year":2026,"courses":[
+                    {"id":"first","key":{"subject":"TEST","number":"1001"},"crn":"00123","credits":1.5},
+                    {"id":"broken","credits":"bad"},
+                    {"id":"last","key":{"subject":"TEST","number":"1001"},"crn":"00456","credits":3.0}
+                ]},
+                {"id":"spring","season":"SPRING","year":2027}
+            ]}]}
+        """.trimIndent()
+        assertNull(UserBackup.decodeForImport(text))
+        val data = requireNotNull(UserJson.recoverStored(text))
+        val terms = data.degreePlans.single().terms
+        assertEquals(listOf("fall", "spring"), terms.map { it.id })
+        assertEquals(listOf(
+            DegreePlanCourse(id = "first", key = key, crn = "00123", credits = 1.5),
+            DegreePlanCourse(id = "last", key = key, crn = "00456", credits = 3.0),
+        ), terms.first().courses)
+        roundTrip(data)
+    }
+
     @Test fun unreadableDocumentsNeverProduceReplacementData() {
         for (text in listOf("", " ", "null", "[]", "true", "42", "\"text\"", "{", """{"plans":[""", "{} trailing")) {
             assertNull(text, UserJson.recoverStored(text))
@@ -172,6 +194,8 @@ class UserBackupTests {
             """{"plans":[{"name":"Good","termCode":"202710"},{}]}""",
             """{"preferences":false,"searchHistory":["keep"]}""",
             """{"searchHistory":["good",false]}""",
+            """{"degreePlans":[{"name":"Plan","terms":[{"season":"FUTURE","year":2027}]}]}""",
+            """{"degreePlans":[{"name":"Plan","substitutions":[{"ruleID":"r","ruleTitle":"Rule","change":{"type":"future"}}]}]}""",
         )) {
             assertNull(text, UserBackup.decodeForImport(text))
         }

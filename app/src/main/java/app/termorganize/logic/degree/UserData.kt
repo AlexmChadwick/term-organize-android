@@ -436,13 +436,8 @@ object UserJson {
                 val primitive = element as? JsonPrimitive ?: return@mapNotNull null
                 if (primitive.isString) primitive.content else null
             } ?: emptyList(),
-            degreePlans = decodeDegreePlans(obj),
+            degreePlans = obj.decodeEach("degreePlans") { DegreePlan.decodeLenient(it) },
         )
-    }
-
-    private fun decodeDegreePlans(obj: JsonObject): List<DegreePlan> {
-        val array = obj["degreePlans"] as? JsonArray ?: return emptyList()
-        return array.mapNotNull { runCatching { DegreePlan.decodeLenient(it) }.getOrNull() }
     }
 
     private fun decodePreferences(obj: JsonObject?): AppPreferences {
@@ -465,10 +460,22 @@ object UserJson {
     private fun JsonObject.array(key: String) = this[key] as? JsonArray
 }
 
-private fun <T> JsonObject.decodeEach(key: String, serializer: KSerializer<T>): List<T> {
+private fun <T> JsonObject.decodeEach(key: String, serializer: KSerializer<T>): List<T> =
+    decodeEach(key) { AppJson.user.decodeFromJsonElement(serializer, it) }
+
+private inline fun <T> JsonObject.decodeEach(key: String, decode: (JsonElement) -> T): List<T> {
     val array = this[key] as? JsonArray ?: return emptyList()
-    return array.mapNotNull { runCatching { AppJson.user.decodeFromJsonElement(serializer, it) }.getOrNull() }
+    return array.mapNotNull {
+        try {
+            decode(it)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 }
+
+private fun JsonObject.withoutArrays(vararg keys: String) =
+    JsonObject(filterNot { (key, value) -> key in keys && value is JsonArray })
 
 fun DegreePlan.Companion.decodeLenient(element: JsonElement): DegreePlan {
     try {
@@ -477,13 +484,14 @@ fun DegreePlan.Companion.decodeLenient(element: JsonElement): DegreePlan {
         // New seasons and substitution types can be unreadable on an older installation.
         // Retry arrays row by row, keeping validation of the plan itself.
         val obj = element.jsonObject
-        val fields = obj.toMutableMap()
-        fields.remove("courseEquivalences")
-        for (key in listOf("terms", "substitutions", "completed")) {
-            if (obj[key] is JsonArray) fields.remove(key)
-        }
-        return AppJson.user.decodeFromJsonElement(serializer(), JsonObject(fields)).copy(
-            terms = obj.decodeEach("terms", DegreePlanTerm.serializer()),
+        val fields = JsonObject(obj - "courseEquivalences").withoutArrays("terms", "substitutions", "completed")
+        return AppJson.user.decodeFromJsonElement(serializer(), fields).copy(
+            terms = obj.decodeEach("terms") { row ->
+                val term = row.jsonObject
+                AppJson.user.decodeFromJsonElement(DegreePlanTerm.serializer(), term.withoutArrays("courses")).copy(
+                    courses = term.decodeEach("courses", DegreePlanCourse.serializer()),
+                )
+            },
             completed = obj.decodeEach("completed", DegreePlanCourse.serializer()),
             substitutions = obj.decodeEach("substitutions", RequirementSubstitution.serializer()),
             courseEquivalences = obj.decodeEach("courseEquivalences", CourseEquivalence.serializer()),
