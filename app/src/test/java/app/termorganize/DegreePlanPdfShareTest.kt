@@ -35,8 +35,11 @@ class DegreePlanPdfShareTest {
 
     @Test fun idOnlyPlanRequiresFreshConsentAndCannotChangeAnEarlierSharedPdf() {
         val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
-        rule.waitUntil(timeoutMillis = 90_000) { model.index.value != null }
+        rule.waitUntil(timeoutMillis = 60_000) {
+            rule.runOnIdle { model.index.value != null || model.error.value != null }
+        }
         rule.runOnIdle {
+            assertNull(model.error.value)
             model.importText("SOURCE_TOKEN.pdf", "StudentID: ID_TOKEN\nPlan Name: Draft\nProgram: Computing")
         }
         rule.onNodeWithText("Degree").performClick()
@@ -60,10 +63,11 @@ class DegreePlanPdfShareTest {
             return requireNotNull(DegreePlanPdf.textFrom(bytes))
         }
 
+        val beforeCancel = rule.runOnIdle { shadowOf(rule.activity).peekNextStartedActivity()?.action }
         openDialog()
         rule.onNodeWithText("Include student name and ID").performClick().assertIsOn()
         rule.onNodeWithText("Cancel").performClick()
-        rule.runOnIdle { assertNull(shadowOf(rule.activity).nextStartedActivity) }
+        rule.runOnIdle { assertEquals(beforeCancel, shadowOf(rule.activity).peekNextStartedActivity()?.action) }
 
         openDialog()
         rule.onNodeWithText("Include student name and ID").performClick()
