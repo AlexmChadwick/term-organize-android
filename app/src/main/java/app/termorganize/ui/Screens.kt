@@ -1519,21 +1519,24 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             "${plan.completedCredits} completed · ${plan.plannedCredits} planned · ${plan.completedCredits + plan.plannedCredits} total hours",
             style = MaterialTheme.typography.bodyLarge,
         )
-        var showExport by remember(plan.id) { mutableStateOf(false) }
+        var showExport by remember(plan.id, plan.studentName, plan.studentID) { mutableStateOf(false) }
         if (showExport) {
             var includeStudent by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { showExport = false },
                 title = { Text("Export PDF") },
                 text = {
-                    Row(
-                        modifier = Modifier.heightIn(min = 48.dp).toggleable(
-                            value = includeStudent, role = Role.Checkbox, onValueChange = { includeStudent = it },
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = includeStudent, onCheckedChange = null)
-                        Text("Include student name and ID")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("The PDF always includes the plan name, program and course details.")
+                        Row(
+                            modifier = Modifier.heightIn(min = 48.dp).toggleable(
+                                value = includeStudent, role = Role.Checkbox, onValueChange = { includeStudent = it },
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = includeStudent, onCheckedChange = null)
+                            Text("Include student name and ID")
+                        }
                     }
                 },
                 confirmButton = {
