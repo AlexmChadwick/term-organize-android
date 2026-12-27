@@ -1303,6 +1303,9 @@ internal fun blockColors(argb: Int): Pair<Color, Color> {
 /** The conflict dot reuses the block's label color, which clears 4.5:1 on the fill and does not depend on the theme. */
 internal fun conflictMarkerColor(argb: Int): Color = blockColors(argb).second
 
+internal fun conflictBorderColor(fill: Color, label: Color, error: Color): Color =
+    if (contrastRatio(fill, error) >= 3f) error else label
+
 internal fun contrastRatio(background: Color, foreground: Color): Float {
     val hi = maxOf(background.luminance(), foreground.luminance())
     val lo = minOf(background.luminance(), foreground.luminance())
@@ -1403,13 +1406,19 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                             val bottom = ((meeting.event.end - windowStart) / span).coerceIn(top, 1f)
                             val (fill, label) = blockColors(meeting.event.color)
                             val shape = RoundedCornerShape(6.dp)
-                                            val fraction = (bottom - top).coerceAtLeast(0f)
+                            val fraction = (bottom - top).coerceAtLeast(0f)
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 val laneWidth = maxWidth / meeting.count
                                 val blockHeight = (maxHeight * fraction).coerceAtLeast(22.dp)
                                 val description = CalendarLayout.accessibilityLabel(meeting.event)
                                 val narrow = laneWidth < ConflictNarrowLane
-                                val conflictBorder = if (meeting.event.isConflict) Modifier.border(if (narrow) 1.dp else 2.dp, scheme.error, shape) else Modifier
+                                val conflictBorder = if (meeting.event.isConflict) {
+                                    Modifier.border(
+                                        if (narrow) 1.dp else 2.dp,
+                                        conflictBorderColor(fill, label, scheme.error),
+                                        shape,
+                                    )
+                                } else Modifier
                                 Box(
                                     Modifier
                                         .align(Alignment.TopStart)
