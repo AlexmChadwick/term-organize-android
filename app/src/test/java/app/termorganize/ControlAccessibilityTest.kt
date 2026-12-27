@@ -17,16 +17,16 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
-import androidx.compose.ui.test.getTouchBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.height
-import androidx.compose.ui.unit.width
 import app.termorganize.ui.CreditStepper
 import app.termorganize.ui.SettingSwitch
 import org.junit.Assert.assertTrue
@@ -64,9 +64,11 @@ class ControlAccessibilityTest {
             }
         }
         for (label in listOf("Fewer credits", "More credits")) {
-            val target = rule.onNodeWithContentDescription(label).getTouchBoundsInRoot()
-            assertTrue("$label touch bounds $target", target.width >= 48.dp && target.height >= 48.dp)
-            assertTrue("$label outside row $target", target.left >= 0.dp && target.right <= 176.dp)
+            val button = rule.onNodeWithContentDescription(label)
+            button.assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+            val bounds = button.getUnclippedBoundsInRoot()
+            val center = (bounds.left + bounds.right) / 2
+            assertTrue("$label outside row $bounds", center in 24.dp..152.dp)
         }
     }
 }
