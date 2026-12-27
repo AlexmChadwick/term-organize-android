@@ -378,6 +378,23 @@ class CourseInfoRepositoryTests {
         assertEquals("Replacement", lookup().description)
     }
 
+    @Test fun successfulSiblingRefreshDoesNotEvictFailedCourseOnDisk() = runBlocking {
+        val directory = tempDir()
+        val banner = FakeBanner(clock, bannerTerms)
+        val older = courseInfo("CS 3386", "202630").copy(description = "Still useful")
+        val newer = courseInfo("CS 4050", "202710")
+        banner.list(older, older.sourceTerm)
+        repository(banner, directory).lookup(older.key)
+        clock.advance(200)
+        banner.fail(older.sourceTerm)
+        banner.list(newer, newer.sourceTerm)
+        val results = repository(banner, directory).lookup(listOf(older.key, newer.key))
+        assertTrue(results[newer.key] is CourseInfoLookup.Found)
+        val reopened = repository(banner, directory)
+        assertNull(reopened.cachedLookup(older.key))
+        assertEquals(older.description, (reopened.lookup(older.key) as CourseInfoLookup.Found).info.description)
+    }
+
     @Test fun missingCoursesAreRememberedForAWeek() = runBlocking {
         val directory = tempDir()
         val banner = FakeBanner(clock, bannerTerms)

@@ -81,11 +81,12 @@ class CourseInfoRepository(
         val resolved = coroutineScope {
             pending.map { key ->
                 async {
-                    semaphore.withPermit { key to resolve(key, terms) }
+                    semaphore.withPermit { key to search(key, terms) }
                 }
             }.awaitAll()
         }
         for ((key, result) in resolved) {
+            remember(key, result)
             results[key] = if (result == CourseInfoLookup.Failed) staleOrFailed(key) else result
         }
         saveIfNeeded()
@@ -110,8 +111,7 @@ class CourseInfoRepository(
         return codes
     }
 
-    private suspend fun resolve(key: CourseKey, terms: List<String>): CourseInfoLookup {
-        val result = search(key, terms)
+    private fun remember(key: CourseKey, result: CourseInfoLookup) {
         when (result) {
             is CourseInfoLookup.Found -> {
                 found[key] = result.info
@@ -119,12 +119,12 @@ class CourseInfoRepository(
                 dirty = true
             }
             CourseInfoLookup.NotFound -> {
+                found.remove(key)
                 missing[key] = now()
                 dirty = true
             }
             CourseInfoLookup.Failed -> Unit
         }
-        return result
     }
 
     private suspend fun search(key: CourseKey, terms: List<String>): CourseInfoLookup {
@@ -168,7 +168,8 @@ class CourseInfoRepository(
         val current = now()
         val stored = Stored(
             VERSION,
-            found.values.filter(::isFresh).sortedBy { it.key },
+            // Expired entries remain available only as fallbacks if a refresh fails.
+            found.values.sortedBy { it.key },
             missing.filter { current - it.value < notFoundLifetime }
                 .map { Missing(it.key, it.value) }
                 .sortedBy { it.key },
