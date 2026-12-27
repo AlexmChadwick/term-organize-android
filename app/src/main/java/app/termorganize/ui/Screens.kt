@@ -38,6 +38,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -108,6 +109,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -188,17 +190,15 @@ private fun ChipFlow(modifier: Modifier = Modifier, content: @Composable () -> U
 }
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, tag: String? = null, onChecked: (Boolean) -> Unit) {
+internal fun SettingSwitch(label: String, checked: Boolean, tag: String? = null, onChecked: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (tag == null) Modifier else Modifier.testTag(tag))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChecked),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(end = 12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onChecked,
-            modifier = if (tag == null) Modifier else Modifier.testTag(tag),
-        )
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -1773,7 +1773,7 @@ internal fun CreditStepper(chosen: Double, low: Double, high: Double, onChange: 
             VariableCredits.label(chosen, low, high),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp).testTag("credit-stepper"),
+            modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp).testTag("credit-stepper"),
         )
         FilledTonalIconButton(
             onClick = { onChange(VariableCredits.clamp(chosen + 1.0, low, high)) },
