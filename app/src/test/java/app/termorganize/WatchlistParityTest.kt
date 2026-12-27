@@ -31,7 +31,7 @@ class WatchlistParityTest {
         val closed = check(opened.items, queued, 2)
         assertEquals(0, closed.items.single().lastSeatsRemaining)
         assertEquals(1L, closed.items.single().lastNotifiedAt)
-        val spot = check(closed.items), queued.copy(waitlistRemaining = 1, 3)
+        val spot = check(closed.items, queued.copy(waitlistRemaining = 1), 3)
         assertEquals(Kind.WAITLIST, spot.alerts.single().kind)
         val reopened = check(spot.items, open, 4)
         assertEquals(Kind.SEATS, reopened.alerts.single().kind)
