@@ -3,6 +3,7 @@
 
 package app.termorganize
 
+import app.termorganize.core.banner.BannerClient
 import app.termorganize.core.model.CourseSection
 import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserJson
@@ -13,7 +14,13 @@ import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.watchlist.newWatchItem
 import app.termorganize.logic.watchlist.withNewerChecks
 import app.termorganize.work.fetchWatchedCourses
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -73,6 +80,42 @@ class WatchlistParityTest {
         assertEquals(setOf(fall.id, another.id), result.missingIDs)
         assertEquals(failed, result.items[2])
         assertEquals(spring.termCode, result.alerts.single().termCode)
+    }
+
+    @Test fun onlyConfirmedEmptySearchMarksAWatchMissing() = runBlocking {
+        val empty = """{"success":true,"totalCount":0,"data":[]}"""
+        val replies = mapOf(
+            "3000" to (200 to empty),
+            "3001" to (503 to empty),
+            "3002" to (200 to """{"success":false,"data":[]}"""),
+            "3003" to (200 to """{"success":true}"""),
+            "3004" to (200 to """{"success":true,"totalCount":1,"data":[]}"""),
+        )
+        val items = replies.keys.mapIndexed { index, number ->
+            fall.copy(crn = (12345 + index).toString(), courseKey = key.copy(number = number), lastCheckedAt = 1)
+        }
+        val client = BannerClient(HttpClient(OkHttp) {
+            engine {
+                addInterceptor { chain ->
+                    val request = chain.request()
+                    val number = request.url.queryParameter("txt_courseNumber")
+                    val (status, body) = if (number == null) 200 to "" else replies.getValue(number)
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                        .code(status).message("Fixture").header("Set-Cookie", "session=test")
+                        .body(body.toResponseBody()).build()
+                }
+            }
+        })
+        val live = try {
+            fetchWatchedCourses(items) { term, course -> client.refreshCourse(term, course, emptyList()) }
+        } finally {
+            client.close()
+        }
+        val result = compare(items, live, 2, partialTerms = true)
+        assertEquals(setOf(fall.id), result.missingIDs)
+        assertEquals(2L, result.items.first().lastCheckedAt)
+        assertEquals(items.drop(1), result.items.drop(1))
+        assertTrue(result.alerts.isEmpty())
     }
 
     @Test fun backgroundChecksRespectRemovalRecreationAndNotificationPreferences() {

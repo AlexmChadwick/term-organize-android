@@ -46,7 +46,9 @@ Presets cover morning person, night owl, long weekends, and compact days (`logic
 
 **Offering history.** For courses on the plan, the app keeps about two years of Northeastern terms and can suggest moving a course that is not taught in the semester where it is planned (`logic/offering/OfferingHistoryRepository.kt`, `ui/Screens.kt`).
 
-**Watchlist.** "Alert me if a seat opens" stores the CRN. WorkManager checks watched sections about every 15 minutes when background checks are on. If a seat opens, or a waitlist spot opens on a section that is still not open, it posts one notification for the first opening in that check (`logic/watchlist/Watchlist.kt`, `work/SeatWorker.kt`, `ui/Screens.kt`).
+**Watchlist.** "Alert me if a seat opens" saves the term and CRN. When background checks are on, WorkManager checks watched sections about every 15 minutes. With notifications enabled, each watched section gets its own alert when a seat opens or a waitlist spot becomes available while the section is full. Android 13 and later ask for notification permission when you start watching a section.
+
+If a successful check no longer lists a CRN, the watch stays on the list as "No longer listed" until the section returns. A failed check leaves the previous status and check time unchanged (`logic/watchlist/Watchlist.kt`, `work/SeatWorker.kt`, `ui/Screens.kt`).
 
 **Also on the device.**
 
