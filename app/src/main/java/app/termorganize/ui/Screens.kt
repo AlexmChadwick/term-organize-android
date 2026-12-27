@@ -61,6 +61,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -1351,8 +1352,13 @@ internal fun blockColors(argb: Int): Pair<Color, Color> {
 /** The conflict dot reuses the block's label color, which clears 4.5:1 on the fill and does not depend on the theme. */
 internal fun conflictMarkerColor(argb: Int): Color = blockColors(argb).second
 
-internal fun conflictBorderColor(fill: Color, label: Color, error: Color): Color =
-    if (contrastRatio(fill, error) >= 3f) error else label
+/** Conflict markers stand out against the fill. Other blocks need an edge only when they blend into the grid. */
+internal fun blockBorderColor(fill: Color, label: Color, isConflict: Boolean, scheme: ColorScheme): Color? {
+    if (isConflict) return if (contrastRatio(fill, scheme.error) >= 3f) scheme.error else label
+    val grid = scheme.surfaceContainerHigh
+    if (contrastRatio(grid, fill) >= 3f) return null
+    return if (contrastRatio(grid, scheme.outline) >= 3f) scheme.outline else scheme.onSurface
+}
 
 internal fun contrastRatio(background: Color, foreground: Color): Float {
     val hi = maxOf(background.luminance(), foreground.luminance())
@@ -1465,13 +1471,8 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                                 val blockHeight = (maxHeight * fraction).coerceAtLeast(22.dp)
                                 val description = CalendarLayout.accessibilityLabel(meeting.event)
                                 val narrow = laneWidth < ConflictNarrowLane
-                                val conflictBorder = if (meeting.event.isConflict) {
-                                    Modifier.border(
-                                        if (narrow) 1.dp else 2.dp,
-                                        conflictBorderColor(fill, label, scheme.error),
-                                        shape,
-                                    )
-                                } else Modifier
+                                val border = blockBorderColor(fill, label, meeting.event.isConflict, scheme)
+                                val borderWidth = if (meeting.event.isConflict && !narrow) 2.dp else 1.dp
                                 Box(
                                     Modifier
                                         .align(Alignment.TopStart)
@@ -1482,7 +1483,7 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                                         .clearAndSetSemantics { contentDescription = description }
                                         .padding(if (narrow) 1.dp else 2.dp)
                                         .background(fill, shape)
-                                        .then(conflictBorder)
+                                        .then(if (border == null) Modifier else Modifier.border(borderWidth, border, shape))
                                         .padding(horizontal = if (narrow) 1.dp else 4.dp, vertical = 2.dp),
                                 ) {
                                     // The marker takes the block's label color (see conflictMarkerColor).

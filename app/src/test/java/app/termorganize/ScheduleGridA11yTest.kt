@@ -46,8 +46,8 @@ import app.termorganize.ui.Light
 import app.termorganize.ui.TermOrganizeTheme
 import app.termorganize.ui.UntimedSections
 import app.termorganize.ui.WeekCalendar
+import app.termorganize.ui.blockBorderColor
 import app.termorganize.ui.blockColors
-import app.termorganize.ui.conflictBorderColor
 import app.termorganize.ui.conflictMarkerColor
 import app.termorganize.ui.contrastRatio
 import app.termorganize.logic.professors.CourseColors
@@ -55,6 +55,7 @@ import app.termorganize.logic.schedule.CalendarEvent
 import app.termorganize.logic.schedule.CalendarLayout
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -117,18 +118,29 @@ class ScheduleGridA11yTest {
         assertEquals(listOf("course/ENGW/1111"), opened)
     }
 
-    @Test fun blockTextAndConflictIndicatorsClearContrastOnEveryFill() {
+    @Test fun blockTextEdgesAndConflictIndicatorsClearContrastOnEveryFill() {
         CourseColors.palette.forEach { argb ->
             val (fill, label) = blockColors(argb)
             val message = "color=${Integer.toHexString(argb)}"
             assertTrue(message, contrastRatio(fill, label) >= 4.5f)
             assertTrue(message, contrastRatio(fill, conflictMarkerColor(argb)) >= 3f)
             for (scheme in listOf(Light, Dark)) {
-                val border = conflictBorderColor(fill, label, scheme.error)
+                val grid = scheme.surfaceContainerHigh
+                val edge = blockBorderColor(fill, label, false, scheme)
+                assertTrue(message, contrastRatio(grid, edge ?: fill) >= 3f)
+                if (contrastRatio(grid, fill) >= 3f) assertNull(edge)
+                val border = requireNotNull(blockBorderColor(fill, label, true, scheme))
                 assertTrue(message, contrastRatio(fill, border) >= 3f)
+                assertTrue(message, maxOf(contrastRatio(grid, fill), contrastRatio(grid, border)) >= 3f)
                 if (contrastRatio(fill, scheme.error) >= 3f) assertEquals(scheme.error, border)
             }
         }
+    }
+
+    @Test fun faintThemeOutlineFallsBackToSurfaceTextForLowContrastBlocks() {
+        val grid = Dark.surfaceContainerHigh
+        val scheme = Dark.copy(outline = grid)
+        assertEquals(scheme.onSurface, blockBorderColor(grid, scheme.onSurface, false, scheme))
     }
 
     @Test fun loneAfternoonBlockKeepsFullWidthAndMarkersStayVisibleBesideCrowdedMorning() {
