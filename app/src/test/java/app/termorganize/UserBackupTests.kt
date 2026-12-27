@@ -127,4 +127,33 @@ class UserBackupTests {
         assertEquals("Good", data.degreePlans.single().name)
         roundTrip(data)
     }
+
+    @Test fun invalidCalendarHourDoesNotReenableBackgroundRefresh() {
+        val data = UserJson.decode("""
+            {"preferences":{"calendarStartHour":"bad","backgroundRefreshEnabled":false,"preferredCampus":"Online"}}
+        """.trimIndent())
+        assertEquals(AppPreferences(preferredCampus = "Online", backgroundRefreshEnabled = false), data.preferences)
+    }
+
+    @Test fun futureDegreeRowsDoNotDiscardThePlanOrKnownSiblings() {
+        val data = UserJson.decode("""
+            {"version":3,"degreePlans":[{
+                "name":"Keep","id":"plan",
+                "terms":[{"season":"FUTURE","year":2026},{"season":"SPRING","year":2027}],
+                "completed":[{"label":"Keep"},false],
+                "substitutions":[
+                    {"ruleID":"new","ruleTitle":"New","change":{"type":"future"}},
+                    {"ruleID":"old","ruleTitle":"Old","change":{"type":"app.termorganize.logic.degree.SubstitutionChange.Waive"}}
+                ],
+                "courseEquivalences":[{},{"course":{"subject":"TEST","number":"1001"},"countsAs":{"subject":"TEST","number":"1002"}}]
+            }]}
+        """.trimIndent())
+        val plan = data.degreePlans.single()
+        assertEquals("plan", plan.id)
+        assertEquals(PlanSeason.SPRING, plan.terms.single().season)
+        assertEquals("Keep", plan.completed.single().label)
+        assertEquals(SubstitutionChange.Waive, plan.substitutions.single().change)
+        assertEquals(key, plan.courseEquivalences.single().course)
+        roundTrip(data)
+    }
 }

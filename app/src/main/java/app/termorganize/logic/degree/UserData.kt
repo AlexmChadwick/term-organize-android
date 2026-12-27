@@ -9,6 +9,7 @@ import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.Term
 import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.SchedulePreferences
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -419,7 +420,7 @@ object UserJson {
         val obj = element.jsonObject
         return UserData(
             version = maxOf(obj.int("version") ?: 1, 2),
-            preferences = obj.obj("preferences")?.let { runCatching { AppJson.user.decodeFromJsonElement(AppPreferences.serializer(), it) }.getOrNull() } ?: AppPreferences(),
+            preferences = decodePreferences(obj.obj("preferences")),
             saved = obj.decodeEach("saved", SavedCourse.serializer()),
             recents = obj.decodeEach("recents", RecentCourse.serializer()),
             plans = obj.decodeEach("plans", SchedulePlan.serializer()),
@@ -437,9 +438,19 @@ object UserJson {
         return array.mapNotNull { runCatching { DegreePlan.decodeLenient(it) }.getOrNull() }
     }
 
-    private fun <T> JsonObject.decodeEach(key: String, serializer: kotlinx.serialization.KSerializer<T>): List<T> {
-        val array = this[key] as? JsonArray ?: return emptyList()
-        return array.mapNotNull { runCatching { AppJson.user.decodeFromJsonElement(serializer, it) }.getOrNull() }
+    private fun decodePreferences(obj: JsonObject?): AppPreferences {
+        if (obj == null) return AppPreferences()
+        val serializer = AppPreferences.serializer()
+        return try {
+            AppJson.user.decodeFromJsonElement(serializer, obj)
+        } catch (_: IllegalArgumentException) {
+            // A bad setting must not reset unrelated choices such as background refresh.
+            val readable = obj.filter { (key, value) ->
+                val field = JsonObject(mapOf(key to value))
+                runCatching { AppJson.user.decodeFromJsonElement(serializer, field) }.isSuccess
+            }
+            AppJson.user.decodeFromJsonElement(serializer, JsonObject(readable))
+        }
     }
 
     private fun JsonObject.int(key: String) = (this[key] as? JsonPrimitive)?.content?.toIntOrNull()
@@ -447,13 +458,30 @@ object UserJson {
     private fun JsonObject.array(key: String) = this[key] as? JsonArray
 }
 
+private fun <T> JsonObject.decodeEach(key: String, serializer: KSerializer<T>): List<T> {
+    val array = this[key] as? JsonArray ?: return emptyList()
+    return array.mapNotNull { runCatching { AppJson.user.decodeFromJsonElement(serializer, it) }.getOrNull() }
+}
+
 fun DegreePlan.Companion.decodeLenient(element: JsonElement): DegreePlan {
-    val obj = element as? JsonObject ?: return AppJson.user.decodeFromJsonElement(serializer(), element)
-    val equivalents = obj["courseEquivalences"]
-    val fixed = if (equivalents != null && equivalents !is JsonArray) {
-        JsonObject(obj.filterKeys { it != "courseEquivalences" })
-    } else obj
-    return AppJson.user.decodeFromJsonElement(serializer(), fixed)
+    try {
+        return AppJson.user.decodeFromJsonElement(serializer(), element)
+    } catch (_: IllegalArgumentException) {
+        // New seasons and substitution types can be unreadable on an older installation.
+        // Retry arrays row by row, keeping validation of the plan itself.
+        val obj = element.jsonObject
+        val fields = obj.toMutableMap()
+        fields.remove("courseEquivalences")
+        for (key in listOf("terms", "substitutions", "completed")) {
+            if (obj[key] is JsonArray) fields.remove(key)
+        }
+        return AppJson.user.decodeFromJsonElement(serializer(), JsonObject(fields)).copy(
+            terms = obj.decodeEach("terms", DegreePlanTerm.serializer()),
+            completed = obj.decodeEach("completed", DegreePlanCourse.serializer()),
+            substitutions = obj.decodeEach("substitutions", RequirementSubstitution.serializer()),
+            courseEquivalences = obj.decodeEach("courseEquivalences", CourseEquivalence.serializer()),
+        )
+    }
 }
 
 data class ScheduleFromDegree(val plan: SchedulePlan, val isNew: Boolean, val courseCount: Int)
