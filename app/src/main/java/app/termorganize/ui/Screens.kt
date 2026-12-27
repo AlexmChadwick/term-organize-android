@@ -473,10 +473,12 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
     var filters by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
     val response = remember(text, filters, index) { model.search(text, filters) }
-    var indexed by remember { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
-    LaunchedEffect(text, filters, response?.results?.size, index?.term?.code) {
-        val missed = text.isNotBlank() && filters.isEmpty && response != null && response.results.isEmpty() && response.crnMatch == null
-        indexed = if (!missed) emptyList() else withContext(Dispatchers.IO) { model.courseIndexHits(text) }
+    val catalog = index
+    var indexed by remember(text, filters, catalog) { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
+    LaunchedEffect(text, filters, catalog) {
+        if (catalog != null && text.isNotBlank() && filters.isEmpty && response?.isEmpty == true) {
+            indexed = withContext(Dispatchers.IO) { model.courseIndexHits(catalog, text) }
+        }
     }
     val browsing = response == null || (text.isBlank() && filters.isEmpty)
     val catalogRows = response?.results?.take(80).orEmpty()
@@ -487,7 +489,11 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
             CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
         }
     } else {
-        indexed.map { CourseResultRow(it.code, it.title, "From the AppSearch index", it.subject, it.number) }
+        indexed.map { hit ->
+            val note = catalog?.let { CpsRestriction.courseNote(it.sections(CourseKey(hit.subject, hit.number))) }
+            val meta = listOfNotNull("From the AppSearch index", note).joinToString(" · ")
+            CourseResultRow(hit.code, hit.title, meta, hit.subject, hit.number)
+        }
     }
     var selected by remember(rows.map { it.code }) { mutableIntStateOf(0) }
     val safeSelected = if (rows.isEmpty()) 0 else selected.coerceIn(0, rows.lastIndex)

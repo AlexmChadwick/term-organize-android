@@ -137,6 +137,7 @@ data class SearchResponse(
     val subjects: List<app.termorganize.core.model.Subject> = emptyList(),
 ) {
     val totalCount: Int get() = results.size
+    val isEmpty: Boolean get() = results.isEmpty() && crnMatch == null && instructors.isEmpty() && subjects.isEmpty()
 }
 
 data class SearchDocument(

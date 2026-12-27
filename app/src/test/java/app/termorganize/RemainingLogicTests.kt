@@ -8,6 +8,7 @@ package app.termorganize
 import android.Manifest
 import android.content.Context
 import android.provider.CalendarContract
+import androidx.appsearch.app.AppSearchSchema
 import androidx.test.core.app.ApplicationProvider
 import app.termorganize.core.banner.BannerSection
 import app.termorganize.core.banner.CatalogBuilder
@@ -1107,11 +1108,27 @@ class ScheduleCalendarPermissionTest {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class CourseAppSearchTest {
+    private val course = Course("CS", "3000", "Algorithms", description = "Graphs", attributes = listOf("NCFQ"))
+    private val catalog = CatalogIndex.build(TermCatalog(term = Term("202710", "Fall 2026"), courses = listOf(course)))
+
+    @Test fun searchableKeywordsIncludeCompactCodeSubjectAndNUPath() {
+        val doc = CourseAppSearch.document("202710", course, "Computer Science")
+        assertEquals("202710", doc.namespace)
+        assertEquals("CS 3000", doc.getPropertyString("code"))
+        assertEquals(
+            setOf("CS3000", "CS", "Computer Science", "FQ", "Formal & Quantitative Reasoning"),
+            doc.getPropertyStringArray("keywords")?.toSet(),
+        )
+        val keywords = CourseAppSearch.schema().properties.single { it.name == "keywords" } as AppSearchSchema.StringPropertyConfig
+        assertEquals(AppSearchSchema.PropertyConfig.CARDINALITY_REPEATED, keywords.cardinality)
+        assertEquals(AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_PREFIXES, keywords.indexingType)
+    }
+
     @Test fun anEmptyQueryAndAFailedIndexStayQuiet() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertTrue(CourseAppSearch.search(context, "   ").isEmpty())
-        val indexed = CourseAppSearch.index(context, "202710", listOf(Course("CS", "3000", "Algorithms", description = "Graphs")))
-        val hits = CourseAppSearch.search(context, "Algorithms")
+        assertTrue(CourseAppSearch.search(context, catalog, "   ").isEmpty())
+        val indexed = CourseAppSearch.index(context, catalog)
+        val hits = CourseAppSearch.search(context, catalog, "Algorithms")
         if (indexed) assertTrue(hits.any { it.number == "3000" && it.title == "Algorithms" })
         else assertTrue(hits.isEmpty())
     }

@@ -190,17 +190,16 @@ class AppModel internal constructor(
                 dao.upsert(UserRow(json = UserJson.encode(clamped)))
             }
         }
-        _index.value = CatalogIndex.build(catalog)
+        val adopted = CatalogIndex.build(catalog)
+        _index.value = adopted
         _status.value = ""
         _syncLabel.value = ""
         if (_availableTerms.value.none { it.code == catalog.term.code }) {
             _availableTerms.value = (listOf(catalog.term) + _availableTerms.value).distinctBy { it.code }
         }
         publishWidget()
-        val courses = catalog.courses
-        val code = catalog.term.code
         viewModelScope.launch(Dispatchers.IO) {
-            CourseAppSearch.index(getApplication(), code, courses)
+            CourseAppSearch.index(getApplication(), adopted)
         }
     }
 
@@ -376,7 +375,8 @@ class AppModel internal constructor(
         }
     }
 
-    fun courseIndexHits(query: String): List<CourseAppSearch.Hit> = CourseAppSearch.search(getApplication(), query)
+    fun courseIndexHits(catalog: CatalogIndex, query: String): List<CourseAppSearch.Hit> =
+        CourseAppSearch.search(getApplication(), catalog, query)
 
     private fun bundledCatalog(code: String): TermCatalog? = synchronized(bundledCache) {
         bundledCache[code]?.let { return@synchronized it }

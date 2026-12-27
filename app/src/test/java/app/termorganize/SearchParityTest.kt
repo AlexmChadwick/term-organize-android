@@ -16,11 +16,13 @@ import app.termorganize.core.model.Subject
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.logic.search.CatalogIndex
+import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.CourseLevelFilter
 import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
 import app.termorganize.logic.search.SearchQuery
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,9 +68,20 @@ class SearchParityTest {
         assertEquals(codes("machine learning"), codes("ML"))
     }
 
+    @Test fun fallbackExpandsAliasesWithoutRewritingSubjectsOrAddingAmpersandTokens() {
+        val subjects = setOf("CHEM")
+        assertEquals("chem organic chemistry", CourseAppSearch.queryText(" CHEM:Orgo ", subjects))
+        assertEquals("formal quantitative reasoning", CourseAppSearch.queryText(NUPath.FQ.title, subjects))
+        assertEquals("", CourseAppSearch.queryText(" - ", subjects))
+    }
+
     @Test fun rawInstructorTokensAndExactCrnSurviveCourseFilters() {
         val catalog = index(section)
         fun search(text: String) = SearchEngine.search(SearchQuery(text, SearchFilters(subjects = setOf("CHEM"))), catalog)
+        assertFalse(search("zoe calc").isEmpty)
+        assertFalse(search("01234").isEmpty)
+        assertFalse(search("CS").isEmpty)
+        assertTrue(search("99999").isEmpty)
         assertEquals("Calc, Zoë", search("zoe calc").instructors.single().name)
         assertTrue(search("zoe other").instructors.isEmpty())
         assertTrue(search("z calc").instructors.isEmpty())

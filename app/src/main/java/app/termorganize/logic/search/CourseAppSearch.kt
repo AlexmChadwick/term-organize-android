@@ -12,6 +12,7 @@ import androidx.appsearch.app.SetSchemaRequest
 import androidx.appsearch.localstorage.LocalStorage
 import androidx.appsearch.platformstorage.PlatformStorage
 import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseKey
 import java.util.concurrent.TimeUnit
 
 /**
@@ -28,20 +29,23 @@ object CourseAppSearch {
     private const val SCHEMA = "Course"
     private val lock = Any()
 
-    @Volatile
-    private var namespace: String = "catalog"
+    internal fun document(termCode: String, course: Course, subjectName: String): GenericDocument {
+        val keywords = listOf("${course.subject}${course.number}", course.subject, subjectName) +
+            course.nupaths.flatMap { listOf(it.short, it.title) }
+        return GenericDocument.Builder<GenericDocument.Builder<*>>(termCode, "${course.subject}_${course.number}", SCHEMA)
+            .setPropertyString("code", course.code)
+            .setPropertyString("title", course.title)
+            .setPropertyString("subject", course.subject)
+            .setPropertyString("number", course.number)
+            .setPropertyString("description", course.description)
+            .setPropertyString("keywords", *keywords.distinct().toTypedArray())
+            .build()
+    }
 
-    fun index(context: Context, termCode: String, courses: List<Course>): Boolean = synchronized(lock) {
-        if (courses.isEmpty()) return false
-        namespace = termCode
-        val documents = courses.map { course ->
-            GenericDocument.Builder<GenericDocument.Builder<*>>(termCode, "${course.subject}_${course.number}", SCHEMA)
-                .setPropertyString("code", course.code)
-                .setPropertyString("title", course.title)
-                .setPropertyString("subject", course.subject)
-                .setPropertyString("number", course.number)
-                .setPropertyString("description", course.description)
-                .build()
+    fun index(context: Context, catalog: CatalogIndex): Boolean = synchronized(lock) {
+        if (catalog.courses.isEmpty()) return false
+        val documents = catalog.courses.map { course ->
+            document(catalog.term.code, course, catalog.subjectName(course.subject) ?: course.subject)
         }
         val local = runCatching { put(localSession(context), documents) }.isSuccess
         runCatching {
@@ -51,10 +55,16 @@ object CourseAppSearch {
         local
     }
 
-    fun search(context: Context, query: String): List<Hit> = synchronized(lock) {
-        val text = query.trim()
+    internal fun queryText(query: String, subjectCodes: Set<String>): String {
+        // AppSearch's plain tokenizer treats the ampersand in NUpath titles as punctuation.
+        val normalized = SearchText.normalize(query.replace('&', ' '))
+        return SearchText.expandAliases(normalized, subjectCodes)
+    }
+
+    fun search(context: Context, catalog: CatalogIndex, query: String): List<Hit> = synchronized(lock) {
+        val text = queryText(query, catalog.subjectsByCode.keys)
         if (text.isEmpty()) return emptyList()
-        runCatching { query(localSession(context), text) }.getOrDefault(emptyList())
+        runCatching { query(localSession(context), catalog, text) }.getOrDefault(emptyList())
     }
 
     private fun put(session: androidx.appsearch.app.AppSearchSession, documents: List<GenericDocument>) {
@@ -70,25 +80,36 @@ object CourseAppSearch {
         }
     }
 
-    private fun query(session: androidx.appsearch.app.AppSearchSession, text: String): List<Hit> {
+    private fun query(session: androidx.appsearch.app.AppSearchSession, catalog: CatalogIndex, text: String): List<Hit> {
         val spec = SearchSpec.Builder()
             .addFilterSchemas(SCHEMA)
-            .addFilterNamespaces(namespace)
+            .addFilterNamespaces(catalog.term.code)
             .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
             .setResultCountPerPage(20)
             .build()
         val results = session.search(text, spec)
-        val page = results.nextPageAsync.get(15, TimeUnit.SECONDS)
-        results.close()
+        val page = try {
+            results.nextPageAsync.get(15, TimeUnit.SECONDS)
+        } finally {
+            results.close()
+        }
         return page.mapNotNull { result ->
             val document = result.genericDocument
             val subject = document.getPropertyString("subject")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val number = document.getPropertyString("number").orEmpty()
-            Hit(subject, number, document.getPropertyString("title").orEmpty())
+            val course = catalog.course(CourseKey(subject, number)) ?: return@mapNotNull null
+            Hit(subject, number, course.title)
         }
     }
 
-    private fun schema(): AppSearchSchema = AppSearchSchema.Builder(SCHEMA)
+    internal fun schema(): AppSearchSchema = AppSearchSchema.Builder(SCHEMA)
+        .addProperty(
+            AppSearchSchema.StringPropertyConfig.Builder("keywords")
+                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_REPEATED)
+                .setIndexingType(AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_PREFIXES)
+                .setTokenizerType(AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_PLAIN)
+                .build(),
+        )
         .addProperty(
             AppSearchSchema.StringPropertyConfig.Builder("code")
                 .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
