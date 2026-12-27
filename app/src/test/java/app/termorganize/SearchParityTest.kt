@@ -1,0 +1,109 @@
+// Copyright (C) 2026 Term Organize contributors.
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package app.termorganize
+
+import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.CpsRestriction
+import app.termorganize.core.model.DaySet
+import app.termorganize.core.model.Instructor
+import app.termorganize.core.model.Meeting
+import app.termorganize.core.model.NUPath
+import app.termorganize.core.model.RestrictionKind
+import app.termorganize.core.model.SectionRestriction
+import app.termorganize.core.model.Subject
+import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
+import app.termorganize.logic.search.CatalogIndex
+import app.termorganize.logic.search.CourseLevelFilter
+import app.termorganize.logic.search.SearchEngine
+import app.termorganize.logic.search.SearchFilters
+import app.termorganize.logic.search.SearchQuery
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SearchParityTest {
+    private val monday = DaySet(listOf(1))
+    private val lecture = Meeting(monday, 600, 660)
+    private val course = Course("CS", "5000", "Machine Learning", attributes = listOf("NCFQ", "NCAD"))
+    private val section = CourseSection(
+        "01234", "CS", "5000", seatCapacity = 20, seatsRemaining = 3,
+        meetings = listOf(lecture, Meeting(DaySet(listOf(2)), 900, 960, kind = "Final Exam")),
+        instructors = listOf(Instructor("Calc, Zoë")),
+        restrictions = listOf(SectionRestriction(RestrictionKind.MUST, "Levels", listOf("CPS - Graduate"))),
+    )
+    private val filters = SearchFilters(
+        courseLevel = CourseLevelFilter.GRAD, levels = setOf(5),
+        nupaths = setOf(NUPath.FQ, NUPath.AD), allowedDays = monday, startsAfter = 600, endsBefore = 660,
+    )
+
+    private fun index(vararg sections: CourseSection) = CatalogIndex.build(
+        TermCatalog(
+            term = Term("202710", "Fall 2026"),
+            subjects = listOf(Subject("CS", "Computer Science"), Subject("CHEM", "Chemistry")),
+            courses = listOf(
+                course, course.copy(number = "4999"), course.copy(number = "6000"),
+                course.copy(number = "5100", attributes = listOf("NCFQ")),
+                Course("CHEM", "1000", "Organic Chemistry"),
+                Course("CS", "1100", "Program Design and Implementation 1"),
+                Course("CS", "2000", "Chemistry Applications"),
+            ),
+            sections = sections.toList(),
+        ),
+    )
+
+    @Test fun aliasesRespectSubjectCodesAndCompactNumberPrefixes() {
+        val catalog = index()
+        fun codes(text: String) = SearchEngine.search(SearchQuery(text), catalog).results.map { it.course.code }
+        assertEquals(listOf("CHEM 1000"), codes("CHEM"))
+        assertEquals(codes("organic chemistry"), codes("Orgo"))
+        assertEquals(listOf("CHEM 1000"), codes("ochem"))
+        assertEquals(listOf("CS 1100"), codes("fundies"))
+        assertEquals(codes("CS 1"), codes("cs1"))
+        assertEquals(codes("machine learning"), codes("ML"))
+    }
+
+    @Test fun rawInstructorTokensAndExactCrnSurviveCourseFilters() {
+        val catalog = index(section)
+        fun search(text: String) = SearchEngine.search(SearchQuery(text, SearchFilters(subjects = setOf("CHEM"))), catalog)
+        assertEquals("Calc, Zoë", search("zoe calc").instructors.single().name)
+        assertTrue(search("zoe other").instructors.isEmpty())
+        assertTrue(search("z calc").instructors.isEmpty())
+        assertEquals(section, search(" 01234 ").crnMatch)
+        assertNull(search("1234").crnMatch)
+        assertNull(search("01234x").crnMatch)
+        assertNull(search("99999").crnMatch)
+    }
+
+    @Test fun combinedFiltersCountOnlyEligibleSectionsButCpsCaptionUsesWholeCourse() {
+        val late = section.copy(
+            crn = "01235", meetings = listOf(lecture, lecture.copy(end = 661)),
+            seatsRemaining = 12, restrictions = null,
+        )
+        val catalog = index(
+            section, late, section.copy(crn = "01236", number = "4999"),
+            section.copy(crn = "01237", number = "6000"), section.copy(crn = "01238", number = "5100"),
+        )
+        for (text in listOf("", "ml")) {
+            val result = SearchEngine.search(SearchQuery(text, filters), catalog).results.single()
+            assertEquals(course.key, result.id)
+            assertEquals(1, result.stats.sectionCount)
+            assertEquals(3, result.stats.seatsRemaining)
+            assertEquals(CpsRestriction.SOME_NOTE, CpsRestriction.courseNote(catalog.sections(result.id)))
+        }
+        val undergrad = filters.copy(courseLevel = CourseLevelFilter.UNDERGRAD, levels = setOf(4, 5))
+        assertEquals("4999", SearchEngine.search(SearchQuery("ml", undergrad), catalog).results.single().course.number)
+    }
+
+    @Test fun dayAndTimeConstraintsMustHoldTogetherForEveryWeeklyMeeting() {
+        val catalog = index(
+            section.copy(meetings = listOf(lecture.copy(start = 599))),
+            section.copy(crn = "01235", meetings = listOf(lecture.copy(days = DaySet(listOf(1, 2))))),
+        )
+        assertTrue(SearchEngine.search(SearchQuery("CS5000", filters), catalog).results.isEmpty())
+        assertTrue(filters.matches(section.copy(meetings = listOf(Meeting()))))
+    }
+}
