@@ -790,6 +790,19 @@ class DegreeNUpathTests {
         assertNull(nupath(DegreeAudit.run(plan(), requirements())))
     }
 
+    @Test fun withdrawalsNeitherSupplyAttributesNorLeaveChecksPending() {
+        val plan = DegreePlan(
+            name = "Withdrawals",
+            completed = listOf(DegreeAuditTests.course("CS 4535", 0.0), DegreeAuditTests.course("CS 3000", 0.0)),
+        )
+        val attributes = attributes(mapOf("CS 4535" to setOf(NUPath.EX)), loading = listOf("CS 3000"))
+        val audit = DegreeAudit.run(plan, requirements(), attributes = attributes)
+        val check = nupath(audit)!!
+        assertTrue(check.counts)
+        assertEquals(DegreeAudit.Status.MISSING, item(check, NUPath.EX)?.status)
+        assertEquals(DegreeAudit.Status.MISSING, audit.noteChecks.single { it.kind is DegreeAudit.NoteCheck.Kind.Coop }.status)
+    }
+
     @Test fun aRenumberedCourseUsesItsReplacementsAttributes() {
         val original = plan()
         val completed = original.completed.toMutableList()
@@ -1041,6 +1054,43 @@ class DegreeNUpathTests {
 }
 
 class DegreeAuditMatchingTests {
+    @Test fun onlyTheCreditedRetakeCanFillARequirement() {
+        val withdrawn = DegreeAuditTests.course("CS 3000", 0.0)
+        val retake = DegreeAuditTests.course("CS 3000")
+        val key = withdrawn.key!!
+        val option = CourseOption(listOf(listOf(key)))
+        val required = rule("required", RequirementRule.Kind.Required(option))
+        val choice = rule("choice", RequirementRule.Kind.Choose(1, null, listOf(option), emptyList()))
+        val plan = DegreePlan(
+            name = "Retake", completed = listOf(withdrawn),
+            terms = listOf(DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(retake))),
+        )
+        val audit = DegreeAudit.run(plan, requirements(listOf(required, choice)))
+        assertEquals(DegreeAudit.Status.PLANNED, audit.result(required.id)?.status)
+        assertEquals(retake.id, audit.result(required.id)?.use(key)?.rowId)
+        assertEquals(DegreeAudit.Status.MISSING, audit.result(choice.id)?.status)
+        assertEquals(withdrawn.id, audit.unused.single().rowId)
+    }
+
+    @Test fun aPinnedWithdrawalCannotTakeCreditFromAnotherAttempt() {
+        val withdrawn = DegreeAuditTests.course("CS 3000", 0.0)
+        val earned = DegreeAuditTests.course("CS 3000")
+        val key = withdrawn.key!!
+        val target = rule("target", RequirementRule.Kind.Required(CourseOption(listOf(listOf(CourseKey("DS", "3000"))))))
+        val pin = RequirementSubstitution(
+            ruleID = target.id, ruleTitle = target.label, change = SubstitutionChange.CountCourse(key, withdrawn.id),
+        )
+        val plan = DegreePlan(name = "Pin", completed = listOf(withdrawn, earned), substitutions = listOf(pin))
+        val requirements = requirements(listOf(target))
+        val audit = DegreeAudit.run(plan, requirements)
+        assertEquals(listOf(pin), audit.unmatchedSubstitutions)
+        assertEquals(DegreeAudit.Status.MISSING, audit.result(target.id)?.status)
+
+        val unpinned = pin.copy(change = SubstitutionChange.CountCourse(key))
+        val byKey = DegreeAudit.run(plan.copy(substitutions = listOf(unpinned)), requirements)
+        assertEquals(earned.id, byKey.result(target.id)?.used?.single()?.rowId)
+    }
+
     @Test fun matchesAsManyRequirementsAsPossible() {
         val random = SplitMix(2026)
         repeat(160) {
