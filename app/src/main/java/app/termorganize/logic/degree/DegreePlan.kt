@@ -227,27 +227,25 @@ object DegreePlanFormat {
 }
 
 object DegreeCourseRepeats {
-    fun countsSeparately(title: String, credits: Double, otherTitle: String, otherCredits: Double): Boolean {
+    fun countsSeparately(
+        title: String, credits: Double, otherTitle: String, otherCredits: Double,
+        crn: String? = null, otherCRN: String? = null,
+    ): Boolean {
         if (credits <= 0 || otherCredits <= 0) return false
+        val left = crn?.trim()?.ifEmpty { null }
+        val right = otherCRN?.trim()?.ifEmpty { null }
+        if (left != null || right != null) return left != null && right != null && left != right
         val first = normalizedTitle(title)
         val second = normalizedTitle(otherTitle)
         if (first.isNotEmpty() && second.isNotEmpty() && first != second) return true
         return "topic" in first || "topic" in second
     }
 
-    fun countsSeparately(a: DegreePlanCourse, b: DegreePlanCourse): Boolean {
-        val left = a.manualCRN
-        val right = b.manualCRN
-        if (left != null && right != null) return left != right
-        return countsSeparately(a.title, a.credits, b.title, b.credits)
-    }
+    fun countsSeparately(a: DegreePlanCourse, b: DegreePlanCourse): Boolean =
+        countsSeparately(a.title, a.credits, b.title, b.credits, a.crn, b.crn)
 
-    fun countsSeparately(a: DegreeAudit.CourseUse, b: DegreeAudit.CourseUse): Boolean {
-        val left = a.crn?.trim()?.takeIf { it.isNotEmpty() }
-        val right = b.crn?.trim()?.takeIf { it.isNotEmpty() }
-        if (left != null && right != null) return left != right
-        return countsSeparately(a.title, a.credits, b.title, b.credits)
-    }
+    fun countsSeparately(a: DegreeAudit.CourseUse, b: DegreeAudit.CourseUse): Boolean =
+        countsSeparately(a.title, a.credits, b.title, b.credits, a.crn, b.crn)
 
     private fun normalizedTitle(title: String): String =
         title.lowercase(Locale.US).replace("&", " and ").filter { it.isLetterOrDigit() }
@@ -390,7 +388,7 @@ object DegreePlanAnalysis {
 
     /**
      * Rows that repeat a course number without counting separately.
-     * Different CRNs, and titles containing "topic", are separate and stay quiet.
+     * Positive-credit rows need distinct CRNs or, if both unpinned, different titles or topics.
      * The same CRN twice, or two seminars with no CRN, are warned.
      * Completed and planned rows are compared with each other.
      */
