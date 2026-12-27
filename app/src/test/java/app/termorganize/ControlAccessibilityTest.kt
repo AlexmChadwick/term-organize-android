@@ -18,14 +18,18 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getTouchBoundsInRoot
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import app.termorganize.ui.CreditStepper
 import app.termorganize.ui.SettingSwitch
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,7 +37,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [33], qualifiers = "w320dp-h640dp-mdpi")
 class ControlAccessibilityTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
@@ -60,8 +64,9 @@ class ControlAccessibilityTest {
             }
         }
         for (label in listOf("Fewer credits", "More credits")) {
-            rule.onNodeWithContentDescription(label)
-                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            val target = rule.onNodeWithContentDescription(label).getTouchBoundsInRoot()
+            assertTrue("$label touch bounds $target", target.width >= 48.dp && target.height >= 48.dp)
+            assertTrue("$label outside row $target", target.left >= 0.dp && target.right <= 176.dp)
         }
     }
 }
