@@ -88,6 +88,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -131,6 +132,7 @@ import app.termorganize.core.model.PrerequisiteListing
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.NUPath
 import app.termorganize.core.model.Requisite
+import app.termorganize.core.model.Subject
 import app.termorganize.core.model.TimeOfDay
 import app.termorganize.logic.degree.CourseNumberLimit
 import app.termorganize.logic.degree.DegreeAudit
@@ -164,6 +166,7 @@ import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
 import app.termorganize.logic.search.SearchQuery
+import app.termorganize.logic.search.SearchResponse
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
@@ -493,6 +496,7 @@ internal fun SearchContent(
     var text by remember(initial) { mutableStateOf(initial) }
     var filters by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
+    var subject by remember(catalog?.term?.code) { mutableStateOf<Subject?>(null) }
     val query = SearchQuery(text, filters)
     val response = remember(query, catalog) {
         if (catalog == null || (query.text.isBlank() && query.filters.isEmpty)) null
@@ -545,65 +549,33 @@ internal fun SearchContent(
                         history.forEach { item -> AssistChip(onClick = { text = item }, label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
                     }
                 }
-                else -> Column(Modifier.weight(1f).fillMaxWidth()) {
-                    val crn = response.crnMatch
-                    if (crn != null) {
-                        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { open("section/${crn.crn}") }) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("CRN ${crn.crn}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("${crn.courseKey.description} · ${crn.title}", style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    if (response.instructors.isNotEmpty()) {
-                        Text("Professors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                        response.instructors.take(5).forEach { person ->
-                            ListItem(
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                headlineContent = { Text(person.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = {
-                                    Text(
-                                        countText(person.courseKeys.size, "course", "courses"),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                                modifier = Modifier.clickable { open("professor/${java.net.URLEncoder.encode(person.name, "UTF-8")}") },
-                            )
-                        }
-                    }
-                    Text(
-                        countText(if (catalogRows.isNotEmpty()) response.totalCount else rows.size, "course", "courses"),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                    if (rows.isEmpty()) {
-                        Text(
-                            "No courses match. Loosen a filter or try a shorter query.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    } else {
-                        if (catalogRows.isEmpty()) {
+                else -> key(query, catalog.term.code) {
+                    CourseResultList(
+                        rows = rows,
+                        selected = safeSelected,
+                        onSelected = { selected = it },
+                        listDetail = listDetail,
+                        onOpen = { i -> open("course/${rows[i].subject}/${rows[i].number}") },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) {
+                        DirectMatches(response, catalog, open, onSubject = { subject = it })
+                        if (rows.isNotEmpty()) {
                             Text(
-                                "Nothing in the main search. The on-device index found:",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                countText(if (catalogRows.isNotEmpty()) response.totalCount else rows.size, "course", "courses"),
+                                style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             )
+                            if (catalogRows.isEmpty()) {
+                                Text("From the on-device index", modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                        } else if (response.isEmpty) {
+                            Text(
+                                "No courses match. Loosen a filter or try a shorter query.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
                         }
-                        CourseResultList(
-                            rows = rows,
-                            selected = safeSelected,
-                            onSelected = { selected = it },
-                            listDetail = listDetail,
-                            onOpen = { indexInList ->
-                                val row = rows[indexInList]
-                                open("course/${row.subject}/${row.number}")
-                            },
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        )
                     }
                 }
             }
@@ -624,10 +596,84 @@ internal fun SearchContent(
     } else {
         listPane(Modifier.fillMaxSize())
     }
+    val selectedSubject = subject
+    if (selectedSubject != null && catalog != null) {
+        ModalBottomSheet(onDismissRequest = { subject = null }) {
+            Text(
+                "${selectedSubject.code} · ${selectedSubject.name}",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(16.dp).semantics { heading() },
+            )
+            val courses = remember(catalog, selectedSubject) { catalog.coursesInSubject(selectedSubject.code) }
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(courses, key = { it.key.description }) { course ->
+                    val note = CpsRestriction.courseNote(catalog.sections(course.key))
+                    val meta = listOfNotNull(course.creditsLabel, catalog.stats(course.key).availabilityLabel, note)
+                    CourseHit(
+                        course.code, course.title, meta.joinToString(" · "),
+                        modifier = Modifier.clickable {
+                            subject = null
+                            open("course/${course.subject}/${course.number}")
+                        },
+                    )
+                }
+            }
+        }
+    }
     if (showFilters && catalog != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState) {
             FilterSheet(catalog, filters, { filters = it }, { showFilters = false })
+        }
+    }
+}
+
+@Composable
+private fun DirectMatches(
+    response: SearchResponse,
+    catalog: CatalogIndex,
+    open: (String) -> Unit,
+    onSubject: (Subject) -> Unit,
+) {
+    val crn = response.crnMatch
+    if (crn != null) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { open("section/${crn.crn}") }) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("CRN ${crn.crn}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("${crn.courseKey.description} · ${crn.title}", style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (response.subjects.isNotEmpty()) {
+        Text("Subjects", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        response.subjects.forEach { subject ->
+            val count = catalog.courseCountBySubject[subject.code] ?: 0
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text("${subject.code} · ${subject.name}") },
+                supportingContent = { Text(countText(count, "course", "courses")) },
+                modifier = Modifier.clickable(onClickLabel = "Browse subject") { onSubject(subject) },
+            )
+        }
+    }
+    if (response.instructors.isNotEmpty()) {
+        Text("Professors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        response.instructors.forEach { person ->
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text(person.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = {
+                    Text(
+                        countText(person.courseKeys.size, "course", "courses"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                modifier = Modifier.clickable { open("professor/${java.net.URLEncoder.encode(person.name, "UTF-8")}") },
+            )
         }
     }
 }
@@ -655,7 +701,7 @@ internal fun movedResultIndex(key: Key, index: Int, count: Int): Int? {
 }
 
 /**
- * Course rows only. Arrow keys are handled on the focused row, so a search field keeps them.
+ * Direct matches scroll with the courses. Only focused course rows handle arrow keys.
  * Up and down move one row. In a list-detail layout the caller shows that row beside the list.
  */
 @Composable
@@ -666,6 +712,7 @@ internal fun CourseResultList(
     listDetail: Boolean,
     onOpen: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     var listFocused by remember { mutableStateOf(false) }
@@ -673,7 +720,8 @@ internal fun CourseResultList(
     var focusIndex by remember { mutableIntStateOf(0) }
     LaunchedEffect(focusGeneration) {
         if (focusGeneration == 0 || rows.isEmpty()) return@LaunchedEffect
-        listState.scrollToItem(focusIndex.coerceIn(0, rows.lastIndex))
+        val firstCourse = if (header == null) 0 else 1
+        listState.scrollToItem(firstCourse + focusIndex.coerceIn(0, rows.lastIndex))
     }
     LazyColumn(
         state = listState,
@@ -681,6 +729,7 @@ internal fun CourseResultList(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (header != null) item { Column { header() } }
         items(rows.size, key = { rows[it].code + it }) { index ->
             val requester = remember { FocusRequester() }
             val row = rows[index]

@@ -28,10 +28,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.pressKey
 import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.Instructor
 import app.termorganize.core.model.Subject
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
@@ -79,6 +82,7 @@ class SearchKeyboardTest {
             term = Term("202710", "Fall 2026"),
             subjects = listOf(Subject("CS", "Computer Science")),
             courses = courses,
+            sections = listOf(CourseSection("01234", "CS", "1200", instructors = listOf(Instructor("Calc, Zoe")))),
         ),
     )
 
@@ -100,9 +104,40 @@ class SearchKeyboardTest {
         compose.onNodeWithTag("detail-title").assertTextContains("First Year Seminar")
         compose.onNodeWithTag("search-result-1").performClick()
         compose.onNodeWithTag("detail-title").assertTextContains("Algorithms and Data")
+        compose.onNodeWithTag("search-field").performTextReplacement("01234")
+        compose.onNodeWithText("CRN 01234").assertIsDisplayed()
+        compose.onNodeWithTag("search-result-0").assertDoesNotExist()
+        compose.onNodeWithText("No courses match", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("search-field").performTextReplacement("calc")
+        compose.onNodeWithText("Zoe Calc").assertIsDisplayed()
+        compose.onNodeWithTag("search-result-0").assertDoesNotExist()
+        compose.onNodeWithText("No courses match", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("search-field").performTextReplacement("")
         compose.onNodeWithText("Recent searches").assertIsDisplayed()
         compose.onNodeWithTag("detail-title").assertDoesNotExist()
+    }
+
+    @Test fun subjectMatchOpensItsCoursesEvenWhenTheFilterHidesAllCourseRows() {
+        var route: String? = null
+        compose.setContent {
+            TermOrganizeTheme(dynamic = false, dark = false) {
+                SearchContent(
+                    catalog = catalog, initial = "cs", open = { route = it }, listDetail = false,
+                    history = emptyList(), saveSearch = {},
+                    indexSearch = { _, _ -> error("A subject match should skip AppSearch") },
+                    detail = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Filters").performClick()
+        compose.onNodeWithTag("filter-level-grad").performClick()
+        compose.onNodeWithText("Done").performScrollTo().performClick()
+        compose.onNodeWithTag("search-result-0").assertDoesNotExist()
+        compose.onNodeWithText("No courses match", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("2 courses").assertIsDisplayed()
+        compose.onNodeWithText("CS · Computer Science").performClick()
+        compose.onNodeWithText("CS 3000").performClick()
+        compose.runOnIdle { assertEquals("course/CS/3000", route) }
     }
 
     @OptIn(ExperimentalTestApi::class)
