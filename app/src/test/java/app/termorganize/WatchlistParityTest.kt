@@ -11,6 +11,8 @@ import app.termorganize.logic.watchlist.WatchlistAlert.Kind
 import app.termorganize.logic.watchlist.WatchlistComparison.compare
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.watchlist.newWatchItem
+import app.termorganize.work.fetchWatchedCourses
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -53,5 +55,22 @@ class WatchlistParityTest {
         assertEquals(fall.termCode, refreshed.alerts.single().termCode)
         val both = compare(listOf(fall, spring), live.mapValues { mapOf(key to listOf(open)) }, 3)
         assertEquals(listOf("watch-seats-202710-12345", "watch-seats-202730-12345"), both.alerts.map { it.identifier })
+    }
+
+    @Test fun refreshDeduplicatesPerTermAndDistinguishesEmptyFromFailure() = runTest {
+        val another = fall.copy(crn = "23456")
+        val failed = fall.copy(courseKey = key.copy(number = "4000"), crn = "34567")
+        val items = listOf(fall, another, failed, spring)
+        var requests = 0
+        val live = fetchWatchedCourses(items) { term, course ->
+            requests++
+            if (course == failed.courseKey) error("Offline")
+            if (term == fall.termCode) emptyList() else listOf(open)
+        }
+        assertEquals(3, requests)
+        val result = compare(items, live, 5, partialTerms = true)
+        assertEquals(setOf(fall.id, another.id), result.missingIDs)
+        assertEquals(failed, result.items[2])
+        assertEquals(spring.termCode, result.alerts.single().termCode)
     }
 }

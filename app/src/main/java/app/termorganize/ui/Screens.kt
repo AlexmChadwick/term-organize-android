@@ -926,7 +926,9 @@ private fun SectionRoute(route: String, model: AppModel, back: () -> Unit) {
 private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, highlight: String? = null, embedded: Boolean = false) {
     val index by model.index.collectAsState()
     val sections = model.sections(course.key)
-    var live by remember(course.key) { mutableStateOf<List<CourseSection>?>(null) }
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var live by remember(course.key, index?.term?.code) { mutableStateOf<List<CourseSection>?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val shown = live ?: sections
     val older by model.olderNote.collectAsState()
@@ -994,7 +996,12 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
                         Text(CpsRestriction.SECTION_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (section.honors) Text("Honors", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    TextButton(onClick = { model.watch(section, course.title) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert me if a seat opens") }
+                    TextButton(onClick = {
+                        model.watch(section, course.title)
+                        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert me if a seat opens") }
                 }
             }
         }
@@ -2073,10 +2080,10 @@ private fun WatchScreen(model: AppModel) {
         )
         if (user.watchlist.isEmpty()) EmptyText("Open a section and tap Alert me if a seat opens.")
         user.watchlist.forEach { item ->
-            val status = WatchlistStatus.of(item, false)
+            val status = WatchlistStatus.of(item)
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("${item.courseKey.description} · CRN ${item.crn}", style = MaterialTheme.typography.titleMedium)
+                    Text("${item.courseKey.description} · ${model.termLabel(item.termCode)} · CRN ${item.crn}", style = MaterialTheme.typography.titleMedium)
                     Text(status.detail(item), style = MaterialTheme.typography.bodyLarge)
                     Text(item.sectionLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     item.lastCheckedAt?.let {

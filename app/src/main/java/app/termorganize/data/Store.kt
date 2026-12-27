@@ -27,6 +27,9 @@ interface UserDao {
     @Query("SELECT * FROM user_document WHERE id = 1")
     suspend fun get(): UserRow?
 
+    @Query("UPDATE user_document SET json = :updated WHERE id = 1 AND json = :original")
+    suspend fun replaceIfUnchanged(original: String, updated: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(row: UserRow)
 }
