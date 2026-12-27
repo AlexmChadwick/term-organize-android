@@ -19,6 +19,8 @@ import app.termorganize.logic.degree.DegreeAudit
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanFormat
+import app.termorganize.logic.degree.DegreePlanPdf
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.PlanSeason
@@ -31,6 +33,8 @@ import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.schedule.ResolvedPlan
+import app.termorganize.logic.schedule.ScheduleCourseInput
+import app.termorganize.logic.schedule.inputs
 import app.termorganize.logic.search.CatalogIndex
 import java.time.Instant
 import org.junit.Assert.assertEquals
@@ -83,8 +87,9 @@ class VariableCreditTests {
                 name = "Readings", termCode = "202710", isPrimary = true,
                 courses = rows.toList(), selectedCRNs = listOf("11111"),
             )
-            return DegreePlanAutofill.newDegreePlanDraft("Draft", null, listOf(schedule), { catalog }, Instant.EPOCH)
-                .terms.single().courses
+            val draft = DegreePlanAutofill.newDegreePlanDraft("Draft", null, listOf(schedule), { catalog }, Instant.EPOCH)
+            assertEquals(draft.plannedCredits, ResolvedPlan(schedule, catalog).credits.first, 0.0)
+            return draft.terms.single().courses
         }
         val single = draft(PlanCourse(readings)).single()
         assertEquals("11111", single.crn)
@@ -93,6 +98,54 @@ class VariableCreditTests {
         assertEquals(listOf("11111", null), copies.map { it.crn })
         assertEquals(listOf(5.0, 7.0), copies.map { it.credits })
         assertEquals(listOf(5.0, 8.0), copies.map { it.creditHigh })
+    }
+
+    @Test fun refreshingADraftUsesEachPinnedSectionAndKeepsUnpinnedHours() {
+        val catalog = TermCatalog(
+            term = Term("202710", "Fall 2026"),
+            courses = listOf(readingsCourse(1.0, 8.0, 4.0)),
+            sections = listOf(
+                CourseSection("11111", "CS", "8982", creditHourLow = 2.0, creditHourHigh = 5.0),
+                CourseSection("22222", "CS", "8982", creditHours = 3.0),
+                CourseSection("33333", "CS", "3000", creditHours = 4.0),
+            ),
+        )
+        val schedule = SchedulePlan(
+            name = "Copies", termCode = catalog.term.code, isPrimary = true,
+            courses = listOf("11111", "22222", "33333", null).map { PlanCourse(readings, crn = it, credits = 7.0) },
+        )
+        val draft = DegreePlanAutofill.newDegreePlanDraft(
+            "Draft", null, listOf(schedule), { CatalogIndex.build(catalog) }, Instant.EPOCH,
+        )
+        val initial = UserData(degreePlans = listOf(draft))
+        assertTrue(CreditSync.clampSaved(initial, catalog) === initial)
+
+        val updated = catalog.copy(sections = catalog.sections.map {
+            if (it.crn == "11111") it.copy(creditHourHigh = 4.0) else it
+        })
+        val plan = CreditSync.clampSaved(initial, updated).degreePlans.single()
+        val rows = plan.terms.single().courses
+        assertEquals(listOf(4.0, 3.0, 7.0, 7.0), rows.map { it.credits })
+        assertEquals(listOf(4.0, null, 8.0, 8.0), rows.map { it.creditHigh })
+        val index = CatalogIndex.build(updated)
+        assertEquals(plan.plannedCredits, ResolvedPlan(schedule, index).credits.first, 0.0)
+        assertEquals(listOf(4, 3, 7, 7), ScheduleCourseInput.inputs(schedule, index).map { it.minCredits })
+        val pdf = DegreePlanPdf.render(plan)
+        val restored = DegreePlanFormat.parse(requireNotNull(DegreePlanPdf.textFrom(pdf))).plan
+        assertEquals(rows.map { it.credits }, restored.terms.single().courses.map { it.credits })
+        assertTrue(restored.terms.single().courses.all { it.crn == null && !it.isVariableCredit })
+    }
+
+    @Test fun overlappingSummerCatalogCannotChangeAPinFromAnotherTerm() {
+        val row = DegreePlanCourse.of(readings, "Readings", 7.0, crn = "11111", creditLow = 1.0, creditHigh = 8.0)
+        val term = DegreePlanTerm(season = PlanSeason.SUMMER_A, year = 2027, courses = listOf(row))
+        val data = UserData(degreePlans = listOf(DegreePlan(name = "Summer", terms = listOf(term))))
+        val fullSummer = TermCatalog(
+            term = Term("202750", "Summer Full 2027"),
+            courses = listOf(readingsCourse(1.0, 4.0, 3.0)),
+            sections = listOf(CourseSection("11111", "CS", "8982", creditHours = 3.0)),
+        )
+        assertTrue(CreditSync.clampSaved(data, fullSummer) === data)
     }
 
     @Test fun duplicateCopiesKeepDifferentChoicesAndBothCount() {
@@ -174,6 +227,26 @@ class VariableCreditTests {
         val store = UserDataStore(data)
         store.scheduleForDegreePlan(data.degreePlans.single().terms.single(), "202710")
         assertEquals(listOf(2.0, 5.0), store.plans.single().courses.map { it.credits })
+    }
+
+    @Test fun editingOneCopyDoesNotOverwriteOtherChoicesBeforePdfExport() {
+        val degreeRows = listOf(2.0, 5.0, 7.0).map {
+            DegreePlanCourse.of(readings, "Readings", it, creditLow = 1.0, creditHigh = 8.0)
+        }
+        val term = DegreePlanTerm(season = PlanSeason.FALL, year = 2026, courses = degreeRows)
+        val degree = DegreePlan(name = "Draft", terms = listOf(term))
+        val schedule = SchedulePlan(
+            name = "Schedule", termCode = term.degreePlanBannerCode,
+            courses = listOf(1.0, 4.0, 3.0).map { PlanCourse(readings, credits = it, creditLow = 1.0, creditHigh = 8.0) },
+        )
+        val data = UserData(plans = listOf(schedule), degreePlans = listOf(degree))
+        val fromDegree = CreditSync.setDegreeCredits(data, degree.id, degreeRows[1].id, 6.0)
+        assertEquals(listOf(1.0, 6.0, 3.0), fromDegree.plans.single().courses.map { it.credits })
+
+        val fromSchedule = CreditSync.setScheduleCredits(fromDegree, schedule.id, 0, 4.0)
+        val pdf = DegreePlanPdf.render(fromSchedule.degreePlans.single())
+        val restored = DegreePlanFormat.parse(requireNotNull(DegreePlanPdf.textFrom(pdf))).plan
+        assertEquals(listOf(4.0, 6.0, 7.0), restored.terms.single().courses.map { it.credits })
     }
 
     @Test fun oldDocumentsLoadAndAMissingChoiceBecomesTheDefault() {

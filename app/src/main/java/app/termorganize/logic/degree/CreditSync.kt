@@ -4,8 +4,19 @@
 package app.termorganize.logic.degree
 
 import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.VariableCredits
+import app.termorganize.logic.search.CatalogIndex
+
+/** A plan-wide selection identifies a section only if this row has no siblings. */
+internal fun SchedulePlan.creditSection(row: PlanCourse, index: CatalogIndex?): CourseSection? {
+    if (index == null || index.term.code != termCode) return null
+    val pin = row.manualCRN
+    if (pin != null) return index.section(pin)?.takeIf { it.courseKey == row.key }
+    if (selectedCRNs.isEmpty() || courses.count { it.key == row.key } != 1) return null
+    return selectedCRNs.asSequence().mapNotNull(index::section).singleOrNull { it.courseKey == row.key }
+}
 
 /**
  * Chosen credits move with the matching row. A catalog refresh clamps a saved value into the
@@ -23,7 +34,7 @@ object CreditSync {
                     .also { touched = it }
             },
         )
-        val plans = touched?.let { pushTerm(data.plans, it) } ?: data.plans
+        val plans = touched?.let { pushDegreeRow(data.plans, it, courseId) } ?: data.plans
         return data.copy(
             degreePlans = data.degreePlans.map { if (it.id == planId) updated else it },
             plans = plans,
@@ -38,7 +49,7 @@ object CreditSync {
         val updated = schedule.copy(courses = courses)
         return data.copy(
             plans = data.plans.map { if (it.id == planId) updated else it },
-            degreePlans = data.degreePlans.map { applySchedule(it, updated) },
+            degreePlans = data.degreePlans.map { applyScheduleRow(it, updated, index) },
         )
     }
 
@@ -48,6 +59,7 @@ object CreditSync {
      */
     fun clampSaved(data: UserData, catalog: TermCatalog): UserData {
         val byKey = catalog.courses.associateBy { it.key }
+        val byCRN by lazy { catalog.sections.associateBy { it.crn } }
         var plansChanged = false
         val plans = data.plans.map { plan ->
             if (plan.termCode != catalog.term.code) return@map plan
@@ -65,12 +77,18 @@ object CreditSync {
         var degreesChanged = false
         val degrees = data.degreePlans.map { degree ->
             var changed = false
-            val terms = degree.terms.map { term ->
-                if (!term.matches(catalog.term)) return@map term
+            val terms = degree.terms.map termLoop@{ term ->
+                // A CRN belongs to one Banner term, even when two summer sessions overlap.
+                if (term.degreePlanBannerCode != catalog.term.code) return@termLoop term
                 var termChanged = false
                 val courses = term.courses.map { row ->
-                    val listed = row.key?.let { byKey[it] }
-                    val next = clampDegree(row, listed)
+                    val section = row.manualCRN?.let { byCRN[it] }?.takeIf { it.courseKey == row.key }
+                    val choice = VariableCredits.sectionChoice(section, row.credits)
+                    val next = if (choice != null) {
+                        row.copy(credits = choice.credits, creditLow = choice.low, creditHigh = choice.high)
+                    } else {
+                        clampDegree(row, row.key?.let { byKey[it] })
+                    }
                     if (next != row) termChanged = true
                     next
                 }
@@ -88,50 +106,38 @@ object CreditSync {
         return data.copy(plans = plans, degreePlans = degrees)
     }
 
-    private fun pushTerm(plans: List<SchedulePlan>, term: DegreePlanTerm): List<SchedulePlan> {
+    private fun pushDegreeRow(plans: List<SchedulePlan>, term: DegreePlanTerm, courseId: String): List<SchedulePlan> {
         val code = term.degreePlanBannerCode
+        val degreeIndex = term.courses.indexOfFirst { it.id == courseId }
+        val source = term.courses[degreeIndex]
         return plans.map { plan ->
-            if (plan.termCode != code) plan
-            else {
-                val courses = plan.courses.toMutableList()
-                var changed = false
-                for ((scheduleIndex, degreeIndex) in aligned(plan.courses, term.courses)) {
-                    val source = term.courses[degreeIndex]
-                    val next = courses[scheduleIndex].copy(
-                        credits = source.credits,
-                        creditLow = source.creditLow,
-                        creditHigh = source.creditHigh,
-                    )
-                    if (next != courses[scheduleIndex]) {
-                        courses[scheduleIndex] = next
-                        changed = true
-                    }
-                }
-                if (changed) plan.copy(courses = courses) else plan
-            }
+            if (plan.termCode != code) return@map plan
+            val index = aligned(plan.courses, term.courses).firstOrNull { it.second == degreeIndex }?.first
+                ?: return@map plan
+            val courses = plan.courses.toMutableList()
+            courses[index] = courses[index].copy(
+                credits = source.credits,
+                creditLow = source.creditLow,
+                creditHigh = source.creditHigh,
+            )
+            plan.copy(courses = courses)
         }
     }
 
-    private fun applySchedule(degree: DegreePlan, schedule: SchedulePlan): DegreePlan {
+    private fun applyScheduleRow(degree: DegreePlan, schedule: SchedulePlan, scheduleIndex: Int): DegreePlan {
         val termIndex = degree.terms.indexOfFirst { it.degreePlanBannerCode == schedule.termCode }
         if (termIndex < 0) return degree
         val term = degree.terms[termIndex]
+        val index = aligned(schedule.courses, term.courses).firstOrNull { it.first == scheduleIndex }?.second
+            ?: return degree
+        val source = schedule.courses[scheduleIndex]
+        val chosen = source.credits ?: return degree
         val courses = term.courses.toMutableList()
-        var changed = false
-        for ((scheduleIndex, degreeIndex) in aligned(schedule.courses, term.courses)) {
-            val source = schedule.courses[scheduleIndex]
-            val chosen = source.credits ?: continue
-            val next = courses[degreeIndex].copy(
-                credits = chosen,
-                creditLow = source.creditLow ?: courses[degreeIndex].creditLow,
-                creditHigh = source.creditHigh ?: courses[degreeIndex].creditHigh,
-            )
-            if (next != courses[degreeIndex]) {
-                courses[degreeIndex] = next
-                changed = true
-            }
-        }
-        if (!changed) return degree
+        val row = courses[index]
+        courses[index] = row.copy(
+            creditLow = row.creditLow ?: source.creditLow,
+            creditHigh = row.creditHigh ?: source.creditHigh,
+        ).withChosen(chosen)
         val terms = degree.terms.toMutableList()
         terms[termIndex] = term.copy(courses = courses)
         return degree.copy(terms = terms)

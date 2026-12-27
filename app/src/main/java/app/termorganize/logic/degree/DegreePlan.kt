@@ -686,17 +686,11 @@ object DegreePlanAutofill {
     }
 
     private fun draftCredits(row: PlanCourse, course: Course?, section: CourseSection?): VariableCredits.Seed {
-        val sectionLow = section?.creditHourLow ?: section?.creditHours
-        val low = sectionLow ?: course?.minCredits
-        val high = if (sectionLow != null) section?.creditHourHigh ?: sectionLow else course?.maxCredits
-        if (low == null || high == null) {
-            return VariableCredits.Seed(row.credits ?: 4.0, row.creditLow, row.creditHigh)
-        }
-        if (!VariableCredits.isVariable(low, high)) return VariableCredits.Seed(low, null, null)
-        val hours = if (sectionLow != null) section?.creditHours else course?.creditHours
-        val chosen = row.credits?.let { VariableCredits.clamp(it, low, high) }
-            ?: VariableCredits.defaultChosen(hours, low, high)
-        return VariableCredits.Seed(chosen, low, high)
+        VariableCredits.sectionChoice(section, row.credits)?.let { return it }
+        if (course == null) return VariableCredits.Seed(row.credits ?: 4.0, row.creditLow, row.creditHigh)
+        val seed = VariableCredits.seed(course, course.minCredits)
+        if (row.credits == null || !course.isVariableCredit) return seed
+        return seed.copy(credits = VariableCredits.clamp(row.credits, course.minCredits, course.maxCredits))
     }
 
     fun newDegreePlanDraft(
@@ -741,13 +735,10 @@ object DegreePlanAutofill {
             val added = terms[position].courses.toMutableList()
             // Each schedule copy can claim one existing row, planned first, then completed.
             val unmatched = (added + completed).map { it.id }.toMutableSet()
-            val counts = plan.courses.groupingBy { it.key }.eachCount()
             for (row in plan.courses) {
-                val crn = row.manualCRN ?: if (counts[row.key] == 1) {
-                    plan.selectedCRNs.singleOrNull { index?.section(it)?.courseKey == row.key }
-                } else null
+                val section = plan.creditSection(row, index)
+                val crn = row.manualCRN ?: section?.crn
                 val course = index?.course(row.key)
-                val section = crn?.let { index?.section(it) }?.takeIf { it.courseKey == row.key }
                 val credits = draftCredits(row, course, section)
                 fun matches(course: DegreePlanCourse) =
                     course.id in unmatched && course.key == row.key && course.manualCRN == crn

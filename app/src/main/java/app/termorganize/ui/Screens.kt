@@ -149,6 +149,7 @@ import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.creditSection
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -1166,7 +1167,8 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         plan.courses.forEachIndexed { rowIndex, course ->
             val listed = index?.course(course.key)
             val title = listed?.title.orEmpty()
-            val sectionTitle = index?.section(course.crn ?: "")?.title?.takeIf { course.crn != null && it.isNotBlank() }
+            val section = plan.creditSection(course, index)
+            val sectionTitle = section?.title?.takeIf { it.isNotBlank() }
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -1176,9 +1178,10 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     )
                     val detail = sectionTitle ?: title
                     if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
-                    val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
-                    val chosen = course.credits ?: listed?.creditHours
+                    val choice = VariableCredits.sectionChoice(section, course.credits)
+                    val low = if (choice != null) choice.low else course.creditLow ?: listed?.minCredits
+                    val high = if (choice != null) choice.high else course.creditHigh ?: listed?.maxCredits
+                    val chosen = choice?.credits ?: course.credits ?: listed?.creditHours
                     if (low != null && high != null && chosen != null && VariableCredits.isVariable(low, high)) {
                         CreditStepper(chosen, low, high) { model.setScheduleCredits(plan.id, rowIndex, it) }
                     }
@@ -1879,7 +1882,9 @@ internal fun DegreeCourseRow(
                 if (course.title.isNotBlank()) {
                     Text(course.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                val listed = course.key?.let { index?.course(it) }
+                // A fixed section may belong to a variable-credit course. Pinned rows
+                // get their own limits when the draft is built or its term is refreshed.
+                val listed = if (course.manualCRN == null) course.key?.let { index?.course(it) } else null
                 val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
                 val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
                 if (low != null && high != null && VariableCredits.isVariable(low, high)) {
