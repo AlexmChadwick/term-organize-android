@@ -16,11 +16,11 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import app.termorganize.R
+import app.termorganize.TermOrganizeApp
 import app.termorganize.core.banner.BannerProvider
 import app.termorganize.core.banner.appBannerProvider
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
-import app.termorganize.data.AppDatabase
 import app.termorganize.logic.degree.WatchItem
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.watchlist.WatchlistAlert
@@ -55,28 +55,23 @@ class SeatCheckWorker internal constructor(
     constructor(context: Context, params: WorkerParameters) : this(context, params, appBannerProvider())
 
     override suspend fun doWork(): Result {
-        val database = AppDatabase.create(applicationContext)
-        try {
-            val dao = database.userDao()
-            val stored = dao.get() ?: return Result.success()
-            val data = UserJson.decode(stored.json)
-            if (!data.preferences.backgroundRefreshEnabled || data.watchlist.isEmpty()) return Result.success()
-            val client = banner.create()
-            val live = try {
-                fetchWatchedCourses(data.watchlist) { term, key -> client.refreshCourse(term, key, emptyList()) }
-            } finally {
-                client.close()
-            }
-            if (live.isEmpty()) return Result.retry()
-            val outcome = WatchlistComparison.compare(data.watchlist, live, System.currentTimeMillis(), partialTerms = true)
-            val updated = UserJson.encode(data.copy(watchlist = outcome.items))
-            // Do not restore a removed watch or overwrite edits made during the network requests.
-            if (dao.replaceIfUnchanged(stored.json, updated) == 0) return Result.retry()
-            outcome.alerts.forEach { notify(it) }
-            return Result.success()
+        val dao = (applicationContext as TermOrganizeApp).database.userDao()
+        val stored = dao.get() ?: return Result.success()
+        val data = UserJson.decode(stored.json)
+        if (!data.preferences.backgroundRefreshEnabled || data.watchlist.isEmpty()) return Result.success()
+        val client = banner.create()
+        val live = try {
+            fetchWatchedCourses(data.watchlist) { term, key -> client.refreshCourse(term, key, emptyList()) }
         } finally {
-            database.close()
+            client.close()
         }
+        if (live.isEmpty()) return Result.retry()
+        val outcome = WatchlistComparison.compare(data.watchlist, live, System.currentTimeMillis(), partialTerms = true)
+        val updated = UserJson.encode(data.copy(watchlist = outcome.items))
+        // Do not restore a removed watch or overwrite edits made during the network requests.
+        if (dao.replaceIfUnchanged(stored.json, updated) == 0) return Result.retry()
+        outcome.alerts.forEach { notify(it) }
+        return Result.success()
     }
 
     private fun notify(alert: WatchlistAlert) {

@@ -11,6 +11,7 @@ import app.termorganize.logic.watchlist.WatchlistAlert.Kind
 import app.termorganize.logic.watchlist.WatchlistComparison.compare
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.watchlist.newWatchItem
+import app.termorganize.logic.watchlist.withNewerChecks
 import app.termorganize.work.fetchWatchedCourses
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -72,5 +73,17 @@ class WatchlistParityTest {
         assertEquals(setOf(fall.id, another.id), result.missingIDs)
         assertEquals(failed, result.items[2])
         assertEquals(spring.termCode, result.alerts.single().termCode)
+    }
+
+    @Test fun backgroundChecksRespectRemovalRecreationAndNotificationPreferences() {
+        val missing = fall.copy(isMissing = true, lastCheckedAt = 10)
+        val removed = spring.copy(lastCheckedAt = 10)
+        val saved = listOf(missing, removed)
+        val optedOut = fall.copy(notifyOnWaitlist = false)
+        assertEquals(listOf(missing.copy(notifyOnWaitlist = false)), listOf(optedOut).withNewerChecks(saved))
+        val recreated = fall.copy(addedAt = fall.addedAt + 1)
+        assertEquals(listOf(recreated), listOf(recreated).withNewerChecks(saved))
+        val newer = fall.copy(lastCheckedAt = 11)
+        assertEquals(listOf(newer), listOf(newer).withNewerChecks(saved))
     }
 }

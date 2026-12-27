@@ -17,6 +17,7 @@ import app.termorganize.core.model.AppJson
 import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.widget.WidgetScheduleData
+import kotlinx.coroutines.flow.Flow
 import java.io.File
 
 @Entity(tableName = "user_document")
@@ -26,6 +27,9 @@ data class UserRow(@PrimaryKey val id: Int = 1, val json: String)
 interface UserDao {
     @Query("SELECT * FROM user_document WHERE id = 1")
     suspend fun get(): UserRow?
+
+    @Query("SELECT * FROM user_document WHERE id = 1")
+    fun observe(): Flow<UserRow?>
 
     @Query("UPDATE user_document SET json = :updated WHERE id = 1 AND json = :original")
     suspend fun replaceIfUnchanged(original: String, updated: String): Int

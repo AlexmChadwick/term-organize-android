@@ -57,6 +57,24 @@ fun newWatchItem(
     notifyOnWaitlist = true,
 )
 
+/** Merge only newer checks for watches that still exist and have not been recreated. */
+internal fun List<WatchItem>.withNewerChecks(saved: List<WatchItem>): List<WatchItem> {
+    val byId = saved.associateBy { it.id }
+    return map { item ->
+        val check = byId[item.id]
+        if (check == null || check.addedAt != item.addedAt || check.courseKey != item.courseKey ||
+            (check.lastCheckedAt ?: Long.MIN_VALUE) <= (item.lastCheckedAt ?: Long.MIN_VALUE)
+        ) item else item.copy(
+            lastSeatsRemaining = check.lastSeatsRemaining,
+            lastWaitlistRemaining = check.lastWaitlistRemaining,
+            seatCapacity = check.seatCapacity,
+            lastCheckedAt = check.lastCheckedAt,
+            lastNotifiedAt = check.lastNotifiedAt,
+            isMissing = check.isMissing,
+        )
+    }
+}
+
 object WatchlistComparison {
     data class Outcome(
         val items: List<WatchItem>,

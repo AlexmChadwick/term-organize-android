@@ -17,6 +17,8 @@ import android.provider.CalendarContract
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
+import app.termorganize.TermOrganizeApp
 import app.termorganize.core.banner.BannerProvider
 import app.termorganize.core.banner.appBannerProvider
 import app.termorganize.core.banner.BannerParsers
@@ -35,7 +37,6 @@ import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.TermMenu
-import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
 import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
@@ -69,6 +70,7 @@ import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.degree.WatchItem
 import app.termorganize.logic.watchlist.newWatchItem
+import app.termorganize.logic.watchlist.withNewerChecks
 import app.termorganize.logic.nl.PreferencesParser
 import app.termorganize.logic.offering.AttributeFetching
 import app.termorganize.logic.offering.CourseAttributeRepository
@@ -123,7 +125,8 @@ class AppModel internal constructor(
     constructor(app: Application) : this(app, appBannerProvider())
 
     private val bundledCache = HashMap<String, TermCatalog>()
-    private val dao = AppDatabase.create(app).userDao()
+    private val database = (app as TermOrganizeApp).database
+    private val dao = database.userDao()
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
@@ -169,6 +172,16 @@ class AppModel internal constructor(
             try {
                 val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
                 if (stored != null) _user.value = stored
+                viewModelScope.launch(Dispatchers.IO) {
+                    dao.observe().collect { row ->
+                        if (row == null || _user.value.watchlist.isEmpty()) return@collect
+                        val checks = UserJson.decode(row.json).watchlist
+                        withContext(Dispatchers.Main) {
+                            val current = _user.value
+                            _user.value = current.copy(watchlist = current.watchlist.withNewerChecks(checks))
+                        }
+                    }
+                }
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -186,9 +199,7 @@ class AppModel internal constructor(
         val clamped = CreditSync.clampSaved(_user.value, catalog)
         if (clamped !== _user.value) {
             _user.value = clamped
-            viewModelScope.launch(Dispatchers.IO) {
-                dao.upsert(UserRow(json = UserJson.encode(clamped)))
-            }
+            saveUser(clamped)
         }
         _index.value = CatalogIndex.build(catalog)
         _status.value = ""
@@ -405,8 +416,18 @@ class AppModel internal constructor(
     fun update(block: (UserData) -> UserData) {
         val next = block(_user.value)
         _user.value = next
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.upsert(UserRow(json = UserJson.encode(next)))
+        saveUser(next)
+    }
+
+    private fun saveUser(next: UserData) {
+        viewModelScope.launch {
+            database.withTransaction {
+                val saved = if (next.watchlist.isEmpty()) null else dao.get()
+                val merged = if (saved == null) next else next.copy(
+                    watchlist = next.watchlist.withNewerChecks(UserJson.decode(saved.json).watchlist),
+                )
+                dao.upsert(UserRow(json = UserJson.encode(merged)))
+            }
         }
     }
 

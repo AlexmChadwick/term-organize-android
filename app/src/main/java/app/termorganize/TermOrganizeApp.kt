@@ -5,9 +5,11 @@ package app.termorganize
 
 import android.app.Application
 import androidx.work.Configuration
+import app.termorganize.data.AppDatabase
 import app.termorganize.work.SeatCheckWorker
 
 class TermOrganizeApp : Application(), Configuration.Provider {
+    internal val database by lazy { AppDatabase.create(this) }
     override val workManagerConfiguration: Configuration = Configuration.Builder().build()
 
     override fun onCreate() {
