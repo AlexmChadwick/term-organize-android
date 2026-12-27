@@ -335,6 +335,19 @@ class DegreeAuditTests {
             concentrationID = "concentration-in-human-centered-computing",
         )
         val unansweredPlan = base.copy(substitutions = listOf(petition(null)))
+        val waiver = RequirementSubstitution(
+            ruleID = science.id, ruleTitle = "Science Requirement", change = SubstitutionChange.Waive,
+        )
+        val pin = RequirementSubstitution(
+            ruleID = science.id, ruleTitle = "Science Requirement", change = SubstitutionChange.CountCourse(CourseKey("CS", "4520")),
+        )
+        val waivedPlan = base.copy(substitutions = listOf(waiver, petition(null), pin))
+        val waived = DegreeAudit.run(waivedPlan, requirements)
+        assertEquals(DegreeAudit.Status.WAIVED, waived.result(science.id)?.status)
+        assertTrue(waived.result(science.id)!!.used.isEmpty())
+        assertTrue(waived.unmatchedSubstitutions.isEmpty())
+        assertTrue(DegreePetitionQuestions.questions(waivedPlan, requirements, audit = waived).isEmpty())
+
         val unanswered = DegreeAudit.run(unansweredPlan, requirements)
         assertEquals(DegreeAudit.Status.PARTIAL, unanswered.result(electives.id)?.status)
         val questions = DegreePetitionQuestions.questions(unansweredPlan, requirements, audit = unanswered)

@@ -633,6 +633,25 @@ class EquivalenceSuggesterTests {
         key("CS 4550") to "Web Development",
     )
 
+    @Test fun onlyDirectAlternativesCountOncePerDependentCourse() {
+        val retired = key("CS 2510")
+        val tree = Requisite.or(listOf(
+            Requisite.course(retired),
+            either("CS 2100", "CS 2100"),
+            Requisite.and(listOf(Requisite.course(key("DS 2500")), Requisite.test("Placement", 80.0))),
+        ))
+        val listing = PrerequisiteListing(key("CS 3000"), tree)
+        val prerequisites = listOf(
+            listing, listing,
+            PrerequisiteListing(retired, tree),
+            PrerequisiteListing(key("CS 3200"), Requisite.course(retired)),
+        )
+        val result = EquivalenceSuggester.suggestions(retired, prerequisites, { true }, minimumTogether = 1)
+        assertEquals(key("CS 2100"), result.single().candidate)
+        assertEquals(1, result.single().together)
+        assertEquals(2, result.single().total)
+    }
+
     @Test fun suggestsTheCurrentCoursesListedBesideTheRetiredOne() {
         val found = EquivalenceSuggester.suggestions(key("CS 2510"), catalog, { it in current })
         assertEquals(listOf(key("CS 2100")), found.map { it.candidate })
