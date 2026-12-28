@@ -1690,7 +1690,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     retired = key,
                     prerequisites = listings,
                     isCurrent = { catalog.course(it) != null },
-                    excluding = plan.declaredEquivalences,
+                    excluding = courseInfo.equivalences.merging(plan.declaredEquivalences),
                     title = { candidate -> if (candidate == key) planTitle else titles[candidate] },
                     titleCandidates = catalog.courses.map { it.key },
                 )
@@ -1736,7 +1736,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 }.toMap(),
             )
             val attributes = courseInfo.attributes.overlay(fromCatalog)
-            val audit = DegreeAudit.run(plan, requirements, attributes = attributes)
+            val audit = DegreeAudit.run(plan, requirements, courseInfo.equivalences, attributes)
             Text("${audit.satisfiedCount} of ${audit.totalCount} requirements satisfied · ${DegreeRequirementText.creditsLine(audit)}")
             if (audit.needsConcentration) Text("A concentration is still required.")
             audit.sections.forEach { section ->
@@ -1748,7 +1748,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             }
             audit.noteChecks.forEach { note -> Text("${note.status.name.lowercase()} · ${note.detail}") }
             if (audit.unused.isNotEmpty()) Text("Unused: ${audit.unused.joinToString { it.key.description }}")
-            DegreePetitionQuestions.questions(plan, requirements, audit = audit).forEach { question ->
+            DegreePetitionQuestions.questions(plan, requirements, courseInfo.equivalences, audit).forEach { question ->
                 Text(question.question, fontWeight = FontWeight.SemiBold)
                 Text(question.explanation, style = MaterialTheme.typography.bodySmall)
                 ChipFlow {
@@ -1883,10 +1883,11 @@ private fun CourseRow(
     completed: Boolean = false,
     termIndex: Int = 0,
 ) {
-    val status = course.key?.let {
+    // A completed course is done, whatever its prerequisites were.
+    val status = course.key?.takeUnless { completed }?.let {
         DegreePlanAnalysis.prerequisiteStatus(
             it,
-            if (completed) -1 else termIndex,
+            termIndex,
             plan,
             index,
             courseInfo.lookup(),

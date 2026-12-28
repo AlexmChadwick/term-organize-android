@@ -41,7 +41,6 @@ import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.CatalogProgram
 import app.termorganize.logic.degree.CatalogYear
-import app.termorganize.logic.degree.CourseEquivalence
 import app.termorganize.logic.degree.CreditSync
 import app.termorganize.logic.degree.DegreeCourseAttributes
 import app.termorganize.logic.degree.DegreePlan
@@ -324,7 +323,7 @@ class AppModel internal constructor(
                         courseInfos.loadAttributes(keys, loaded)
                         CourseInfoSnapshot(
                             courseInfos.infosSnapshot(),
-                            courseInfos.equivalences(plan),
+                            courseInfos.equivalences(null),
                             courseInfos.degreeAttributes(plan),
                         )
                     }
@@ -355,7 +354,7 @@ class AppModel internal constructor(
         val blocking = term.courses.mapNotNull { it.key }.filter { history.isLikelyOffered(it, term.season) == false }
         if (blocking.isEmpty()) return emptyList()
         return DegreePlanReordering.suggestions(
-            plan, term.id, blocking, history, ::prerequisitesOf, plan.declaredEquivalences,
+            plan, term.id, blocking, history, ::prerequisitesOf, _courseInfo.value.equivalences,
         )
     }
 
@@ -515,7 +514,7 @@ class AppModel internal constructor(
         val origin = degree.sorted().termMatching(term) ?: return emptyList()
         if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
         val suggestions = DegreePlanReordering.suggestions(
-            degree, origin.id, blocking, _offering.value, ::prerequisitesOf, degree.declaredEquivalences,
+            degree, origin.id, blocking, _offering.value, ::prerequisitesOf, _courseInfo.value.equivalences,
         )
         return suggestions.map { ScheduleReorderSuggestions.option(it, origin) }
     }
@@ -685,7 +684,7 @@ class AppModel internal constructor(
 
     fun addEquivalence(planId: String, course: CourseKey, countsAs: CourseKey, note: String) {
         updateDegree(planId) {
-            it.copy(courseEquivalences = it.courseEquivalences + CourseEquivalence(course = course, countsAs = countsAs, note = note))
+            it.declareEquivalence(course, countsAs, note)
         }
     }
 
@@ -1058,7 +1057,11 @@ private class BannerCourseInfoFetcher(private val banner: BannerProvider) : Cour
     }
 }
 
-/** Prerequisites learned for courses the open term does not list, plus equivalences from that lookup. */
+/**
+ * Prerequisites learned for courses the open term does not list, plus the equivalences Banner and
+ * cross-listed sections give. Those a plan declares are left out, so one plan's never reach another:
+ * every check merges the declared ones of the plan it is given.
+ */
 data class CourseInfoSnapshot(
     val infos: Map<CourseKey, CourseInfo> = emptyMap(),
     val equivalences: CourseEquivalences = CourseEquivalences.none,
