@@ -925,10 +925,9 @@ private fun SectionRoute(route: String, model: AppModel, back: () -> Unit) {
 @Composable
 private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, highlight: String? = null, embedded: Boolean = false) {
     val index by model.index.collectAsState()
-    val sections = model.sections(course.key)
-    var live by remember(course.key) { mutableStateOf<List<CourseSection>?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
-    val shown = live ?: sections
+    val shown = index?.sections(course.key).orEmpty()
+    val refreshingSeats by model.refreshingSeats.collectAsState()
+    val refreshing = index?.term?.code?.let { it to course.key } in refreshingSeats
     val older by model.olderNote.collectAsState()
     LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
     val body: @Composable ColumnScope.() -> Unit = {
@@ -950,13 +949,8 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
         ChipFlow {
             Button(onClick = { model.addToPlan(course.key) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add to schedule") }
             OutlinedButton(
-                onClick = {
-                    refreshing = true
-                    model.refreshCourse(course.key) {
-                        live = it
-                        refreshing = false
-                    }
-                },
+                onClick = { model.refreshCourse(course.key) },
+                enabled = !refreshing,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(if (refreshing) "Refreshing…" else "Refresh seats") }
             OutlinedButton(onClick = { model.checkOlderTerms(course.key) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Older terms") }

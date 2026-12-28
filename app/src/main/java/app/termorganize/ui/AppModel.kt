@@ -18,10 +18,13 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.termorganize.core.banner.BannerProvider
+import app.termorganize.core.banner.BannerSection
 import app.termorganize.core.banner.appBannerProvider
 import app.termorganize.core.banner.BannerParsers
 import app.termorganize.core.banner.CatalogBuilder
 import app.termorganize.core.model.AppJson
+import app.termorganize.core.model.AttributeInfo
+import app.termorganize.core.model.Campus
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseEquivalences
 import app.termorganize.core.model.CourseInfo
@@ -31,6 +34,7 @@ import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.Requisite
+import app.termorganize.core.model.Subject
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
@@ -105,15 +109,20 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.zip.GZIPInputStream
 
 class AppModel internal constructor(
@@ -138,7 +147,13 @@ class AppModel internal constructor(
     private val _olderNote = MutableStateFlow<String?>(null)
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
     private val courseInfoLock = Mutex()
-    private val courseDetailsWrites = Mutex()
+
+    /** Held by every catalog writer from reading the current catalog until the saved one is adopted. */
+    private val catalogWrites = Mutex()
+
+    /** Counts term choices, so a slow load or download cannot replace a term chosen after it. */
+    @Volatile private var termSelection = 0
+    private var courseInfoRetry: Job? = null
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
     private val courseInfos by lazy {
@@ -151,6 +166,7 @@ class AppModel internal constructor(
     private val _courseInfo = MutableStateFlow(CourseInfoSnapshot())
     private val _offering = MutableStateFlow(OfferingHistory.empty)
     private val _syncLabel = MutableStateFlow("")
+    private val _refreshingSeats = MutableStateFlow<Set<Pair<String, CourseKey>>>(emptySet())
     val index: StateFlow<CatalogIndex?> = _index
     val user: StateFlow<UserData> = _user
     val status: StateFlow<String> = _status
@@ -164,6 +180,9 @@ class AppModel internal constructor(
     val courseInfo: StateFlow<CourseInfoSnapshot> = _courseInfo
     val syncLabel: StateFlow<String> = _syncLabel
 
+    /** Term code and course of each seat refresh in progress. */
+    val refreshingSeats: StateFlow<Set<Pair<String, CourseKey>>> = _refreshingSeats
+
     init {
         viewModelScope.launch {
             try {
@@ -173,7 +192,7 @@ class AppModel internal constructor(
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
                 if (catalog == null) error("No bundled catalog")
-                adopt(catalog)
+                if (_index.value == null) adopt(catalog)
                 refreshTermList()
             } catch (error: Throwable) {
                 _status.value = "Couldn’t load the catalog. ${error::class.java.simpleName}: ${error.message}"
@@ -217,20 +236,52 @@ class AppModel internal constructor(
     }
 
     fun openTerm(term: Term, refresh: Boolean = false) {
+        val isOpen = _index.value?.term?.code == term.code
+        val selection = if (refresh && isOpen) termSelection else ++termSelection
         viewModelScope.launch {
-            if (!refresh && _index.value?.term?.code == term.code && _index.value != null) return@launch
-            val cached = if (refresh) null else withContext(Dispatchers.IO) { catalogs.load(term.code) }
-            if (cached != null) {
-                adopt(cached)
+            if (!refresh && isOpen) {
+                _syncLabel.value = ""
                 return@launch
             }
-            val downloaded = runCatching { withContext(Dispatchers.IO) { downloadTerm(term) } }
-            downloaded.onSuccess { adopt(it) }.onFailure {
-                _syncLabel.value = ""
+            if (!refresh) {
+                val opened = catalogWrites.withLock {
+                    val cached = withContext(Dispatchers.IO) { catalogs.load(term.code) } ?: return@withLock false
+                    if (selection == termSelection) adopt(cached)
+                    true
+                }
+                if (opened) return@launch
+            }
+            try {
+                val download = withContext(Dispatchers.IO) { downloadTerm(term, selection) }
+                catalogWrites.withLock {
+                    val merged = withContext(Dispatchers.IO) { merge(download) }
+                    // The open term always follows its file, even when another choice is still loading.
+                    if (saveCatalog(merged) && (selection == termSelection || _index.value?.term?.code == term.code)) adopt(merged)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
                 _status.value = ""
-                _error.value = it.message ?: "Couldn’t download ${term.name}."
+                _error.value = error.message ?: "Couldn’t download ${term.name}."
+            } finally {
+                showProgress(selection, "")
             }
         }
+    }
+
+    private fun showProgress(selection: Int, label: String) {
+        if (selection == termSelection) _syncLabel.value = label
+    }
+
+    /** False when the disk write failed. The old file stays, and the caller must keep the old index. */
+    private suspend fun saveCatalog(catalog: TermCatalog): Boolean = try {
+        withContext(Dispatchers.IO) { catalogs.save(catalog) }
+        true
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        _error.value = "Couldn’t save ${catalog.term.name}. Check the free space on this device and try again."
+        false
     }
 
     fun refreshOpenTerm() {
@@ -238,27 +289,36 @@ class AppModel internal constructor(
         openTerm(term, refresh = true)
     }
 
-    private suspend fun downloadTerm(term: Term): TermCatalog {
-        _syncLabel.value = "Connecting to Banner…"
+    private class TermDownload(
+        val term: Term,
+        val sections: List<BannerSection>,
+        val subjects: List<Subject>?,
+        val campuses: List<Campus>?,
+        val attributes: List<AttributeInfo>?,
+    )
+
+    private suspend fun downloadTerm(term: Term, selection: Int): TermDownload {
+        showProgress(selection, "Connecting to Banner…")
         return banner.shared { client ->
             val downloaded = client.fetchAllSections(term.code) { fetched, total ->
-                _syncLabel.value = "Downloading sections $fetched of $total"
+                showProgress(selection, "Downloading sections $fetched of $total")
             }
             val sections = runCatching {
                 client.attachFaculty(term.code, downloaded) { done, total ->
-                    _syncLabel.value = "Loading instructors $done of $total"
+                    showProgress(selection, "Loading instructors $done of $total")
                 }
             }.getOrDefault(downloaded)
             val subjects = runCatching { client.fetchSubjects(term.code) }.getOrNull()
             val campuses = runCatching { client.fetchCampuses(term.code) }.getOrNull()
             val attributes = runCatching { client.fetchAttributes(term.code) }.getOrNull()
-            _syncLabel.value = "Saving catalog…"
-            val existing = catalogs.load(term.code)
-            val knowledge = knowledgeExcept(term.code)
-            val merged = CatalogBuilder.merge(existing, sections, term, subjects, campuses, attributes, knowledge)
-            catalogs.save(merged)
-            merged
+            showProgress(selection, "Saving catalog…")
+            TermDownload(term, sections, subjects, campuses, attributes)
         }
+    }
+
+    /** Call with [catalogWrites] held, so the catalog read here is the one the save replaces. */
+    private fun merge(download: TermDownload): TermCatalog = with(download) {
+        CatalogBuilder.merge(catalogs.load(term.code), sections, term, subjects, campuses, attributes, knowledgeExcept(term.code))
     }
 
     private fun knowledgeExcept(termCode: String): Map<CourseKey, Course> {
@@ -277,7 +337,13 @@ class AppModel internal constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val remote = runCatching { banner.shared { it.fetchTerms() } }
             val terms = remote.getOrElse { catalogs.loadRemoteTerms() }
-            if (remote.isSuccess) catalogs.saveRemoteTerms(terms)
+            if (remote.isSuccess) {
+                try {
+                    catalogs.saveRemoteTerms(terms)
+                } catch (_: IOException) {
+                    _error.value = "Couldn’t save the term list. The app will try again the next time it starts."
+                }
+            }
             val open = _index.value?.term
             val codes = catalogs.localCodes()
             val listed = TermMenu.listed(terms, codes)
@@ -310,27 +376,48 @@ class AppModel internal constructor(
     }
 
     fun refreshCourseInfo(plan: DegreePlan) {
+        courseInfoRetry?.cancel()
+        courseInfoRetry = null
         val keys = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
         if (keys.isEmpty()) {
             _courseInfo.value = CourseInfoSnapshot()
             return
         }
-        val loaded = listOfNotNull(_index.value)
         viewModelScope.launch {
-            val snapshot = runCatching {
-                withContext(Dispatchers.IO) {
-                    courseInfoLock.withLock {
-                        courseInfos.load(keys, loaded)
-                        courseInfos.loadAttributes(keys, loaded)
-                        CourseInfoSnapshot(
-                            courseInfos.infosSnapshot(),
-                            courseInfos.equivalences(plan),
-                            courseInfos.degreeAttributes(plan),
-                        )
-                    }
+            val retryDelay = loadCourseInfo(plan, keys) ?: return@launch
+            courseInfoRetry?.cancel()
+            courseInfoRetry = launch {
+                var wait: Long? = retryDelay
+                repeat(STALE_COURSE_INFO_RETRIES) {
+                    delay(wait ?: return@launch)
+                    wait = loadCourseInfo(plan, keys)
                 }
-            }.getOrElse { CourseInfoSnapshot() }
+            }
+        }
+    }
+
+    /** Returns how long to wait before trying again when expired records are still on show. */
+    private suspend fun loadCourseInfo(plan: DegreePlan, keys: List<CourseKey>): Long? {
+        val loaded = listOfNotNull(_index.value)
+        return try {
+            val (snapshot, retryDelay) = withContext(Dispatchers.IO) {
+                courseInfoLock.withLock {
+                    courseInfos.load(keys, loaded)
+                    courseInfos.loadAttributes(keys, loaded)
+                    CourseInfoSnapshot(
+                        courseInfos.infosSnapshot(),
+                        courseInfos.equivalences(plan),
+                        courseInfos.degreeAttributes(plan),
+                    ) to courseInfos.staleRetryDelayMillis(keys)
+                }
+            }
             _courseInfo.value = snapshot
+            retryDelay
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Keep the last snapshot on show.
+            null
         }
     }
 
@@ -907,7 +994,7 @@ class AppModel internal constructor(
                 val found = if (missing.isEmpty()) emptyMap() else runCatching {
                     withContext(Dispatchers.IO) { banner.shared { it.fetchRestrictions(term, missing) } }
                 }.getOrDefault(emptyMap())
-                courseDetailsWrites.withLock {
+                catalogWrites.withLock {
                     val current = _index.value ?: return@withLock
                     if (current.term.code != term) return@withLock
                     val existing = current.course(key) ?: return@withLock
@@ -936,8 +1023,7 @@ class AppModel internal constructor(
                     val catalog = if (updated == null) next else next.recomputePostreqs()
                     beforeCourseDetailsSave?.invoke()
                     if (_index.value !== current) return@withLock
-                    withContext(Dispatchers.IO) { catalogs.save(catalog) }
-                    if (_index.value === current) adopt(catalog)
+                    if (saveCatalog(catalog) && _index.value === current) adopt(catalog)
                 }
             } finally {
                 loadingCourseDetails.remove(request)
@@ -945,31 +1031,48 @@ class AppModel internal constructor(
         }
     }
 
-    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>) -> Unit) {
+    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>) -> Unit = {}) {
         val term = _index.value?.term?.code ?: return
+        val request = term to key
+        if (request in _refreshingSeats.value) return
+        _refreshingSeats.update { it + request }
         val previous = sections(key)
         viewModelScope.launch {
-            val fresh = runCatching {
-                withContext(Dispatchers.IO) {
-                    banner.create().let { client ->
-                        try {
-                            val sections = client.refreshCourse(term, key, previous)
-                            CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
-                        } finally {
-                            client.close()
-                        }
+            try {
+                val fetched = withContext(Dispatchers.IO) {
+                    val client = banner.create()
+                    try {
+                        val sections = client.refreshCourse(term, key, previous)
+                        CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
+                    } finally {
+                        client.close()
                     }
                 }
-            }
-            fresh.onSuccess { sections ->
-                val applied = courseDetailsWrites.withLock {
-                    val next = _index.value?.replacingCourse(key, null, sections)?.catalog ?: return@withLock false
-                    withContext(Dispatchers.IO) { catalogs.save(next) }
+                val applied = catalogWrites.withLock {
+                    // The open term may have changed since the request. Its own catalog takes the seats either way.
+                    val open = _index.value?.catalog?.takeIf { it.term.code == term }
+                    val base = open ?: withContext(Dispatchers.IO) { catalogs.load(term) } ?: return@withLock null
+                    // Details saved while the request was running are not in its answer.
+                    val known = base.sections.associateBy { it.crn }
+                    val sections = fetched.map { section ->
+                        section.copy(
+                            restrictions = section.restrictions ?: known[section.crn]?.restrictions,
+                            instructors = section.instructors ?: known[section.crn]?.instructors,
+                        )
+                    }
+                    val next = base.copy(sections = base.sections.filter { it.courseKey != key } + sections)
+                    if (!saveCatalog(next) || _index.value?.term?.code != term) return@withLock null
                     adopt(next)
-                    true
+                    sections
                 }
-                if (applied) onDone(sections)
-            }.onFailure { _error.value = it.message ?: "Couldn’t refresh seats" }
+                if (applied != null) onDone(applied)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Couldn’t refresh seats"
+            } finally {
+                _refreshingSeats.update { it - request }
+            }
         }
     }
 
@@ -1031,6 +1134,8 @@ class AppModel internal constructor(
 
     fun freeDayLabel(days: DaySet) = days.shortLabel
 }
+
+private const val STALE_COURSE_INFO_RETRIES = 3
 
 private class BannerOfferingFetcher(private val banner: BannerProvider) : OfferingFetching {
     override suspend fun terms(): List<Term> = banner.shared { it.fetchTerms() }
