@@ -133,8 +133,8 @@ class DegreeAuditTests {
             "https://catalog.northeastern.edu/archive/2030-2031/undergraduate/computer-information-science/computer-science/bscs/",
             editions.url(CatalogYear(2030), path),
         )
-        assertEquals(CatalogYear(2030), CatalogYear.parse("2030–2031"))
-        assertEquals("2030–2031", CatalogYear.parse("2030-31").toString())
+        assertEquals(CatalogYear(2030), CatalogYear.parse("2030\u20132031"))
+        assertEquals("2030\u20132031", CatalogYear.parse("2030-31").toString())
         val zone = ZoneId.of("America/New_York")
         val june = Instant.parse("2040-06-01T16:00:00Z").toEpochMilli()
         val october = Instant.parse("2040-10-01T16:00:00Z").toEpochMilli()

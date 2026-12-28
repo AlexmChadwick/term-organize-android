@@ -435,8 +435,8 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Stat(index?.courses?.size?.toString() ?: "—", "courses", Modifier.weight(1f))
-            Stat(index?.catalog?.sections?.size?.toString() ?: "—", "sections", Modifier.weight(1f))
+            Stat(index?.courses?.size?.toString() ?: "\u2014", "courses", Modifier.weight(1f))
+            Stat(index?.catalog?.sections?.size?.toString() ?: "\u2014", "sections", Modifier.weight(1f))
             Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
         }
         Button(onClick = { open("search") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Search the catalog") }

@@ -826,7 +826,7 @@ class AppModel internal constructor(
 
     fun exportPlanPdf(plan: DegreePlan): Uri {
         val bytes = DegreePlanPdf.render(plan, includeStudent = plan.studentName != null)
-        return writeShare("${plan.name.ifBlank { "Degree Plan" }} – view-plan.pdf", bytes, "application/pdf")
+        return writeShare("${plan.name.ifBlank { "Degree Plan" }} \u2013 view-plan.pdf", bytes, "application/pdf")
     }
 
     fun exportIcs(plan: SchedulePlan): Uri {

@@ -142,7 +142,7 @@ object DegreePlanFormat {
             }
         }
         var text = scalars.toString().replace(Regex(" {2,}"), " ").trim()
-        val bullets = setOf('-', '•', '–', '—')
+        val bullets = setOf('-', '•', '\u2013', '\u2014')
         if (text.isNotEmpty() && text[0] in bullets && !isSeparator(text)) {
             text = text.dropWhile { it in bullets }.trim()
         }
