@@ -92,6 +92,8 @@ open class BannerClient(
         // Only a successful search can establish that a watched CRN disappeared.
         check(page.success != false && page.data != null) { "Banner section search failed" }
         check(page.data.size >= minOf(pageSize, page.totalCount - offset)) { "Incomplete Banner section page" }
+        // CRNs repeat across terms, so sections from another term must not pass for this one.
+        check(page.data.all { it.term.isNullOrBlank() || it.term == term }) { "Banner returned sections from another term" }
         return page.data
     }
 

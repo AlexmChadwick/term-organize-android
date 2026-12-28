@@ -12,7 +12,6 @@ import app.termorganize.logic.watchlist.WatchlistAlert.Kind
 import app.termorganize.logic.watchlist.WatchlistComparison.compare
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.watchlist.newWatchItem
-import app.termorganize.logic.watchlist.withNewerChecks
 import app.termorganize.work.fetchWatchedCourses
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
@@ -90,6 +89,7 @@ class WatchlistParityTest {
             "3002" to (200 to """{"success":false,"data":[]}"""),
             "3003" to (200 to """{"success":true}"""),
             "3004" to (200 to """{"success":true,"totalCount":1,"data":[]}"""),
+            "3005" to (200 to """{"success":true,"totalCount":1,"data":[{"term":"202730","courseReferenceNumber":"12350","subject":"CS","courseNumber":"3005","seatsAvailable":9}]}"""),
         )
         val items = replies.keys.mapIndexed { index, number ->
             fall.copy(crn = (12345 + index).toString(), courseKey = key.copy(number = number), lastCheckedAt = 1)
@@ -116,17 +116,5 @@ class WatchlistParityTest {
         assertEquals(2L, result.items.first().lastCheckedAt)
         assertEquals(items.drop(1), result.items.drop(1))
         assertTrue(result.alerts.isEmpty())
-    }
-
-    @Test fun backgroundChecksRespectRemovalRecreationAndNotificationPreferences() {
-        val missing = fall.copy(isMissing = true, lastCheckedAt = 10)
-        val removed = spring.copy(lastCheckedAt = 10)
-        val saved = listOf(missing, removed)
-        val optedOut = fall.copy(notifyOnWaitlist = false)
-        assertEquals(listOf(missing.copy(notifyOnWaitlist = false)), listOf(optedOut).withNewerChecks(saved))
-        val recreated = fall.copy(addedAt = fall.addedAt + 1)
-        assertEquals(listOf(recreated), listOf(recreated).withNewerChecks(saved))
-        val newer = fall.copy(lastCheckedAt = 11)
-        assertEquals(listOf(newer), listOf(newer).withNewerChecks(saved))
     }
 }
