@@ -14,10 +14,13 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -38,16 +41,21 @@ import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.schedule.ResolvedPlan
 import app.termorganize.logic.search.CatalogIndex
+import app.termorganize.ui.Dark
+import app.termorganize.ui.Light
 import app.termorganize.ui.TermOrganizeTheme
 import app.termorganize.ui.UntimedSections
 import app.termorganize.ui.WeekCalendar
+import app.termorganize.ui.blockBorderColor
 import app.termorganize.ui.blockColors
 import app.termorganize.ui.conflictMarkerColor
 import app.termorganize.ui.contrastRatio
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.schedule.CalendarEvent
+import app.termorganize.logic.schedule.CalendarLayout
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,7 +106,11 @@ class ScheduleGridA11yTest {
             }
         }
         rule.onNodeWithText("Online / TBA").assertIsDisplayed()
-        rule.onNode(SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)).assertIsDisplayed()
+        val heading = SemanticsMatcher.expectValue(SemanticsProperties.Heading, Unit)
+        rule.onNode(heading and hasText("Online / TBA")).assertIsDisplayed()
+        rule.onNode(heading and hasContentDescription("Monday")).assertIsDisplayed()
+        rule.onNode(hasContentDescription("8:00 AM")).assertIsDisplayed()
+        rule.onNode(hasContentDescription("12:00 PM")).assertIsDisplayed()
         rule.onNode(hasContentDescription("CS 3000", substring = true) and hasContentDescription("conflicts with another class", substring = true)).assertExists()
         rule.onNode(hasContentDescription("MATH 2331", substring = true) and hasContentDescription("conflicts with another class", substring = true)).assertExists()
         assertEquals(2, rule.onAllNodesWithTag("conflict-marker", useUnmergedTree = true).fetchSemanticsNodes().size)
@@ -106,12 +118,29 @@ class ScheduleGridA11yTest {
         assertEquals(listOf("course/ENGW/1111"), opened)
     }
 
-    @Test fun conflictMarkerClearsContrastOnEveryBlockFill() {
-        // Block fills and the marker color are the same in light and dark themes, so one pass covers both.
+    @Test fun blockTextEdgesAndConflictIndicatorsClearContrastOnEveryFill() {
         CourseColors.palette.forEach { argb ->
-            val (fill, _) = blockColors(argb)
-            assertTrue("color=${Integer.toHexString(argb)}", contrastRatio(fill, conflictMarkerColor(argb)) >= 3f)
+            val (fill, label) = blockColors(argb)
+            val message = "color=${Integer.toHexString(argb)}"
+            assertTrue(message, contrastRatio(fill, label) >= 4.5f)
+            assertTrue(message, contrastRatio(fill, conflictMarkerColor(argb)) >= 3f)
+            for (scheme in listOf(Light, Dark)) {
+                val grid = scheme.surfaceContainerHigh
+                val edge = blockBorderColor(fill, label, false, scheme)
+                assertTrue(message, contrastRatio(grid, edge ?: fill) >= 3f)
+                if (contrastRatio(grid, fill) >= 3f) assertNull(edge)
+                val border = requireNotNull(blockBorderColor(fill, label, true, scheme))
+                assertTrue(message, contrastRatio(fill, border) >= 3f)
+                assertTrue(message, maxOf(contrastRatio(grid, fill), contrastRatio(grid, border)) >= 3f)
+                if (contrastRatio(fill, scheme.error) >= 3f) assertEquals(scheme.error, border)
+            }
         }
+    }
+
+    @Test fun faintThemeOutlineFallsBackToSurfaceTextForLowContrastBlocks() {
+        val grid = Dark.surfaceContainerHigh
+        val scheme = Dark.copy(outline = grid)
+        assertEquals(scheme.onSurface, blockBorderColor(grid, scheme.onSurface, false, scheme))
     }
 
     @Test fun loneAfternoonBlockKeepsFullWidthAndMarkersStayVisibleBesideCrowdedMorning() {
@@ -143,6 +172,12 @@ class ScheduleGridA11yTest {
             assertTrue("marker $i height ${bounds.height}", bounds.height >= 7.5.dp)
             markers[i].assertIsDisplayed()
         }
+        events.forEach { event ->
+            rule.onNodeWithTag("block-${event.id}")
+                .assertContentDescriptionEquals(CalendarLayout.accessibilityLabel(event))
+        }
+        rule.onAllNodes(hasContentDescription("conflicts with another class", substring = true))
+            .assertCountEquals(4)
         val lone = events.first { it.id.startsWith("P1") }
         val loneBounds = rule.onNodeWithTag("block-${lone.id}").getUnclippedBoundsInRoot()
         val laneBounds = rule.onNodeWithTag("block-${events.first { it.id.startsWith("M0") }.id}").getUnclippedBoundsInRoot()

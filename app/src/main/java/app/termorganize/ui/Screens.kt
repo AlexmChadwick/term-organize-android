@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,6 +39,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -57,6 +61,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -108,10 +113,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -124,6 +131,7 @@ import app.termorganize.R
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.EquivalenceSuggester
@@ -188,17 +196,15 @@ private fun ChipFlow(modifier: Modifier = Modifier, content: @Composable () -> U
 }
 
 @Composable
-private fun SettingSwitch(label: String, checked: Boolean, tag: String? = null, onChecked: (Boolean) -> Unit) {
+internal fun SettingSwitch(label: String, checked: Boolean, tag: String? = null, onChecked: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .then(if (tag == null) Modifier else Modifier.testTag(tag))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChecked),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).padding(end = 12.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onChecked,
-            modifier = if (tag == null) Modifier else Modifier.testTag(tag),
-        )
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -648,7 +654,7 @@ internal fun CourseResultList(
     }
     LazyColumn(
         state = listState,
-        modifier = modifier,
+        modifier = if (listDetail) modifier.selectableGroup() else modifier,
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -656,6 +662,14 @@ internal fun CourseResultList(
             val requester = remember { FocusRequester() }
             val row = rows[index]
             val highlighted = index == selected && (listDetail || listFocused)
+            val action = if (listDetail) {
+                Modifier.selectable(selected = index == selected) { onSelected(index) }
+            } else {
+                Modifier.clickable(onClickLabel = "Open course") {
+                    onSelected(index)
+                    onOpen(index)
+                }
+            }
             LaunchedEffect(focusGeneration) {
                 if (focusGeneration != 0 && focusIndex == index) {
                     runCatching { requester.requestFocus() }
@@ -696,10 +710,7 @@ internal fun CourseResultList(
                         }
                     }
                     .testTag("search-result-$index")
-                    .clickable {
-                        onSelected(index)
-                        if (!listDetail) onOpen(index)
-                    },
+                    .then(action),
             )
         }
     }
@@ -716,6 +727,7 @@ private fun CourseHit(
     Card(
         modifier.fillMaxWidth().padding(horizontal = 16.dp),
         colors = if (highlighted) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer) else CardDefaults.cardColors(),
+        border = if (highlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.onSecondaryContainer) else null,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(code, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -769,6 +781,11 @@ internal fun FilterSheet(
                         onChange(filters.copy(subjects = next))
                     },
                     label = { Text(subject.code) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (subject.name.isBlank() || subject.name == subject.code) {
+                            subject.code
+                        } else "${subject.code}, ${subject.name}"
+                    },
                 )
             }
         }
@@ -783,6 +800,7 @@ internal fun FilterSheet(
                         onChange(filters.copy(nupaths = next))
                     },
                     label = { Text(path.short) },
+                    modifier = Modifier.semantics { contentDescription = "${path.short}, ${path.title}" },
                 )
             }
         }
@@ -811,6 +829,9 @@ internal fun FilterSheet(
                     selected = filters.minCredits == value,
                     onClick = { onChange(filters.copy(minCredits = value)) },
                     label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (value == null) "Any number of credits" else "At least ${CreditFormatter.label(value, value)}"
+                    },
                 )
             }
         }
@@ -849,19 +870,38 @@ internal fun FilterSheet(
         Text("Instruction", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
             InstructionFilter.entries.forEach { mode ->
-                FilterChip(selected = filters.instruction == mode, onClick = { onChange(filters.copy(instruction = mode)) }, label = { Text(mode.label) })
+                FilterChip(
+                    selected = filters.instruction == mode,
+                    onClick = { onChange(filters.copy(instruction = mode)) },
+                    label = { Text(mode.label) },
+                    modifier = Modifier.semantics { contentDescription = "${mode.label} instruction" },
+                )
             }
         }
         Text("Starts after", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
             listOf(null to "Any", 8 * 60 to "8:00", 9 * 60 to "9:00", 10 * 60 to "10:00", 12 * 60 to "12:00").forEach { (value, label) ->
-                FilterChip(selected = filters.startsAfter == value, onClick = { onChange(filters.copy(startsAfter = value)) }, label = { Text(label) })
+                FilterChip(
+                    selected = filters.startsAfter == value,
+                    onClick = { onChange(filters.copy(startsAfter = value)) },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (value == null) "Any start time" else "Starts at or after ${TimeOfDay.label(value)}"
+                    },
+                )
             }
         }
         Text("Ends by", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
             listOf(null to "Any", 12 * 60 to "12:00", 15 * 60 to "3:00", 17 * 60 to "5:00", 19 * 60 to "7:00").forEach { (value, label) ->
-                FilterChip(selected = filters.endsBefore == value, onClick = { onChange(filters.copy(endsBefore = value)) }, label = { Text(label) })
+                FilterChip(
+                    selected = filters.endsBefore == value,
+                    onClick = { onChange(filters.copy(endsBefore = value)) },
+                    label = { Text(label) },
+                    modifier = Modifier.semantics {
+                        contentDescription = if (value == null) "Any end time" else "Ends by ${TimeOfDay.label(value)}"
+                    },
+                )
             }
         }
         Text("Days the section may meet", style = MaterialTheme.typography.titleSmall)
@@ -877,6 +917,7 @@ internal fun FilterSheet(
                         onChange(filters.copy(allowedDays = if (next and 0x7F == 0x7F) null else DaySet(next and 0x7F)))
                     },
                     label = { Text(label) },
+                    modifier = Modifier.semantics { contentDescription = DaySet.FULL[day] },
                 )
             }
         }
@@ -996,12 +1037,17 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
                         Text(CpsRestriction.SECTION_NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (section.honors) Text("Honors", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    TextButton(onClick = {
-                        model.watch(section, course.title)
-                        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-                            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                        ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Alert me if a seat opens") }
+                    TextButton(
+                        onClick = {
+                            model.watch(section, course.title)
+                            if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            contentDescription = "Alert me if a seat opens for ${course.code}, CRN ${section.crn}"
+                        },
+                    ) { Text("Alert me if a seat opens") }
                 }
             }
         }
@@ -1159,7 +1205,12 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             Text(notice.title, color = color, style = MaterialTheme.typography.titleSmall)
             notice.lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             notice.fix?.let { fix ->
-                TextButton(onClick = { model.forgetSections(plan.id, fix.removeSections) }) { Text(notice.fixTitle ?: "Remove") }
+                TextButton(
+                    onClick = { model.forgetSections(plan.id, fix.removeSections) },
+                    modifier = Modifier.semantics {
+                        contentDescription = "Remove ${fix.removeSections.joinToString { "CRN $it" }}"
+                    },
+                ) { Text(notice.fixTitle ?: "Remove") }
             }
         }
         WeekCalendar(resolved.events, user.preferences.showWeekends, user.preferences.calendarStartHour, user.preferences.calendarEndHour)
@@ -1170,10 +1221,11 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             val listed = index?.course(course.key)
             val title = listed?.title.orEmpty()
             val sectionTitle = index?.section(course.crn ?: "")?.title?.takeIf { course.crn != null && it.isNotBlank() }
+            val courseLabel = if (course.crn != null) "${course.key.description} · CRN ${course.crn}" else course.key.description
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        if (course.crn != null) "${course.key.description} · CRN ${course.crn}" else course.key.description,
+                        courseLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -1183,13 +1235,10 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
                     val chosen = course.credits ?: listed?.creditHours
                     if (low != null && high != null && chosen != null && VariableCredits.isVariable(low, high)) {
-                        CreditStepper(chosen, low, high) { model.setScheduleCredits(plan.id, rowIndex, it) }
+                        CreditStepper(courseLabel, chosen, low, high) { model.setScheduleCredits(plan.id, rowIndex, it) }
                     }
                 }
-                TextButton(
-                    onClick = { model.removeCourse(plan.id, course.key, course.crn, rowIndex = rowIndex) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                RemoveCourseButton(courseLabel) { model.removeCourse(plan.id, course.key, course.crn, rowIndex = rowIndex) }
             }
         }
         Text("Autofill", style = MaterialTheme.typography.titleMedium)
@@ -1310,6 +1359,14 @@ internal fun blockColors(argb: Int): Pair<Color, Color> {
 /** The conflict dot reuses the block's label color, which clears 4.5:1 on the fill and does not depend on the theme. */
 internal fun conflictMarkerColor(argb: Int): Color = blockColors(argb).second
 
+/** Conflict markers stand out against the fill. Other blocks need an edge only when they blend into the grid. */
+internal fun blockBorderColor(fill: Color, label: Color, isConflict: Boolean, scheme: ColorScheme): Color? {
+    if (isConflict) return if (contrastRatio(fill, scheme.error) >= 3f) scheme.error else label
+    val grid = scheme.surfaceContainerHigh
+    if (contrastRatio(grid, fill) >= 3f) return null
+    return if (contrastRatio(grid, scheme.outline) >= 3f) scheme.outline else scheme.onSurface
+}
+
 internal fun contrastRatio(background: Color, foreground: Color): Float {
     val hi = maxOf(background.luminance(), foreground.luminance())
     val lo = minOf(background.luminance(), foreground.luminance())
@@ -1376,7 +1433,9 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                         TimeOfDay.hourAxisLabel(hour),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant,
-                        modifier = Modifier.height(gridHeight / hourCount),
+                        modifier = Modifier.height(gridHeight / hourCount).clearAndSetSemantics {
+                            contentDescription = TimeOfDay.label(hour * 60)
+                        },
                         maxLines = 1,
                         softWrap = false,
                     )
@@ -1390,7 +1449,10 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                         style = MaterialTheme.typography.labelLarge,
                         color = scheme.onSurface,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.height(header).fillMaxWidth(),
+                        modifier = Modifier.height(header).fillMaxWidth().clearAndSetSemantics {
+                            heading()
+                            contentDescription = DaySet.FULL[day]
+                        },
                         maxLines = 1,
                     )
                     Box(
@@ -1410,13 +1472,14 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                             val bottom = ((meeting.event.end - windowStart) / span).coerceIn(top, 1f)
                             val (fill, label) = blockColors(meeting.event.color)
                             val shape = RoundedCornerShape(6.dp)
-                                            val fraction = (bottom - top).coerceAtLeast(0f)
+                            val fraction = (bottom - top).coerceAtLeast(0f)
                             BoxWithConstraints(Modifier.fillMaxSize()) {
                                 val laneWidth = maxWidth / meeting.count
                                 val blockHeight = (maxHeight * fraction).coerceAtLeast(22.dp)
                                 val description = CalendarLayout.accessibilityLabel(meeting.event)
                                 val narrow = laneWidth < ConflictNarrowLane
-                                val conflictBorder = if (meeting.event.isConflict) Modifier.border(if (narrow) 1.dp else 2.dp, scheme.error, shape) else Modifier
+                                val border = blockBorderColor(fill, label, meeting.event.isConflict, scheme)
+                                val borderWidth = if (meeting.event.isConflict && !narrow) 2.dp else 1.dp
                                 Box(
                                     Modifier
                                         .align(Alignment.TopStart)
@@ -1427,7 +1490,7 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                                         .clearAndSetSemantics { contentDescription = description }
                                         .padding(if (narrow) 1.dp else 2.dp)
                                         .background(fill, shape)
-                                        .then(conflictBorder)
+                                        .then(if (border == null) Modifier else Modifier.border(borderWidth, border, shape))
                                         .padding(horizontal = if (narrow) 1.dp else 4.dp, vertical = 2.dp),
                                 ) {
                                     // The marker takes the block's label color (see conflictMarkerColor).
@@ -1768,25 +1831,36 @@ private fun DegreeDuplicateRowSummary(plan: DegreePlan, course: DegreePlanCourse
 }
 
 @Composable
-internal fun CreditStepper(chosen: Double, low: Double, high: Double, onChange: (Double) -> Unit) {
+private fun RemoveCourseButton(courseLabel: String, onRemove: () -> Unit) {
+    TextButton(
+        onClick = onRemove,
+        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Remove $courseLabel" },
+    ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+internal fun CreditStepper(courseLabel: String, chosen: Double, low: Double, high: Double, onChange: (Double) -> Unit) {
+    val creditState = Modifier.semantics { stateDescription = CreditFormatter.label(chosen, chosen) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton(
             onClick = { onChange(VariableCredits.clamp(chosen - 1.0, low, high)) },
             enabled = chosen > low + 1e-6,
+            modifier = creditState,
         ) {
-            Icon(Icons.Filled.Remove, contentDescription = "Fewer credits")
+            Icon(Icons.Filled.Remove, contentDescription = "Fewer credits for $courseLabel")
         }
         Text(
             VariableCredits.label(chosen, low, high),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp).testTag("credit-stepper"),
+            modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp).testTag("credit-stepper"),
         )
         FilledTonalIconButton(
             onClick = { onChange(VariableCredits.clamp(chosen + 1.0, low, high)) },
             enabled = chosen < high - 1e-6,
+            modifier = creditState,
         ) {
-            Icon(Icons.Filled.Add, contentDescription = "More credits")
+            Icon(Icons.Filled.Add, contentDescription = "More credits for $courseLabel")
         }
     }
 }
@@ -1834,11 +1908,12 @@ internal fun DegreeCourseRow(
     onRemove: () -> Unit = {},
 ) {
     val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName)
+    val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    DegreePlanAnalysis.courseCopyLabel(plan, course),
+                    courseLabel,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1851,7 +1926,7 @@ internal fun DegreeCourseRow(
                 val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
                 val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
                 if (low != null && high != null && VariableCredits.isVariable(low, high)) {
-                    CreditStepper(course.credits, low, high, onSetCredits)
+                    CreditStepper(courseLabel, course.credits, low, high, onSetCredits)
                 } else {
                     Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1863,9 +1938,7 @@ internal fun DegreeCourseRow(
                     DuplicateWarningNote(text = duplicateNote, style = MaterialTheme.typography.bodySmall)
                 }
             }
-            TextButton(onClick = onRemove, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Remove", color = MaterialTheme.colorScheme.error)
-            }
+            RemoveCourseButton(courseLabel, onRemove)
         }
         if (status is DegreePlanAnalysis.PrerequisiteStatus.Missing) {
             Text("Needs ${status.text}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -2093,7 +2166,12 @@ private fun WatchScreen(model: AppModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    TextButton(onClick = { model.removeWatch(item.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Stop watching") }
+                    TextButton(
+                        onClick = { model.removeWatch(item.id) },
+                        modifier = Modifier.heightIn(min = 48.dp).semantics {
+                            contentDescription = "Stop watching ${item.courseKey.description}, CRN ${item.crn}"
+                        },
+                    ) { Text("Stop watching") }
                 }
             }
         }
