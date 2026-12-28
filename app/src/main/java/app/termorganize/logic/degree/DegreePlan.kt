@@ -143,7 +143,7 @@ object DegreePlanFormat {
             }
         }
         var text = scalars.toString().replace(Regex(" {2,}"), " ").trim()
-        val bullets = setOf('-', '•', '–', '—')
+        val bullets = setOf('-', '•', '\u2013', '\u2014')
         if (text.isNotEmpty() && text[0] in bullets && !isSeparator(text)) {
             text = text.dropWhile { it in bullets }.trim()
         }
@@ -693,6 +693,16 @@ object DegreePlanAutofill {
         return seed.copy(credits = VariableCredits.clamp(row.credits, course.minCredits, course.maxCredits))
     }
 
+    /** Primary schedules a new draft reads, for terms that have not ended, earliest first. */
+    fun draftSchedules(schedulePlans: List<SchedulePlan>, now: Instant = Instant.now()): List<SchedulePlan> =
+        schedulePlans.filter { plan ->
+            val window = TermCalendar.window(plan.termCode)
+            plan.isPrimary && plan.courses.isNotEmpty() && (window == null || !window.endInclusive.isBefore(now))
+        }.sortedBy { plan ->
+            val term = Term(plan.termCode, "")
+            DegreePlanTerm(season = PlanSeason.fromTerm(term.season), year = term.calendarYear).sortKey
+        }
+
     fun newDegreePlanDraft(
         name: String,
         source: DegreePlan?,
@@ -719,10 +729,10 @@ object DegreePlanAutofill {
             )
         }
         val completed = draft.completed.toMutableList()
-        for (plan in schedulePlans) {
-            if (!plan.isPrimary || plan.courses.isEmpty()) continue
-            val window = TermCalendar.window(plan.termCode)
-            if (window != null && window.endInclusive.isBefore(now)) continue
+        // Each schedule copy can claim one existing row, planned first, then completed.
+        // A completed row claimed by one term is not available to a later term.
+        val unclaimed = (draft.terms.flatMap { it.courses } + completed).map { it.id }.toMutableSet()
+        for (plan in draftSchedules(schedulePlans, now)) {
             val term = Term(plan.termCode, "")
             val season = PlanSeason.fromTerm(term.season)
             val index = catalogIndex(plan.termCode)
@@ -733,20 +743,18 @@ object DegreePlanAutofill {
                 terms.lastIndex
             }
             val added = terms[position].courses.toMutableList()
-            // Each schedule copy can claim one existing row, planned first, then completed.
-            val unmatched = (added + completed).map { it.id }.toMutableSet()
             for (row in plan.courses) {
                 val section = plan.creditSection(row, index)
                 val crn = row.manualCRN ?: section?.crn
                 val course = index?.course(row.key)
                 val credits = draftCredits(row, course, section)
                 fun matches(course: DegreePlanCourse) =
-                    course.id in unmatched && course.key == row.key && course.manualCRN == crn
+                    course.id in unclaimed && course.key == row.key && course.manualCRN == crn
                 val target = if (added.any(::matches)) added else completed
                 val match = target.indexOfFirst(::matches)
                 if (match >= 0) {
                     val existing = target[match]
-                    unmatched.remove(existing.id)
+                    unclaimed.remove(existing.id)
                     if (row.credits != null) {
                         val keepRange = course == null && section == null && credits.low == null
                         target[match] = existing.copy(

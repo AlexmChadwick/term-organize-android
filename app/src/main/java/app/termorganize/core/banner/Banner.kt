@@ -561,8 +561,8 @@ object CatalogBuilder {
             for (a in sectionAttributes) attributes[a.code] = HTMLText.decodeEntities(a.description ?: a.code).trim()
             val isTopics = sectionAttributes.any { it.code == "TOPC" }
             val existing = courses[key]
-            val low = s.creditHourLow ?: s.creditHours ?: 0.0
-            val high = s.creditHourHigh ?: low
+            val listedLow = s.creditHourLow ?: s.creditHours ?: 0.0
+            val (low, high) = app.termorganize.core.model.VariableCredits.ordered(listedLow, s.creditHourHigh ?: listedLow)
             if (existing != null) {
                 val codes = (existing.attributes + sectionAttributes.map { it.code }.filter { it != HONORS_ATTRIBUTE_CODE }).toSortedSet()
                 var next = existing.copy(

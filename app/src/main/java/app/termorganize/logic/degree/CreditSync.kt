@@ -178,9 +178,10 @@ object CreditSync {
             }
             return row
         }
-        val chosen = row.credits?.let { VariableCredits.clamp(it, course.minCredits, course.maxCredits) }
-            ?: VariableCredits.defaultChosen(course.creditHours, course.minCredits, course.maxCredits)
-        val next = row.copy(credits = chosen, creditLow = course.minCredits, creditHigh = course.maxCredits)
+        val (low, high) = VariableCredits.ordered(course.minCredits, course.maxCredits)
+        val chosen = row.credits?.let { VariableCredits.clamp(it, low, high) }
+            ?: VariableCredits.defaultChosen(course.creditHours, low, high)
+        val next = row.copy(credits = chosen, creditLow = low, creditHigh = high)
         return if (next == row) row else next
     }
 
@@ -191,8 +192,9 @@ object CreditSync {
             }
             return row
         }
-        val chosen = VariableCredits.clamp(row.credits, course.minCredits, course.maxCredits)
-        val next = row.copy(credits = chosen, creditLow = course.minCredits, creditHigh = course.maxCredits)
+        val (low, high) = VariableCredits.ordered(course.minCredits, course.maxCredits)
+        val chosen = VariableCredits.clamp(row.credits, low, high)
+        val next = row.copy(credits = chosen, creditLow = low, creditHigh = high)
         return if (next == row) row else next
     }
 }

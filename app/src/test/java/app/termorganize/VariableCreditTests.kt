@@ -76,6 +76,58 @@ class VariableCreditTests {
         assertEquals(2.0, source.completed.single().credits, 0.0)
     }
 
+    @Test fun oneCompletedRowIsClaimedByTheEarliestTermOnly() {
+        val source = DegreePlan(name = "Original", completed = listOf(DegreePlanCourse.of(readings, "Readings", 2.0)))
+        val fall = SchedulePlan(
+            name = "Fall", termCode = "202710", isPrimary = true, courses = listOf(PlanCourse(readings, credits = 3.0)),
+        )
+        val spring = SchedulePlan(
+            name = "Spring", termCode = "202730", isPrimary = true, courses = listOf(PlanCourse(readings, credits = 7.0)),
+        )
+        for (schedules in listOf(listOf(fall, spring), listOf(spring, fall))) {
+            val draft = DegreePlanAutofill.newDegreePlanDraft("Draft", source, schedules, { null }, Instant.EPOCH)
+            assertEquals(listOf(3.0), draft.completed.map { it.credits })
+            assertEquals(listOf(emptyList(), listOf(7.0)), draft.terms.map { term -> term.courses.map { it.credits } })
+            assertEquals(listOf(PlanSeason.FALL, PlanSeason.SPRING), draft.terms.map { it.season })
+        }
+    }
+
+    @Test fun reversedAndFractionalRangesChooseTheNearestAllowedValue() {
+        assertEquals(5.0, VariableCredits.clamp(5.0, 8.0, 1.0), 0.0)
+        assertEquals(8.0, VariableCredits.clamp(9.0, 8.0, 1.0), 0.0)
+        assertEquals(4.0, VariableCredits.defaultChosen(4.0, 8.0, 1.0), 0.0)
+        assertEquals(1.0, VariableCredits.defaultChosen(null, 8.0, 1.0), 0.0)
+        assertEquals("Credits: 4 (1 to 8)", VariableCredits.label(4.0, 8.0, 1.0))
+        assertEquals(1.75, VariableCredits.clamp(3.0, 1.25, 1.75), 0.0)
+        assertEquals(1.25, VariableCredits.clamp(1.0, 1.25, 1.75), 0.0)
+        assertEquals(1.75, VariableCredits.clamp(3.0, 1.75, 1.25), 0.0)
+
+        val section = CourseSection("11111", "CS", "8982", creditHourLow = 8.0, creditHourHigh = 1.0)
+        assertEquals(VariableCredits.Seed(5.0, 1.0, 8.0), VariableCredits.sectionChoice(section, 5.0))
+        assertEquals(VariableCredits.Seed(4.0, 1.0, 8.0), VariableCredits.seed(readingsCourse(8.0, 1.0, 4.0), 0.0))
+
+        val saved = UserData(
+            plans = listOf(schedule(PlanCourse(readings, credits = 5.0))),
+            degreePlans = listOf(DegreePlan(name = "Plan", terms = listOf(DegreePlanTerm(
+                season = PlanSeason.FALL, year = 2026, courses = listOf(DegreePlanCourse.of(readings, "Readings", 9.0)),
+            )))),
+        )
+        val clamped = CreditSync.clampSaved(
+            saved, TermCatalog(term = Term("202710", "Fall 2026"), courses = listOf(readingsCourse(8.0, 1.0, 4.0))),
+        )
+        val scheduled = clamped.plans.single().courses.single()
+        assertEquals(listOf(5.0, 1.0, 8.0), listOf(scheduled.credits, scheduled.creditLow, scheduled.creditHigh))
+        val planned = clamped.degreePlans.single().terms.single().courses.single()
+        assertEquals(listOf(8.0, 1.0, 8.0), listOf(planned.credits, planned.creditLow, planned.creditHigh))
+
+        val scraped = BannerSection(
+            courseReferenceNumber = "41001", subject = "CS", courseNumber = "8982", courseTitle = "Readings",
+            creditHourLow = 8.0, creditHourHigh = 1.0,
+        )
+        val listed = CatalogBuilder.stubCourses(listOf(scraped)).first.single()
+        assertEquals(1.0 to 8.0, listed.minCredits to listed.maxCredits)
+    }
+
     @Test fun draftUsesAnUnambiguousSectionRangeAndKeepsSiblingChoicesSeparate() {
         val catalog = CatalogIndex.build(TermCatalog(
             term = Term("202710", "Fall 2026"),
