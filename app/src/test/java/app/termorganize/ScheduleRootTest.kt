@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -121,5 +122,14 @@ class ScheduleRootTest {
         rule.waitForIdle()
         assertEquals(0, options())
         assertEquals(before, model.user.value.plans.single().selectedCRNs)
+    }
+
+    @Test fun scheduleRemovalNamesTheCourseAndItsPinnedSection() {
+        openSchedule()
+        rule.onNodeWithContentDescription("Remove CS 3000").assertExists()
+        rule.onNodeWithContentDescription("Remove AACE 6000 · CRN 35746")
+            .performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(CourseKey("CS", "3000")), model.user.value.plans.single().courses.map { it.key })
     }
 }

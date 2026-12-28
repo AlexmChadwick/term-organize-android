@@ -19,7 +19,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -30,10 +35,14 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import app.termorganize.ui.CourseResultList
 import app.termorganize.ui.CourseResultRow
+import app.termorganize.ui.Dark
+import app.termorganize.ui.Light
 import app.termorganize.ui.TermOrganizeTheme
+import app.termorganize.ui.contrastRatio
 import app.termorganize.ui.movedResultIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +68,30 @@ class ResultArrowTests {
 @Config(sdk = [33], qualifiers = "w1280dp-h800dp-mdpi")
 class SearchKeyboardTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test fun selectionOutlineContrastsWithTheCardAndPageInBothThemes() {
+        for (scheme in listOf(Light, Dark)) {
+            val outline = scheme.onSecondaryContainer
+            assertTrue(contrastRatio(scheme.secondaryContainer, outline) >= 3f)
+            assertTrue(contrastRatio(scheme.background, outline) >= 3f)
+        }
+    }
+
+    @Test fun compactResultsOpenTheCourseWithoutAnnouncingSelection() {
+        val opened = mutableListOf<Int>()
+        compose.setContent {
+            CourseResultList(
+                rows = listOf(CourseResultRow("CS 8982", "Readings", "", "CS", "8982")),
+                selected = 0,
+                onSelected = {},
+                listDetail = false,
+                onOpen = { opened += it },
+            )
+        }
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).assertCountEquals(0)
+        compose.onNodeWithText("CS 8982").performClick()
+        assertEquals(listOf(0), opened)
+    }
 
     @OptIn(ExperimentalTestApi::class)
     @Test fun selectingARowUpdatesTheDetailAndTheSearchFieldKeepsArrows() {
@@ -96,9 +129,12 @@ class SearchKeyboardTest {
             }
         }
         compose.onNodeWithTag("detail-title").assertTextContains("First Year Seminar")
-        compose.onNodeWithText("CS 3000").performClick()
+        compose.onNodeWithText("CS 1200").assertIsSelected()
+        compose.onNodeWithText("CS 3000").assertIsNotSelected().performClick()
         compose.waitForIdle()
         assertEquals(1, selected)
+        compose.onNodeWithText("CS 1200").assertIsNotSelected()
+        compose.onNodeWithText("CS 3000").assertIsSelected()
         compose.onNodeWithTag("detail-title").assertTextContains("Algorithms and Data")
         compose.onNodeWithTag("search-field").performClick()
         compose.onNodeWithTag("search-field").performTextInput("cs")
