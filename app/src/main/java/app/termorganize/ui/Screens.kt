@@ -129,6 +129,7 @@ import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.logic.search.CourseLevelFilter
 import app.termorganize.R
 import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseDependent
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CreditFormatter
@@ -1004,18 +1005,15 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
         }
         if (older != null) Text(older!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Prerequisites", style = MaterialTheme.typography.titleMedium)
-        RequisiteTree(course.prereqs, index)
+        RequisiteTree(course.prereqs, index, course.detailsLoaded)
         Text("Corequisites", style = MaterialTheme.typography.titleMedium)
-        RequisiteTree(course.coreqs, index)
+        RequisiteTree(course.coreqs, index, course.detailsLoaded)
         Text("Prerequisite for", style = MaterialTheme.typography.titleMedium)
         if (course.postreqs.isEmpty()) EmptyText("Nothing in this catalog lists it as a prerequisite.")
-        course.postreqs.forEach { key ->
-            val title = index?.course(key)?.title.orEmpty()
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(key.description, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.bodyLarge)
-            }
+        val dependents = remember(course, index) {
+            CourseDependent.arranged(course.postreqs, course.key) { index?.course(it)?.prereqs }
         }
+        DependentList(dependents, index)
         Text("Sections", style = MaterialTheme.typography.titleMedium)
         if (shown.isEmpty()) EmptyText("No sections this term.")
         shown.forEach { section ->
@@ -1056,14 +1054,31 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
     }
 }
 
+/** Courses this one leads to, with whether each needs it or only accepts it among other choices. */
 @Composable
-private fun RequisiteTree(requisite: Requisite?, index: CatalogIndex?) {
-    if (requisite == null) {
-        EmptyText("None listed.")
+internal fun DependentList(dependents: List<CourseDependent>, index: CatalogIndex?) {
+    dependents.groupBy { it.role }.forEach { (role, group) ->
+        if (role != null) Text(role.caption, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        group.forEach { dependent ->
+            val title = index?.course(dependent.key)?.title.orEmpty()
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(dependent.key.description, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+
+/** [loaded] is false until the catalog entry has been read, when a missing requisite is unknown, not none. */
+@Composable
+internal fun RequisiteTree(requisite: Requisite?, index: CatalogIndex?, loaded: Boolean) {
+    val tree = requisite?.normalizedForDisplay()
+    if (tree == null) {
+        EmptyText(if (loaded) "None listed." else "Not loaded.")
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        RequisiteNode(requisite.simplified() ?: requisite, 0, index)
+        RequisiteNode(tree, 0, index)
     }
 }
 
@@ -1078,7 +1093,7 @@ private fun RequisiteNode(node: Requisite, depth: Int, index: CatalogIndex?) {
                 if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.bodyLarge)
             }
         }
-        is Requisite.TestReq -> Text(node.score?.let { "${node.name} ($it)" } ?: node.name, style = MaterialTheme.typography.bodyLarge, modifier = pad)
+        is Requisite.TestReq -> Text(node.scoreText?.let { "${node.name} (minimum score $it)" } ?: node.name, style = MaterialTheme.typography.bodyLarge, modifier = pad)
         is Requisite.And -> {
             Text("All of", style = MaterialTheme.typography.titleSmall, modifier = pad)
             node.items.forEach { RequisiteNode(it, depth + 1, index) }
