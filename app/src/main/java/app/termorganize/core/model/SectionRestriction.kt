@@ -4,6 +4,7 @@
 package app.termorganize.core.model
 
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 /** One Banner enrollment restriction list. Must and cannot stay distinct so later features can reuse them. */
 @Serializable
@@ -19,7 +20,7 @@ data class SectionRestriction(
 object CpsRestriction {
     const val SECTION_NOTE = "Restricted to CPS (College of Professional Studies) students"
     const val SOME_NOTE = "Some sections are CPS only"
-    private const val COLLEGE = "College of Professional Studies"
+    private const val COLLEGE = "college of professional studies"
 
     /**
      * True when a loaded Must Levels list is only CPS levels, or a loaded Must Colleges list is
@@ -49,7 +50,7 @@ object CpsRestriction {
         }
 
     private fun isProfessionalStudies(value: String): Boolean {
-        val text = value.trim()
-        return text.equals(COLLEGE, ignoreCase = true) || text.startsWith(COLLEGE, ignoreCase = true)
+        val text = value.trim().lowercase(Locale.US)
+        return text == "cps" || text.startsWith("cps -") || text.startsWith("cps-") || COLLEGE in text
     }
 }

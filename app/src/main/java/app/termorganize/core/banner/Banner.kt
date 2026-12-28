@@ -23,7 +23,10 @@ object HTMLText {
         "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to " ",
         "ndash" to "\u2013", "mdash" to "\u2014", "rsquo" to "\u2019", "lsquo" to "\u2018",
         "rdquo" to "\u201D", "ldquo" to "\u201C", "hellip" to "\u2026", "eacute" to "é",
-        "copy" to "©", "reg" to "®", "middot" to "·", "bull" to "•",
+        "egrave" to "è", "aacute" to "á", "iacute" to "í", "oacute" to "ó", "uacute" to "ú",
+        "ntilde" to "ñ", "ccedil" to "ç", "uuml" to "ü", "ouml" to "ö", "auml" to "ä",
+        "copy" to "©", "reg" to "®", "trade" to "™", "deg" to "°", "middot" to "·", "bull" to "•",
+        "times" to "×", "frac12" to "½",
     )
 
     fun decodeEntities(input: String): String {
@@ -41,8 +44,8 @@ object HTMLText {
             }
             val entity = input.substring(i + 1, i + semi)
             val replacement = when {
-                entity.startsWith("#x", true) -> entity.drop(2).toIntOrNull(16)?.let { if (it in 0..0x10FFFF) it.toChar().toString() else null }
-                entity.startsWith("#") -> entity.drop(1).toIntOrNull()?.let { if (it in 0..0x10FFFF) Character.toString(it) else null }
+                entity.startsWith("#x", true) -> entity.drop(2).toIntOrNull(16)?.let(::character)
+                entity.startsWith("#") -> entity.drop(1).toIntOrNull()?.let(::character)
                 else -> named[entity.lowercase(Locale.US)]
             }
             if (replacement != null) {
@@ -54,6 +57,10 @@ object HTMLText {
         }
         return output.toString()
     }
+
+    /** The text of a code point, or null when it is out of range or half of a surrogate pair. */
+    private fun character(code: Int): String? =
+        if (code in 0..0x10FFFF && code !in 0xD800..0xDFFF) String(Character.toChars(code)) else null
 
     fun plainText(html: String): String {
         var s = html
@@ -145,7 +152,7 @@ object BannerParsers {
             }
             val testName = cell(2)
             if (testName.isNotEmpty()) {
-                current.items += ConditionNode.Item.Leaf(Requisite.TestReq(testName, cell(3).toDoubleOrNull()))
+                current.items += ConditionNode.Item.Leaf(Requisite.TestReq(testName, score(cell(3))))
             }
             val subjectName = cell(4)
             val number = cell(5)
@@ -159,6 +166,9 @@ object BannerParsers {
         }
         return root.build()?.simplified()
     }
+
+    /** Kotlin reads "80D" and "NaN" as numbers. A placement score ends in a digit. */
+    private fun score(text: String): Double? = text.takeIf { it.lastOrNull()?.isDigit() == true }?.toDoubleOrNull()
 
     fun corequisites(html: String, subjects: SubjectLookup): Requisite? {
         val rows = HTMLText.tableRows(html) ?: return null
@@ -223,20 +233,24 @@ object BannerParsers {
     }
 
     private val restrictionHeading = Regex(
-        """^(Must|Cannot) be enrolled in one of the following ([^:]+):\s*(.*)$""",
+        """^(Must|Cannot) be enrolled in one of the following ([^:]+?)\s*(?::\s*(.*))?$""",
         RegexOption.IGNORE_CASE,
     )
+    private val restrictionBreak = Regex("""<br\b[^>]*>|</(?:div|li|tr|h[1-6])\b[^>]*>""", RegexOption.IGNORE_CASE)
 
-    /** Parses a getRestrictions HTML page into must/cannot lists. The raw page is not shown. */
+    /**
+     * Parses a getRestrictions HTML page into must/cannot lists. The raw page is not shown.
+     * A heading with nothing under it lists nothing, so it is left out.
+     */
     fun restrictions(html: String): List<SectionRestriction> {
-        val lines = HTMLText.plainText(html).split('\n')
+        val lines = HTMLText.plainText(html.replace(restrictionBreak, "<br>")).split('\n')
         val found = mutableListOf<SectionRestriction>()
         var kind: RestrictionKind? = null
         var category = ""
         val values = mutableListOf<String>()
         fun flush() {
             val current = kind ?: return
-            found += SectionRestriction(current, category, values.toList())
+            if (values.isNotEmpty()) found += SectionRestriction(current, category, values.toList())
             values.clear()
             kind = null
         }
