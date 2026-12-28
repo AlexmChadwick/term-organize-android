@@ -217,7 +217,7 @@ private object Cues {
     val off = listOf(" off", "free", "no class", "without class", "skip", "nothing on")
     val noClassesOn = listOf("no class on", "no classes on", "nothing on")
     val firm = listOf("must", "have to", "has to", "need to", "i need", "can't", "can’t", "cannot", "can not", "no way", "never", "always", "required", "i work", "my job", "my shift", "shifts", "only available")
-    val soft = listOf("ideally", "prefer", "if possible", "if i can", "would like", "i'd like", "i’d like", "id like", "rather", "hopefully", "try to", "nice if", "would be nice", "wish")
+    val soft = listOf("ideally", "prefer", "if possible", "if i can", "if it's possible", "would like", "i'd like", "i’d like", "id like", "rather", "hopefully", "try to", "nice if", "would be nice", "wish")
 }
 
 object PreferencesParser {
@@ -309,11 +309,24 @@ object PreferencesParser {
  * shows when a description cannot be used; [PreferencesParser] is what actually reads a sentence.
  */
 object ScheduleAssistant {
+    /**
+     * A name such as "caf\u00E9" doesn't make a sentence foreign, so text with other letters is still
+     * English when enough of its words are ones that only English uses.
+     */
     fun isEnglish(text: String): Boolean {
-        val letters = text.filter { it.isLetter() }
-        if (letters.isEmpty()) return true
-        return letters.none { it.code > 127 }
+        if (text.none { it.isLetter() && it.code > 127 }) return true
+        val words = text.lowercase(Locale.US).split(Regex("[^\\p{L}'\u2019]+")).filter { it.isNotEmpty() }
+        val english = words.count { it in ENGLISH_WORDS }
+        return english >= 2 && english * 4 >= words.size
     }
+
+    private val ENGLISH_WORDS = setOf(
+        "i", "i'd", "i\u2019d", "i'm", "i\u2019m", "the", "and", "or", "but", "my", "with", "want", "need", "like", "have", "must", "off", "free", "not",
+        "before", "after", "nothing", "class", "classes", "work", "day", "days", "ideally", "prefer", "avoid", "done", "by", "at", "most", "than",
+        "morning", "mornings", "afternoon", "afternoons", "evening", "evenings", "night", "nights", "lunch",
+        "monday", "mondays", "tuesday", "tuesdays", "wednesday", "wednesdays", "thursday", "thursdays", "friday", "fridays",
+        "saturday", "saturdays", "sunday", "sundays",
+    )
 
     enum class Availability(val note: String?) {
         AVAILABLE(null),
