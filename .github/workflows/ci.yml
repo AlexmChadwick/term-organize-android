@@ -5,6 +5,23 @@ on:
   pull_request:
 
 jobs:
+  dashes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check added lines for Unicode dashes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: python3 tools/check-dashes.py --ci
+
+      - name: Test the dash check against local Git histories
+        run: python3 tools/test-check-dashes.py
+
   android:
     runs-on: ubuntu-latest
     steps:
