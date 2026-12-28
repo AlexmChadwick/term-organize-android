@@ -3,9 +3,7 @@
 
 package app.termorganize.ui
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -107,7 +105,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -160,6 +157,7 @@ import app.termorganize.logic.rooms.RoomAvailability
 import app.termorganize.logic.schedule.CalendarEvent
 import app.termorganize.logic.schedule.CalendarLayout
 import app.termorganize.logic.schedule.ResolvedPlan
+import app.termorganize.logic.schedule.ScheduleExporter
 import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleGenerationResult
 import app.termorganize.logic.schedule.ScheduleNotice
@@ -167,6 +165,8 @@ import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleNotices
 import app.termorganize.logic.schedule.SchedulePreferences
 import app.termorganize.logic.schedule.SchedulePreset
+import app.termorganize.logic.schedule.calendarPermissions
+import app.termorganize.logic.schedule.hasCalendarPermission
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchFilters
@@ -1313,14 +1313,14 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }
         }
         Text("Export", style = MaterialTheme.typography.titleMedium)
-        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            model.report(if (granted) model.insertCalendar(plan) else "Calendar permission is required to add every meeting.")
+        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            model.report(if (ScheduleExporter.calendarPermissions.all { granted[it] == true }) model.insertCalendar(plan) else "Calendar permission is required to add every meeting.")
         }
         ChipFlow {
-            OutlinedButton(onClick = { share(context, model.exportIcs(plan), "text/calendar") }) { Text(".ics") }
+            OutlinedButton(onClick = { model.exportIcs(plan)?.let { share(context, it, "text/calendar") } }) { Text(".ics") }
             OutlinedButton(onClick = {
-                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
-                if (granted) model.report(model.insertCalendar(plan)) else calendarPermission.launch(Manifest.permission.WRITE_CALENDAR)
+                if (ScheduleExporter.hasCalendarPermission(context)) model.report(model.insertCalendar(plan))
+                else calendarPermission.launch(ScheduleExporter.calendarPermissions.toTypedArray())
             }) { Text("Android Calendar") }
             OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
