@@ -226,82 +226,8 @@ object PreferencesParser {
         return draft.applied(base)
     }
 
-    fun interpret(description: String): SchedulePreferencesDraft {
-        val text = " ${description.lowercase(Locale.US)} "
-        val preferred = mutableListOf<DraftTime>()
-        val avoided = mutableListOf<DraftTime>()
-        fun avoid(band: DraftTime) { if (Regex("""(no|avoid|not|without|hate|skip)\s+(the\s+)?${band.name.lowercase().replace('_', ' ')}""").containsMatchIn(text) || "no ${band.name.lowercase().replace('_', ' ')}" in text) avoided += band }
-        if (Regex("""early mornings?""").containsMatchIn(text) && "no early" !in text && "avoid early" !in text) preferred += DraftTime.EARLY_MORNING
-        if (Regex("""\bmornings?\b""").containsMatchIn(text) && !Regex("""no mornings?|avoid mornings?|not mornings?""").containsMatchIn(text)) preferred += DraftTime.MORNING
-        if (Regex("""\bmidday\b|noon\b""").containsMatchIn(text) && "no midday" !in text) preferred += DraftTime.MIDDAY
-        if (Regex("""\bafternoons?\b""").containsMatchIn(text) && !Regex("""no afternoons?|avoid afternoons?""").containsMatchIn(text)) preferred += DraftTime.AFTERNOON
-        if (Regex("""\bevenings?\b""").containsMatchIn(text) && !Regex("""no evenings?|avoid evenings?""").containsMatchIn(text)) preferred += DraftTime.EVENING
-        if (Regex("""\bnights?\b|night owl""").containsMatchIn(text) && !Regex("""no nights?|avoid nights?""").containsMatchIn(text)) preferred += DraftTime.NIGHT
-        if ("night owl" in text) {
-            avoided += DraftTime.EARLY_MORNING
-            avoided += DraftTime.MORNING
-            preferred += listOf(DraftTime.AFTERNOON, DraftTime.EVENING, DraftTime.NIGHT)
-        }
-        if ("morning person" in text) {
-            preferred += listOf(DraftTime.EARLY_MORNING, DraftTime.MORNING)
-            avoided += listOf(DraftTime.EVENING, DraftTime.NIGHT)
-        }
-        avoid(DraftTime.EARLY_MORNING); avoid(DraftTime.MORNING); avoid(DraftTime.AFTERNOON); avoid(DraftTime.EVENING); avoid(DraftTime.NIGHT)
-        var earliest: String? = null
-        var latest: String? = null
-        Regex("""(?:nothing|no classes?|not|start(?:ing)?|classes)\s+(?:before|earlier than)\s+([0-9:]+\s*(?:am|pm)?|noon|midnight)""").find(text)?.let { earliest = it.groupValues[1].trim() }
-        Regex("""(?<!nothing\s)(?<!no\s)(?:after|no earlier than|start(?:ing)? after)\s+([0-9:]+\s*(?:am|pm)?)""").find(text)?.let { if (earliest == null) earliest = it.groupValues[1].trim() }
-        Regex("""(?:done by|out by|end by|finish by|before|no later than|nothing after)\s+([0-9:]+\s*(?:am|pm)?|noon|midnight)""").find(text)?.let { latest = it.groupValues[1].trim() }
-        val days = mutableListOf<DraftWeekday>()
-        val names = listOf(
-            DraftWeekday.MONDAY to listOf("monday", "mondays", "mon"),
-            DraftWeekday.TUESDAY to listOf("tuesday", "tuesdays", "tue"),
-            DraftWeekday.WEDNESDAY to listOf("wednesday", "wednesdays", "wed"),
-            DraftWeekday.THURSDAY to listOf("thursday", "thursdays", "thu"),
-            DraftWeekday.FRIDAY to listOf("friday", "fridays", "fri"),
-            DraftWeekday.SATURDAY to listOf("saturday", "saturdays", "sat"),
-            DraftWeekday.SUNDAY to listOf("sunday", "sundays", "sun"),
-        )
-        for ((day, words) in names) {
-            if (words.any { word -> Regex("""\b$word\b.{0,24}\b(off|free)\b|\b(off|free)\b.{0,12}\b$word\b|no classes? on $word|nothing on $word""").containsMatchIn(text) }) days += day
-        }
-        if ("long weekend" in text && DraftWeekday.FRIDAY !in days) days += DraftWeekday.FRIDAY
-        val layout = when {
-            listOf("fewer days", "few days", "fewest days", "compact", "long weekend", "cram", "pack ").any { it in text } -> DraftLayout.FEWER_DAYS
-            listOf("spread", "evenly").any { it in text } -> DraftLayout.SPREAD_OUT
-            else -> null
-        }
-        val maxClasses = Regex("""(?:no more than|at most|max(?:imum)?|up to)\s+(\d+|one|two|three|four|five)\s+class""").find(text)?.let { number(it.groupValues[1]) }
-        val breaks = when {
-            "back to back" in text || "back-to-back" in text -> DraftBreaks.AVOID_BACK_TO_BACK
-            listOf("time to walk", "time to get", "between building").any { it in text } -> DraftBreaks.TIME_TO_WALK
-            else -> null
-        }
-        val lunch = "lunch" in text || " meal" in text
-        val format = when {
-            "hybrid" in text -> DraftFormat.HYBRID
-            listOf("online", "remote", "virtual", "zoom").any { it in text } -> DraftFormat.ONLINE
-            listOf("in person", "in-person", "on campus", "face to face", "face-to-face").any { it in text } -> DraftFormat.IN_PERSON
-            else -> null
-        }
-        val seats = when {
-            listOf("open seat", "open section", "open class").any { it in text } -> DraftSeats.OPEN_SEATS_ONLY
-            "waitlist" in text || "wait list" in text || "wait-list" in text -> DraftSeats.WAITLIST_OK
-            else -> null
-        }
-        val blocked = mutableListOf<DraftBlockedTime>()
-        val block = Regex("""(?:work|job|club|practice|rehearsal|shift|lab meeting)\s+(?:on\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\s+([0-9:]+\s*(?:am|pm)?)\s*(?:to|-)\s*([0-9:]+\s*(?:am|pm)?)""")
-        for (match in block.findAll(text)) {
-            val day = names.firstOrNull { pair -> pair.second.any { it.startsWith(match.groupValues[1].take(3)) } }?.first ?: continue
-            blocked += DraftBlockedTime(match.value.substringBefore(' ').replaceFirstChar { it.titlecase(Locale.US) }, listOf(day), match.groupValues[2].trim(), match.groupValues[3].trim())
-        }
-        return SchedulePreferencesDraft(
-            preferred.distinct(), avoided.distinct(), earliest, latest, null, days.distinct(), null, layout,
-            maxClasses, null, breaks, if (lunch) true else null, blocked, format, seats,
-        )
-    }
-
-    private fun number(token: String) = token.toIntOrNull() ?: mapOf("one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5)[token]
+    /** What the description says, before [SchedulePreferencesDraft.grounded] checks it against the student's words. */
+    fun interpret(description: String): SchedulePreferencesDraft = SentenceReader(description).read()
 }
 
 /**
