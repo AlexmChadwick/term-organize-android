@@ -37,6 +37,7 @@ import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.TermMenu
 import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
+import app.termorganize.data.ShareCache
 import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.CatalogProgram
@@ -127,11 +128,13 @@ class AppModel internal constructor(
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
+    private val shares = ShareCache(File(app.cacheDir, "share"))
     private val offeringDirectory = File(app.filesDir, "course-info")
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
     private val _status = MutableStateFlow("Loading the catalog…")
     private val _error = MutableStateFlow<String?>(null)
+    private val _pendingImport = MutableStateFlow<DegreePlan?>(null)
     private val _program = MutableStateFlow<ProgramRequirements?>(null)
     private val _programs = MutableStateFlow<List<CatalogProgram>>(emptyList())
     private val _otherTerms = MutableStateFlow<List<Term>>(emptyList())
@@ -155,6 +158,9 @@ class AppModel internal constructor(
     val user: StateFlow<UserData> = _user
     val status: StateFlow<String> = _status
     val error: StateFlow<String?> = _error
+
+    /** A parsed plan with a student name or ID, held until the student chooses what to keep. */
+    val pendingImport: StateFlow<DegreePlan?> = _pendingImport
     val program: StateFlow<ProgramRequirements?> = _program
     val programs: StateFlow<List<CatalogProgram>> = _programs
     val otherTerms: StateFlow<List<Term>> = _otherTerms
@@ -165,6 +171,7 @@ class AppModel internal constructor(
     val syncLabel: StateFlow<String> = _syncLabel
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { shares.prune() }
         viewModelScope.launch {
             try {
                 val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
@@ -616,16 +623,24 @@ class AppModel internal constructor(
     }
 
     fun addDegreePlan(fromSchedule: Boolean = false) {
-        val source = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: _user.value.degreePlans.firstOrNull()
-        val plan = if (fromSchedule) {
-            DegreePlanAutofill.newDegreePlanDraft(
-                "Degree Plan",
-                source,
-                _user.value.plans,
-                { code -> if (code == _index.value?.term?.code) _index.value else null },
-            ).copy(isPrimary = _user.value.degreePlans.isEmpty())
-        } else DegreePlan(name = "Degree Plan", isPrimary = _user.value.degreePlans.isEmpty())
-        update { it.copy(degreePlans = it.degreePlans + plan) }
+        if (!fromSchedule) {
+            update { it.copy(degreePlans = it.degreePlans + DegreePlan(name = "Degree Plan", isPrimary = it.degreePlans.isEmpty())) }
+            return
+        }
+        viewModelScope.launch {
+            val open = _index.value
+            val codes = DegreePlanAutofill.draftSchedules(_user.value.plans).map { it.termCode }.distinct()
+            val indexes = withContext(Dispatchers.IO) {
+                codes.mapNotNull { code ->
+                    if (code == open?.term?.code) open else catalogs.load(code)?.let(CatalogIndex::build)
+                }.associateBy { it.term.code }
+            }
+            update { data ->
+                val source = data.degreePlans.firstOrNull { it.isPrimary } ?: data.degreePlans.firstOrNull()
+                val plan = DegreePlanAutofill.newDegreePlanDraft("Degree Plan", source, data.plans, indexes::get)
+                data.copy(degreePlans = data.degreePlans + plan.copy(isPrimary = data.degreePlans.isEmpty()))
+            }
+        }
     }
 
     fun updateDegree(id: String, block: (DegreePlan) -> DegreePlan) {
@@ -801,15 +816,24 @@ class AppModel internal constructor(
 
     fun importText(name: String, text: String) {
         try {
-            val parsed = DegreePlanFormat.parse(text, name)
-            update { data ->
-                val primary = data.degreePlans.isEmpty()
-                data.copy(degreePlans = data.degreePlans.map { it.copy(isPrimary = if (primary) false else it.isPrimary) } + parsed.plan.copy(isPrimary = primary || parsed.plan.isPrimary))
-            }
+            val plan = DegreePlanFormat.parse(text, name).plan
+            if (plan.hasStudentInfo) _pendingImport.value = plan else saveImport(plan)
             _error.value = null
         } catch (e: DegreePlanImportException) {
             _error.value = e.message
         }
+    }
+
+    fun confirmImport(keepStudent: Boolean) {
+        val plan = _pendingImport.value ?: return
+        _pendingImport.value = null
+        saveImport(if (keepStudent) plan else plan.copy(studentName = null, studentID = null))
+    }
+
+    fun cancelImport() { _pendingImport.value = null }
+
+    private fun saveImport(plan: DegreePlan) = update { data ->
+        data.copy(degreePlans = data.degreePlans + plan.copy(isPrimary = data.degreePlans.isEmpty()))
     }
 
     fun importUri(uri: Uri) {
@@ -827,8 +851,7 @@ class AppModel internal constructor(
     fun exportPlanPdf(plan: DegreePlan, includeStudent: Boolean = false): Uri {
         val bytes = DegreePlanPdf.render(plan, includeStudent = includeStudent)
         // A prior recipient's URI must never point to a later export with student details.
-        val directory = "share/${java.util.UUID.randomUUID()}"
-        return writeShare("${plan.name.ifBlank { "Degree Plan" }} - view-plan.pdf", bytes, "application/pdf", directory)
+        return writeShare("${plan.name.ifBlank { "Degree Plan" }} - view-plan.pdf", bytes, isolated = true)
     }
 
     fun exportIcs(plan: SchedulePlan): Uri {
@@ -836,7 +859,7 @@ class AppModel internal constructor(
         val name = if (index != null) ScheduleExporter.calendarName(plan.name, index.term.name) else plan.name
         val events = if (index != null) ScheduleExporter.events(plan, index).first else emptyList()
         val text = ScheduleExporter.calendarText(events, name)
-        return writeShare("$name.ics", text.toByteArray(), "text/calendar")
+        return writeShare("$name.ics", text.toByteArray())
     }
 
     /** Writes every weekly meeting and every final into the device calendar. */
@@ -867,7 +890,7 @@ class AppModel internal constructor(
         }
         val stream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-        return writeShare("${plan.name}.png", stream.toByteArray(), "image/png")
+        return writeShare("${plan.name}.png", stream.toByteArray())
     }
 
     fun copyCrns(plan: SchedulePlan) {
@@ -975,7 +998,9 @@ class AppModel internal constructor(
         }
     }
 
-    fun exportUser(): Uri = writeShare("term-organize-data.json", UserJson.encode(_user.value).toByteArray(), "application/json")
+    /** A full backup, including any student name and ID, at a URI no later export reuses. */
+    fun exportUser(): Uri =
+        writeShare("term-organize-data.json", UserJson.encode(_user.value).toByteArray(), isolated = true)
 
     fun importUser(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1020,10 +1045,8 @@ class AppModel internal constructor(
         }
     }
 
-    private fun writeShare(name: String, bytes: ByteArray, unusedType: String, directory: String = "share"): Uri {
-        val dir = File(getApplication<Application>().cacheDir, directory).apply { mkdirs() }
-        val file = File(dir, name.replace(Regex("""[\\/:*?"<>|]"""), "-"))
-        file.writeBytes(bytes)
+    private fun writeShare(name: String, bytes: ByteArray, isolated: Boolean = false): Uri {
+        val file = shares.write(name, bytes, isolated)
         return FileProvider.getUriForFile(getApplication(), getApplication<Application>().packageName + ".files", file)
     }
 

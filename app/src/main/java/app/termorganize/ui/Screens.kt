@@ -99,6 +99,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -283,6 +284,7 @@ fun TermOrganizeRoot(
         model.clearError()
     }
     TermOrganizeTheme(dynamic = user.preferences.dynamicColor, dark = dark) {
+        ImportStudentDialog(model)
         val tab = when {
             isDetail(route) && backRoute != null -> Tab.Schedule
             route.startsWith("search") || isDetail(route) -> Tab.Search
@@ -445,8 +447,8 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Stat(index?.courses?.size?.toString() ?: "—", "courses", Modifier.weight(1f))
-            Stat(index?.catalog?.sections?.size?.toString() ?: "—", "sections", Modifier.weight(1f))
+            Stat(index?.courses?.size?.toString() ?: "-", "courses", Modifier.weight(1f))
+            Stat(index?.catalog?.sections?.size?.toString() ?: "-", "sections", Modifier.weight(1f))
             Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
         }
         Button(onClick = { open("search") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Search the catalog") }
@@ -1334,6 +1336,36 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
     }
 }
 
+@Composable
+private fun CheckboxRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.heightIn(min = 48.dp).toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Text(label)
+    }
+}
+
+/** Asks before an imported student name or ID is saved. A new import starts unchecked. */
+@Composable
+private fun ImportStudentDialog(model: AppModel) {
+    val plan = model.pendingImport.collectAsState().value ?: return
+    var keepStudent by rememberSaveable(plan.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = model::cancelImport,
+        title = { Text("Import degree plan") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("This file contains a student name or ID. You can keep them to include in PDFs later. JSON backups will also contain them.")
+                CheckboxRow("Keep student name and ID", keepStudent) { keepStudent = it }
+            }
+        },
+        confirmButton = { TextButton(onClick = { model.confirmImport(keepStudent) }) { Text("Save plan") } },
+        dismissButton = { TextButton(onClick = model::cancelImport) { Text("Cancel") } },
+    )
+}
+
 private fun share(context: android.content.Context, uri: android.net.Uri, type: String) {
     val intent = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     context.startActivity(Intent.createChooser(intent, "Share"))
@@ -1593,15 +1625,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("The PDF always includes the plan name, program and course details.")
-                        Row(
-                            modifier = Modifier.heightIn(min = 48.dp).toggleable(
-                                value = includeStudent, role = Role.Checkbox, onValueChange = { includeStudent = it },
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = includeStudent, onCheckedChange = null)
-                            Text("Include student name and ID")
-                        }
+                        CheckboxRow("Include student name and ID", includeStudent) { includeStudent = it }
                     }
                 },
                 confirmButton = {
@@ -1624,11 +1648,8 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             if (!plan.isPrimary) TextButton(onClick = { model.setPrimaryDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make primary") }
             TextButton(onClick = { model.duplicateDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
             TextButton(onClick = {
-                if (plan.studentName.isNullOrBlank() && plan.studentID.isNullOrBlank()) {
-                    share(context, model.exportPlanPdf(plan), "application/pdf")
-                } else {
-                    showExport = true
-                }
+                if (plan.hasStudentInfo) showExport = true
+                else share(context, model.exportPlanPdf(plan), "application/pdf")
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export PDF") }
             TextButton(onClick = { model.deleteDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
@@ -1878,7 +1899,7 @@ internal fun CreditStepper(courseLabel: String, chosen: Double, low: Double, hig
     Row(verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton(
             onClick = { onChange(VariableCredits.clamp(chosen - 1.0, low, high)) },
-            enabled = chosen > low + 1e-6,
+            enabled = VariableCredits.clamp(chosen - 1.0, low, high) < chosen - 1e-6,
             modifier = creditState,
         ) {
             Icon(Icons.Filled.Remove, contentDescription = "Fewer credits for $courseLabel")
@@ -1891,7 +1912,7 @@ internal fun CreditStepper(courseLabel: String, chosen: Double, low: Double, hig
         )
         FilledTonalIconButton(
             onClick = { onChange(VariableCredits.clamp(chosen + 1.0, low, high)) },
-            enabled = chosen < high - 1e-6,
+            enabled = VariableCredits.clamp(chosen + 1.0, low, high) > chosen + 1e-6,
             modifier = creditState,
         ) {
             Icon(Icons.Filled.Add, contentDescription = "More credits for $courseLabel")
@@ -2242,7 +2263,27 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(onClick = { share(context, model.exportUser(), "application/json") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Export data") }
+        var showBackup by remember { mutableStateOf(false) }
+        if (showBackup) {
+            AlertDialog(
+                onDismissRequest = { showBackup = false },
+                title = { Text("Export data") },
+                text = {
+                    Text("This backup is a full copy of your data. It includes the student name or ID saved in your degree plans. Share it only with people and apps you trust.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showBackup = false
+                        share(context, model.exportUser(), "application/json")
+                    }) { Text("Share backup") }
+                },
+                dismissButton = { TextButton(onClick = { showBackup = false }) { Text("Cancel") } },
+            )
+        }
+        Button(onClick = {
+            if (user.degreePlans.any { it.hasStudentInfo }) showBackup = true
+            else share(context, model.exportUser(), "application/json")
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Export data") }
         OutlinedButton(onClick = onImportJson, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Import data") }
         Text("Legal", style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.disclaimer), style = MaterialTheme.typography.bodyLarge)

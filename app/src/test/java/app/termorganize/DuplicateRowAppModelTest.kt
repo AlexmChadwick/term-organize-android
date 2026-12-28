@@ -6,14 +6,23 @@ package app.termorganize
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
+import app.termorganize.data.CatalogStore
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.logic.degree.SchedulePlan
+import app.termorganize.logic.degree.UserData
 import app.termorganize.ui.AppModel
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -70,6 +79,45 @@ class DuplicateRowAppModelTest {
         model.removeCourse(planId, key, crn = null)
         rule.waitForIdle()
         assertEquals(listOf(second), model.user.value.plans.first { it.id == planId }.courses)
+    }
+
+    @Test fun draftFromScheduleReadsTheSavedCatalogOfEveryTerm() {
+        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        rule.waitUntil(timeoutMillis = 60_000) { rule.runOnIdle { model.index.value != null } }
+        val term = Term("209910", "Fall 2098 Semester")
+        val pinned = CourseKey("CS", "8982")
+        val fixed = CourseKey("CS", "1200")
+        CatalogStore(File(rule.activity.application.filesDir, "catalogs")).save(TermCatalog(
+            term = term,
+            courses = listOf(
+                Course("CS", "8982", "Readings", minCredits = 1.0, maxCredits = 8.0),
+                Course("CS", "1200", "First Year Seminar", minCredits = 1.0, maxCredits = 1.0),
+            ),
+            sections = listOf(CourseSection("22222", "CS", "8982", creditHours = 2.0)),
+        ))
+        val row = DegreePlanCourse.of(pinned, "Readings", 2.0, crn = "22222")
+        rule.runOnIdle {
+            assertNotEquals(term.code, model.index.value!!.term.code)
+            model.update {
+                UserData(
+                    plans = listOf(SchedulePlan(
+                        name = "Later", termCode = term.code, isPrimary = true,
+                        courses = listOf(PlanCourse(pinned), PlanCourse(fixed)), selectedCRNs = listOf("22222"),
+                    )),
+                    degreePlans = listOf(DegreePlan(
+                        name = "Source", isPrimary = true,
+                        terms = listOf(DegreePlanTerm(season = PlanSeason.FALL, year = 2098, courses = listOf(row))),
+                    )),
+                )
+            }
+            model.addDegreePlan(fromSchedule = true)
+        }
+        rule.waitUntil(timeoutMillis = 60_000) { rule.runOnIdle { model.user.value.degreePlans.size == 2 } }
+
+        val courses = model.user.value.degreePlans.last().terms.single().courses
+        assertEquals(listOf(pinned to "22222", fixed to null), courses.map { it.key to it.crn })
+        assertEquals(listOf(2.0, 1.0), courses.map { it.credits })
+        assertEquals("First Year Seminar", courses.last().title)
     }
 
     @Test fun removeDegreeCourseRemovesOnlyChosenRowId() {

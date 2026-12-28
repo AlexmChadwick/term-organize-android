@@ -29,7 +29,7 @@ class AppUiTest {
 
     @Test fun homeShowsTheDisclaimerAndOpensSearch() {
         rule.waitUntil(timeoutMillis = 60_000) {
-            rule.onAllNodes(hasText("—")).fetchSemanticsNodes().isEmpty() &&
+            rule.onAllNodes(hasText("-")).fetchSemanticsNodes().isEmpty() &&
                 rule.onAllNodes(hasText("Search the catalog")).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onAllNodes(hasText("Spring 2027"))[0].assertIsDisplayed()

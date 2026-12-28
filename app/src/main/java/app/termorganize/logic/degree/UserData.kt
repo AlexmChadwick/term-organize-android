@@ -342,6 +342,7 @@ data class DegreePlan(
     val substitutions: List<RequirementSubstitution> = emptyList(),
     val courseEquivalences: List<CourseEquivalence> = emptyList(),
 ) {
+    val hasStudentInfo: Boolean get() = !studentName.isNullOrBlank() || !studentID.isNullOrBlank()
     val completedCredits: Double get() = completed.sumOf { it.credits }
     val plannedCredits: Double get() = terms.sumOf { it.credits }
 
