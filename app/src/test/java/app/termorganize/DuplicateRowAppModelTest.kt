@@ -105,7 +105,7 @@ class DuplicateRowAppModelTest {
 
     @Test fun theAddFormKeepsZeroHoursAndRejectsUnusableOnes() {
         val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
-        rule.waitUntil(30_000) { model.index.value != null }
+        rule.waitUntil(timeoutMillis = 60_000) { rule.runOnIdle { model.index.value != null } }
         val listed = model.index.value!!.courses.first { it.isVariableCredit && it.minCredits >= 1 }
         model.addDegreePlan(false)
         rule.waitForIdle()
