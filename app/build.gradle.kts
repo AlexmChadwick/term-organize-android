@@ -106,6 +106,8 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    // One test process loads the bundled catalogs for many activities, which can exceed the 512 MB default.
+    maxHeapSize = "1536m"
     providers.systemProperty("termorganize.screenshot.dir").orNull?.let {
         systemProperty("termorganize.screenshot.dir", it)
     }
