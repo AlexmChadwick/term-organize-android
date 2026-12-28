@@ -275,7 +275,22 @@ object BannerParsers {
         return out.trim()
     }
 
+    /**
+     * Returns [html] when it is the Banner fragment labelled [label]. Banner sends the same section
+     * when it has nothing to list. A login page, an error document, or a blank body is a failure.
+     */
+    fun requireFragment(html: String, label: String): String {
+        val body = html.replace(Regex("<!--[\\s\\S]*?-->"), "").trim()
+        val opening = Regex("^<section\\b[^>]*\\baria-labelledby\\s*=\\s*[\"']([^\"']*)[\"'][^>]*>", RegexOption.IGNORE_CASE).find(body)
+        check(opening?.groupValues?.get(1).equals(label, ignoreCase = true) && body.endsWith("</section>", ignoreCase = true)) {
+            "Banner returned an unexpected page"
+        }
+        return html
+    }
+
+    /** Whether the listing names [course]. A row without a code makes the whole answer unusable. */
     fun catalogCodes(items: List<BannerCodeDescription>, course: CourseKey): Boolean {
+        check(items.all { it.code.isNotBlank() }) { "Banner returned a malformed course listing" }
         val wanted = normalizedCode("${course.subject}${course.number}")
         return items.any { normalizedCode(it.code) == wanted }
     }
@@ -330,7 +345,7 @@ data class BannerTerm(val code: String = "", val description: String = "")
 data class BannerCodeDescription(val code: String = "", val description: String = "")
 
 @Serializable
-data class BannerSectionPage(val success: Boolean? = null, val totalCount: Int = 0, val data: List<BannerSection>? = null)
+data class BannerSectionPage(val success: Boolean? = null, val totalCount: Int? = null, val data: List<BannerSection>? = null)
 
 @Serializable
 data class BannerSection(
