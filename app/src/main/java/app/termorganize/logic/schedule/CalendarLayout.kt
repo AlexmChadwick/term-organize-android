@@ -70,7 +70,8 @@ object CalendarLayout {
     /** One spoken description of a block: course, day, time, room or Online, and conflict state. */
     fun accessibilityLabel(event: CalendarEvent): String = buildString {
         append(event.title)
-        append(", ").append(DaySet.FULL[event.day]).append(' ').append(TimeOfDay.rangeLabel(event.start, event.end))
+        append(", ").append(DaySet.FULL[event.day])
+        append(' ').append(TimeOfDay.label(event.start)).append(" to ").append(TimeOfDay.label(event.end))
         if (event.subtitle.isNotBlank()) append(", ").append(event.subtitle)
         if (event.isConflict) append(", conflicts with another class")
     }
