@@ -3,7 +3,15 @@
 
 package app.termorganize
 
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseKey
@@ -93,5 +101,29 @@ class DuplicateRowAppModelTest {
         rule.waitForIdle()
         val remaining = model.user.value.degreePlans.first { it.id == degreeId }.terms.single().courses
         assertEquals(listOf("row-b"), remaining.map { it.id })
+    }
+
+    @Test fun theAddFormKeepsZeroHoursAndRejectsUnusableOnes() {
+        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        rule.waitUntil(30_000) { model.index.value != null }
+        val listed = model.index.value!!.courses.first { it.isVariableCredit && it.minCredits >= 1 }
+        model.addDegreePlan(false)
+        rule.waitForIdle()
+        rule.onNodeWithText("Degree").performClick()
+        rule.onNodeWithText("Code, such as CS 3000").performScrollTo().performTextReplacement(listed.key.description)
+        fun add(hours: String) {
+            rule.onNodeWithText("Hours").performScrollTo().performTextReplacement(hours)
+            rule.waitForIdle()
+        }
+        fun button() = rule.onNode(hasText("Completed") and hasClickAction())
+        add("-1")
+        button().performScrollTo().assertIsNotEnabled()
+        add("0")
+        button().performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        val saved = model.user.value.degreePlans.last().completed.single()
+        assertEquals(listed.key, saved.key)
+        assertEquals(0.0, saved.credits, 0.0)
+        assertEquals(listed.minCredits, saved.creditLow!!, 0.0)
     }
 }
