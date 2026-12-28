@@ -125,6 +125,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.logic.search.CourseLevelFilter
 import app.termorganize.R
@@ -172,6 +173,7 @@ import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchFilters
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
+import app.termorganize.work.SeatAlerts
 import app.termorganize.logic.widget.WidgetScheduleData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -254,6 +256,7 @@ fun TermOrganizeRoot(
     startRoute: String?,
     onImportPdf: () -> Unit,
     onImportJson: () -> Unit,
+    linkCount: Int = 0,
 ) {
     val user by model.user.collectAsState()
     val index by model.index.collectAsState()
@@ -266,7 +269,8 @@ fun TermOrganizeRoot(
     val isDetail = { r: String -> RouteState.isDetail(r) }
     val navigate: (String) -> Unit = nav::navigate
     val closeDetail = nav::closeDetail
-    LaunchedEffect(startRoute) { if (!startRoute.isNullOrBlank()) navigate(startRoute) }
+    // The count lets a second link to the same place navigate again.
+    LaunchedEffect(startRoute, linkCount) { if (!startRoute.isNullOrBlank()) navigate(startRoute) }
     val dark = when (user.preferences.darkTheme) {
         "dark" -> true
         "light" -> false
@@ -946,6 +950,25 @@ private fun CourseRoute(route: String, model: AppModel, back: () -> Unit) {
 private fun SectionRoute(route: String, model: AppModel, back: () -> Unit) {
     val index by model.index.collectAsState()
     val crn = route.removePrefix("section/").substringBefore("/")
+    // CRNs repeat across terms, so a link that names its term never opens the CRN from another one.
+    val term = route.removePrefix("section/").substringAfter("/", "").ifBlank { null }
+    val terms by model.availableTerms.collectAsState()
+    val user by model.user.collectAsState()
+    // Any app can send a link. Open only a term the app lists or the student watches.
+    val known = term != null && (terms.any { it.code == term } || user.watchlist.any { it.termCode == term })
+    LaunchedEffect(route, index == null, known) { if (term != null && known && index != null) model.openTermCode(term) }
+    if (term != null && index?.term?.code != term) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            BackTitle("Section", back)
+            EmptyText("CRN $crn is in ${model.termLabel(term)}.")
+            if (index != null && known) {
+                TextButton(onClick = { model.openTermCode(term) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Open ${model.termLabel(term)}")
+                }
+            }
+        }
+        return
+    }
     val section = index?.section(crn)
     if (section == null) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -970,7 +993,7 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
     val context = LocalContext.current
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var live by remember(course.key, index?.term?.code) { mutableStateOf<List<CourseSection>?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
+    var refreshing by remember(course.key, index?.term?.code) { mutableStateOf(false) }
     val shown = live ?: sections
     val older by model.olderNote.collectAsState()
     LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
@@ -995,8 +1018,8 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
             OutlinedButton(
                 onClick = {
                     refreshing = true
-                    model.refreshCourse(course.key) {
-                        live = it
+                    model.refreshCourse(course.key) { sections ->
+                        if (sections != null) live = sections
                         refreshing = false
                     }
                 },
@@ -1045,7 +1068,7 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
                             ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         },
                         modifier = Modifier.heightIn(min = 48.dp).semantics {
-                            contentDescription = "Alert me if a seat opens for ${course.code}, CRN ${section.crn}"
+                            contentDescription = "Alert me if a seat opens for ${course.code}, CRN ${section.crn}, ${index?.term?.name.orEmpty()}"
                         },
                     ) { Text("Alert me if a seat opens") }
                 }
@@ -2141,23 +2164,44 @@ private fun ProfessorRoute(encoded: String, model: AppModel, back: () -> Unit) {
 @Composable
 private fun WatchScreen(model: AppModel) {
     val user by model.user.collectAsState()
+    val context = LocalContext.current
+    var canPost by remember { mutableStateOf(SeatAlerts.canPost(context)) }
+    // The student may have just changed this in the system settings.
+    LifecycleResumeEffect(Unit) {
+        canPost = SeatAlerts.canPost(context)
+        onPauseOrDispose {}
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Seat alerts", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Text(
-            "WorkManager refreshes watched CRNs about every 15 minutes and notifies you when a seat or waitlist spot opens.",
+            when {
+                !canPost -> "Notifications are off, so seat checks are paused. Statuses below may be out of date."
+                !user.preferences.backgroundRefreshEnabled -> "Background seat checks are off in Settings and legal."
+                else -> "WorkManager refreshes watched CRNs about every 15 minutes and notifies you when a seat or waitlist spot opens."
+            },
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (!canPost) {
+            Button(
+                onClick = { context.startActivity(SeatAlerts.settingsIntent(context)) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("Open notification settings") }
+        }
         if (user.watchlist.isEmpty()) EmptyText("Open a section and tap Alert me if a seat opens.")
         user.watchlist.forEach { item ->
             val status = WatchlistStatus.of(item)
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("${item.courseKey.description} · ${model.termLabel(item.termCode)} · CRN ${item.crn}", style = MaterialTheme.typography.titleMedium)
-                    Text(status.detail(item), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        status.detail(item),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.semantics { contentDescription = status.spokenDetail(item) },
+                    )
                     Text(item.sectionLabel, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     item.lastCheckedAt?.let {
                         Text(
@@ -2169,7 +2213,7 @@ private fun WatchScreen(model: AppModel) {
                     TextButton(
                         onClick = { model.removeWatch(item.id) },
                         modifier = Modifier.heightIn(min = 48.dp).semantics {
-                            contentDescription = "Stop watching ${item.courseKey.description}, CRN ${item.crn}"
+                            contentDescription = "Stop watching ${item.courseKey.description}, CRN ${item.crn}, ${model.termLabel(item.termCode)}"
                         },
                     ) { Text("Stop watching") }
                 }
