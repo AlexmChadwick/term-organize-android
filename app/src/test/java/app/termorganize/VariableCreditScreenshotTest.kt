@@ -49,7 +49,7 @@ class VariableCreditScreenshotTest {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("CS 8982", fontWeight = FontWeight.SemiBold)
                         Text("Readings")
-                        CreditStepper(chosen, 1.0, 8.0) { chosen = it }
+                        CreditStepper("CS 8982", chosen, 1.0, 8.0) { chosen = it }
                         Text("CS 3000", fontWeight = FontWeight.SemiBold)
                         Text("Algorithms and Data")
                         Text("4.0 hours")
@@ -58,9 +58,9 @@ class VariableCreditScreenshotTest {
             }
         }
         compose.onNodeWithText("Credits: 4 (1 to 8)", substring = false).assertExists()
-        compose.onNodeWithContentDescription("More credits").performClick()
+        compose.onNodeWithContentDescription("More credits for CS 8982").performClick()
         compose.onNodeWithText("Credits: 5 (1 to 8)", substring = false).assertExists()
-        compose.onNodeWithContentDescription("Fewer credits").performClick()
+        compose.onNodeWithContentDescription("Fewer credits for CS 8982").performClick()
         compose.onNodeWithText("Credits: 4 (1 to 8)", substring = false).assertExists()
         compose.onAllNodesWithText("Credits:", substring = true).assertCountEquals(1)
         compose.onNodeWithText("4.0 hours", substring = false).assertExists()
