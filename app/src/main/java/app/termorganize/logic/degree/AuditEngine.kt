@@ -1120,7 +1120,7 @@ internal class AuditEngine(
     }
 
     private fun nupaths(use: DegreeAudit.CourseUse): Set<NUPath>? {
-        // Withdrawals cannot supply an attribute or keep a check pending.
+        // Rows with no credit cannot supply an attribute or keep a check pending.
         if (use.credits <= 0 && !isCoop(use)) return emptySet()
         attributes.nupaths[use.key]?.let { return it }
         if (isCoop(use)) return emptySet()
@@ -1131,7 +1131,7 @@ internal class AuditEngine(
     private fun sortedPool() = pool.values.sortedBy { it.order }
 
     private fun isCoop(use: DegreeAudit.CourseUse) =
-        use.key.subject == "COOP" || Regex("""(?i)co-?op\s+(?:work\s+)?experience|cooperative\s+education""").containsMatchIn(use.title)
+        DegreePlanCourse.isCoop(use.key, use.title)
 
     companion object {
         private fun isNupathNote(note: String) =

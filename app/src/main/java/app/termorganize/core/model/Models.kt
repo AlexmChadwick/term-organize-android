@@ -135,6 +135,8 @@ data class Course(
     val nupaths: List<NUPath> get() = NUPath.from(attributes)
     /** High is present and different from low. A null high is stored as the same value as low. */
     val isVariableCredit: Boolean get() = VariableCredits.isVariable(minCredits, maxCredits)
+    /** Labs, recitations and seminars that the catalog lists for zero credit. A stub with no hours is not one. */
+    val isOfferedForZeroCredit: Boolean get() = minCredits <= 0 && (detailsLoaded || creditHours != null)
 }
 
 object CreditFormatter {
@@ -499,6 +501,8 @@ data class CourseInfo(
         val normalized = equivalents.filter { it != key }.toSet().sorted()
         if (normalized != equivalents) equivalents = normalized
     }
+
+    val isOfferedForZeroCredit: Boolean get() = (minCredits ?: maxCredits)?.let { it <= 0 } ?: false
 
     val creditsLabel: String?
         get() {
