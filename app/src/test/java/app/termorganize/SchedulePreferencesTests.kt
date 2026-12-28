@@ -1578,7 +1578,7 @@ class ScheduleDraftTests {
 
 class ScheduleBlockerTests {
     @Test fun missingPinsAreDistinctFromMissingCoursesAndFilteredSections() {
-        val pinned = course("A", "1", emptyList()).copy(locked = true, unavailableCRN = "12345")
+        val pinned = course("A", "1", emptyList()).copy(unavailableCRN = "12345")
         val missing = course("B", "1", emptyList())
         val early = course("C", "1", listOf(section("C1", "C", "1", listOf(2), 8.0, 9.0)))
         val viable = course("D", "1", listOf(section("D1", "D", "1", listOf(2), 10.0, 11.0)))

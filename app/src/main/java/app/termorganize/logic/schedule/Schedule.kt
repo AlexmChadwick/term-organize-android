@@ -453,9 +453,7 @@ data class ScheduleCourseInput(
     val excludedCRNs: Set<String> = emptySet(),
     val minCredits: Int = 0,
     val maxCredits: Int = 0,
-    /** The only section is a section the user already chose. Filters must not replace it. */
-    val locked: Boolean = false,
-    /** Set when [locked] is true and that CRN is no longer in the catalog. Sections stay empty. */
+    /** The chosen CRN when the catalog no longer lists it for this course. Sections stay empty. */
     val unavailableCRN: String? = null,
 ) {
     companion object

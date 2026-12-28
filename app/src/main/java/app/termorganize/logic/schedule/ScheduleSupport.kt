@@ -458,12 +458,39 @@ object ScheduleNotices {
     }
 }
 
+/**
+ * One input per plan row. A row with its own CRN offers only that section. Otherwise the plan's selected
+ * CRNs for that course are the alternatives, and with none selected every section is offered.
+ * A pin never changes whether the row is required, and the usual filters and exclusions still apply to it.
+ */
 fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex): List<ScheduleCourseInput> {
-    val result = ArrayList<ScheduleCourseInput>()
-    val claimed = HashSet<String>()
-    for (planCourse in plan.courses) {
+    val rowPins = plan.courses.mapNotNull { it.manualCRN }.toSet()
+    val loose = plan.selectedCRNs.distinct().filter { it !in rowPins }
+    fun selectedFor(key: CourseKey) = loose.mapNotNull { index.section(it) }.filter { it.courseKey == key }
+    // A selected CRN the catalog dropped names no course, so it is matched only when one row can own it.
+    val dropped = loose.firstOrNull { index.section(it) == null }
+    val droppedOwner = plan.courses.filter { it.manualCRN == null && selectedFor(it.key).isEmpty() }.singleOrNull()
+    return plan.courses.map { planCourse ->
+        val manual = planCourse.manualCRN
+        val siblings = plan.courses.count { it.key == planCourse.key } > 1
+        val selected = if (siblings) emptyList() else selectedFor(planCourse.key)
+        var unavailable: String? = null
+        val sections = when {
+            manual != null -> {
+                // Banner can give a CRN to another course. That section is not this row's pin.
+                val section = index.section(manual)?.takeIf { it.courseKey == planCourse.key }
+                if (section == null) unavailable = manual
+                listOfNotNull(section)
+            }
+            selected.isNotEmpty() -> selected
+            dropped != null && planCourse === droppedOwner -> {
+                unavailable = dropped
+                emptyList()
+            }
+            else -> index.sections(planCourse.key).filter { it.crn !in rowPins }
+        }
         val course = index.course(planCourse.key)
-        val points = if (course == null) 0 else ceil(
+        val credits = if (course == null) 0 else ceil(
             app.termorganize.core.model.VariableCredits.accounted(
                 planCourse.credits,
                 planCourse.creditLow,
@@ -471,65 +498,17 @@ fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex
                 course,
             ),
         ).toInt()
-        val min = points
-        val max = points
-        val manual = planCourse.manualCRN
-        if (manual != null) {
-            claimed += manual
-            result += lockedInput(planCourse, index.section(manual), min, max)
-            continue
-        }
-        val pins = plan.selectedCRNs.filter { it !in claimed }.mapNotNull { crn ->
-            val section = index.section(crn) ?: return@mapNotNull null
-            if (section.courseKey != planCourse.key) return@mapNotNull null
-            if (plan.courses.any { it.manualCRN == crn }) return@mapNotNull null
-            crn
-        }.distinct()
-        if (pins.isEmpty()) {
-            val missing = plan.selectedCRNs.filter { crn ->
-                crn !in claimed && index.section(crn) == null && plan.courses.none { it.manualCRN == crn }
-            }
-            val open = plan.courses.filter { course ->
-                course.manualCRN == null && plan.selectedCRNs.none { crn -> index.section(crn)?.courseKey == course.key }
-            }
-            if (missing.isNotEmpty() && open.size == 1 && open[0].key == planCourse.key) {
-                claimed += missing.first()
-                result += lockedInput(planCourse.copy(crn = missing.first()), null, min, max)
-            } else {
-                result += ScheduleCourseInput(
-                    planCourse.key,
-                    planCourse.isRequired,
-                    index.sections(planCourse.key),
-                    planCourse.excludedCRNs,
-                    min,
-                    max,
-                )
-            }
-        } else {
-            pins.forEachIndexed { offset, crn ->
-                claimed += crn
-                result += lockedInput(
-                    planCourse,
-                    index.section(crn),
-                    if (offset == 0) min else 0,
-                    if (offset == 0) max else 0,
-                )
-            }
-        }
+        ScheduleCourseInput(
+            key = planCourse.key,
+            isRequired = planCourse.isRequired,
+            sections = sections,
+            excludedCRNs = planCourse.excludedCRNs,
+            minCredits = credits,
+            maxCredits = credits,
+            unavailableCRN = unavailable,
+        )
     }
-    return result
 }
-
-private fun lockedInput(planCourse: PlanCourse, section: CourseSection?, min: Int, max: Int) = ScheduleCourseInput(
-    planCourse.key,
-    isRequired = true,
-    sections = listOfNotNull(section),
-    excludedCRNs = emptySet(),
-    minCredits = min,
-    maxCredits = max,
-    locked = true,
-    unavailableCRN = if (section == null) planCourse.manualCRN else null,
-)
 
 fun GeneratedSchedule.Companion.favorites(plan: SchedulePlan, index: CatalogIndex, preferences: SchedulePreferences): List<GeneratedSchedule> {
     val order = plan.courses.mapIndexed { indexInPlan, course -> course.key to indexInPlan }.toMap()
@@ -732,12 +711,12 @@ object ScheduleNoResultsText {
     fun reasons(diagnostics: ScheduleDiagnostics, termName: String): List<Reason> {
         val result = ArrayList<Reason>()
         for (report in diagnostics.courses) {
-            if (!report.isBlocked || !report.isRequired) continue
+            if (!report.isBlocked || (!report.isRequired && report.unavailableCRN == null)) continue
             if (report.unavailableCRN != null) {
                 result += Reason(
                     "questionmark.folder",
                     "CRN ${report.unavailableCRN} is unavailable",
-                    "That section is no longer in the $termName catalog, so another section of ${report.key.description} is not used.",
+                    "The $termName catalog no longer lists that CRN for ${report.key.description}. Another section is not used in its place.",
                 )
             } else if (report.totalSections == 0) {
                 result += Reason("questionmark.folder", "${report.key.description} isn’t offered in $termName", "Remove it from the schedule or make it optional.")
