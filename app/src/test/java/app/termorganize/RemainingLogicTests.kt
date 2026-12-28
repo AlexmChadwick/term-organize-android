@@ -23,6 +23,7 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.TermMenu
 import app.termorganize.data.CatalogStore
+import app.termorganize.data.replaceFile
 import app.termorganize.logic.degree.CatalogProgram
 import app.termorganize.logic.degree.CatalogYear
 import app.termorganize.logic.degree.DegreeAudit
@@ -46,6 +47,7 @@ import app.termorganize.logic.degree.equivalencePairId
 import app.termorganize.logic.offering.CourseInfoFetching
 import app.termorganize.logic.offering.CourseInfoLookup
 import app.termorganize.logic.offering.CourseInfoRepository
+import app.termorganize.logic.offering.CourseInfoStore
 import app.termorganize.logic.offering.OfferingFetching
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.offering.OfferingHistoryRepository
@@ -72,6 +74,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 class OfferingHistoryTests {
@@ -393,6 +396,132 @@ class CourseInfoRepositoryTests {
         val reopened = repository(banner, directory)
         assertNull(reopened.cachedLookup(older.key))
         assertEquals(older.description, (reopened.lookup(older.key) as CourseInfoLookup.Found).info.description)
+    }
+
+    @Test fun failedCacheWriteKeepsTheOldFileAndIsRetried() = runBlocking {
+        val directory = tempDir()
+        val banner = FakeBanner(clock, bannerTerms)
+        val older = courseInfo("CS 3386", "202710").copy(description = "Still useful")
+        val newer = courseInfo("CS 4050", "202710")
+        banner.list(older, older.sourceTerm)
+        repository(banner, directory).lookup(older.key)
+        val file = File(directory, "course-info.json")
+        val before = file.readText()
+
+        banner.list(newer, newer.sourceTerm)
+        var full = true
+        val repository = CourseInfoRepository(banner, directory, now = { clock.now }, write = { target, text ->
+            if (full) throw IOException("No space left on device")
+            replaceFile(target, text)
+        })
+        val results = repository.lookup(listOf(older.key, newer.key))
+        assertTrue(results.values.all { it is CourseInfoLookup.Found })
+        assertEquals(before, file.readText())
+        full = false
+        repository.lookup(newer.key)
+        val reopened = repository(FakeBanner(clock, bannerTerms), directory)
+        assertTrue(reopened.cachedLookup(older.key) is CourseInfoLookup.Found)
+        assertTrue(reopened.cachedLookup(newer.key) is CourseInfoLookup.Found)
+        assertEquals(listOf(file.name), directory.list()!!.toList())
+    }
+
+    @Test fun expiredFallbackIsServedAndRefreshedOnceOnline() = runBlocking {
+        val directory = tempDir()
+        val banner = FakeBanner(clock, bannerTerms)
+        val info = courseInfo("CS 3386", "202710", prerequisites = requisite("CS 2386"))
+        banner.list(info, info.sourceTerm)
+        repository(banner, directory).lookup(info.key)
+        clock.advance(200)
+        banner.fail(info.sourceTerm)
+        banner.resetCalls()
+
+        var millis = 0L
+        val store = CourseInfoStore(
+            repository(banner, directory), OfferingHistoryRepository(banner, directory, now = { clock.now }),
+            nowMillis = { millis }, retryDelayMillis = 1_000,
+        )
+        suspend fun load() = store.load(listOf(info.key), emptyList())
+        load()
+        assertEquals(requisite("CS 2386"), store.info(info.key)?.prerequisites)
+        assertEquals(1_001L, store.staleRetryDelayMillis(listOf(info.key)))
+        assertEquals(1, banner.entryCalls.size)
+
+        banner.fail(info.sourceTerm, false)
+        banner.list(info.copy(prerequisites = requisite("CS 2000")), info.sourceTerm)
+        load()
+        assertEquals("The retry waits for the delay", 1, banner.entryCalls.size)
+        millis = 1_001
+        load()
+        assertEquals(requisite("CS 2000"), store.info(info.key)?.prerequisites)
+        assertNull(store.staleRetryDelayMillis(listOf(info.key)))
+        millis = 9_000
+        load()
+        assertEquals(2, banner.entryCalls.size)
+    }
+
+    @Test fun definitiveMissReplacesTheExpiredFallback() = runBlocking {
+        val directory = tempDir()
+        val banner = FakeBanner(clock, bannerTerms)
+        val info = courseInfo("CS 3386", "202710")
+        banner.list(info, info.sourceTerm)
+        repository(banner, directory).lookup(info.key)
+        clock.advance(200)
+        banner.fail(info.sourceTerm)
+        var millis = 0L
+        val offline = FakeBanner(clock, bannerTerms).also { it.fail("202710") }
+        val store = CourseInfoStore(
+            repository(offline, directory), OfferingHistoryRepository(offline, directory, now = { clock.now }),
+            nowMillis = { millis }, retryDelayMillis = 1_000,
+        )
+        store.load(listOf(info.key), emptyList())
+        assertTrue(store.state(info.key) is CourseInfoStore.LookupState.Found)
+        offline.fail("202710", false)
+        millis = 1_001
+        store.load(listOf(info.key), emptyList())
+        assertEquals(CourseInfoStore.LookupState.NotFound, store.state(info.key))
+        assertNull(store.info(info.key))
+    }
+
+    @Test fun lookupFailureClearsLoadingAndDeliversAFailure() = runBlocking {
+        val banner = FakeBanner(clock, bannerTerms)
+        val directory = tempDir()
+        val store = CourseInfoStore(
+            CourseInfoRepository(banner, directory, now = { clock.now }, write = { _, _ -> error("Unexpected") }),
+            OfferingHistoryRepository(banner, directory, now = { clock.now }),
+        )
+        store.load(listOf(key("CS 3386")), emptyList())
+        assertEquals(CourseInfoStore.LookupState.Failed, store.state(key("CS 3386")))
+    }
+
+    @Test fun blankLoadedDescriptionUsesOnlyTextFromTheSameTerm() = runBlocking {
+        val directory = tempDir()
+        val banner = FakeBanner(clock, bannerTerms)
+        val info = courseInfo("CS 3386", "202710").copy(description = "Known text")
+        banner.list(info, info.sourceTerm)
+        repository(banner, directory).lookup(info.key)
+        val blank = listOf(course("CS 3386").copy(description = " ", detailsLoaded = true))
+        val same = index(blank)
+        val other = index(blank, term = "202730")
+        suspend fun fromRepository(loaded: CatalogIndex) =
+            (repository(banner, directory).lookup(info.key, listOf(loaded)) as CourseInfoLookup.Found).info.description.trim()
+        assertEquals(info.description, fromRepository(same))
+        assertEquals("", fromRepository(other))
+
+        fun store(directory: File) = CourseInfoStore(
+            repository(banner, directory), OfferingHistoryRepository(banner, directory, now = { clock.now }),
+        )
+        val fromDisk = store(directory)
+        fromDisk.load(listOf(info.key), listOf(same))
+        assertEquals(info.description, fromDisk.info(info.key)?.description)
+        fromDisk.load(listOf(info.key), listOf(other))
+        assertEquals("", fromDisk.info(info.key)?.description?.trim())
+
+        val emptyDisk = tempDir()
+        val fromMemory = store(emptyDisk)
+        fromMemory.load(listOf(info.key), emptyList())
+        File(emptyDisk, "course-info.json").delete()
+        fromMemory.load(listOf(info.key), listOf(same))
+        assertEquals(info.description, fromMemory.info(info.key)?.description)
     }
 
     @Test fun missingCoursesAreRememberedForAWeek() = runBlocking {

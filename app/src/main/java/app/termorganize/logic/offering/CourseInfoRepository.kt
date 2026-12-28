@@ -7,7 +7,9 @@ import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseInfo
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.Term
+import app.termorganize.data.replaceFile
 import app.termorganize.logic.search.CatalogIndex
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -16,6 +18,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.IOException
 
 interface CourseInfoFetching {
     suspend fun terms(): List<Term>
@@ -23,7 +26,8 @@ interface CourseInfoFetching {
 }
 
 sealed class CourseInfoLookup {
-    data class Found(val info: CourseInfo) : CourseInfoLookup()
+    /** [isStale] marks an expired record served because the refresh failed. It should be tried again. */
+    data class Found(val info: CourseInfo, val isStale: Boolean = false) : CourseInfoLookup()
     data object NotFound : CourseInfoLookup()
     data object Failed : CourseInfoLookup()
 }
@@ -40,6 +44,7 @@ class CourseInfoRepository(
     private val notFoundLifetime: Double = 7.0 * 24 * 3600,
     private val foundLifetime: Double = 180.0 * 24 * 3600,
     concurrency: Int = 2,
+    private val write: (File, String) -> Unit = ::replaceFile,
 ) {
     private val file = File(directory, "course-info.json")
     private val concurrency = maxOf(1, concurrency)
@@ -66,14 +71,20 @@ class CourseInfoRepository(
         val results = HashMap<CourseKey, CourseInfoLookup>()
         val pending = ArrayList<CourseKey>()
         for (key in unique(keys)) {
-            val known = fromLoaded(key, indexes)?.let { CourseInfoLookup.Found(it) } ?: cachedLookup(key)
+            val known = fromLoaded(key, indexes)?.let { CourseInfoLookup.Found(withKnownDescription(it)) } ?: cachedLookup(key)
             if (known != null) results[key] = known else pending += key
         }
-        if (pending.isEmpty()) return results
+        if (pending.isEmpty()) {
+            saveIfNeeded()
+            return results
+        }
         val terms = try {
             catalogTerms()
+        } catch (error: CancellationException) {
+            throw error
         } catch (_: Exception) {
             for (key in pending) results[key] = staleOrFailed(key)
+            saveIfNeeded()
             return results
         }
         val limit = minOf(concurrency, pending.size)
@@ -91,6 +102,14 @@ class CourseInfoRepository(
         }
         saveIfNeeded()
         return results
+    }
+
+    /** Fills a blank description from the saved record of the same course in the same term. */
+    fun withKnownDescription(info: CourseInfo): CourseInfo {
+        if (info.description.isNotBlank()) return info
+        loadIfNeeded()
+        val known = found[info.key]?.takeIf { it.sourceTerm == info.sourceTerm && it.description.isNotBlank() } ?: return info
+        return info.copy(description = known.description)
     }
 
     fun clear() {
@@ -131,15 +150,9 @@ class CourseInfoRepository(
         for ((position, term) in terms.withIndex()) {
             try {
                 val info = fetcher.catalogEntry(key, term)
-                if (info != null) {
-                    val previous = found[key]?.takeIf { it.sourceTerm == info.sourceTerm }
-                    return CourseInfoLookup.Found(
-                        info.copy(
-                            isRetired = position > 0,
-                            description = info.description.ifBlank { previous?.description.orEmpty() },
-                        ),
-                    )
-                }
+                if (info != null) return CourseInfoLookup.Found(withKnownDescription(info.copy(isRetired = position > 0)))
+            } catch (error: CancellationException) {
+                throw error
             } catch (_: Exception) {
                 return CourseInfoLookup.Failed
             }
@@ -148,7 +161,7 @@ class CourseInfoRepository(
     }
 
     private fun staleOrFailed(key: CourseKey): CourseInfoLookup =
-        found[key]?.let { CourseInfoLookup.Found(it) } ?: CourseInfoLookup.Failed
+        found[key]?.let { CourseInfoLookup.Found(it, isStale = true) } ?: CourseInfoLookup.Failed
 
     private fun isFresh(info: CourseInfo): Boolean = now() - info.fetchedAt < foundLifetime
 
@@ -162,9 +175,9 @@ class CourseInfoRepository(
         for (entry in stored.missing) missing[entry.key] = entry.checkedAt
     }
 
+    /** A failed write keeps the old file and stays dirty, so the next lookup tries again. */
     private fun saveIfNeeded() {
         if (!dirty) return
-        dirty = false
         val current = now()
         val stored = Stored(
             VERSION,
@@ -175,8 +188,12 @@ class CourseInfoRepository(
                 .sortedBy { it.key },
         )
         val text = runCatching { json.encodeToString(Stored.serializer(), stored) }.getOrNull() ?: return
-        file.parentFile?.mkdirs()
-        file.writeText(text)
+        try {
+            write(file, text)
+            dirty = false
+        } catch (_: IOException) {
+            // The resolved results are still good for this session.
+        }
     }
 
     @Serializable
