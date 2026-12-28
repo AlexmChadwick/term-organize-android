@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.logic.degree.DegreePlanPdf
@@ -20,18 +21,25 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = TermOrganizeApp::class, qualifiers = "w411dp-h840dp-mdpi")
 class DegreePlanPdfShareTest {
     @get:Rule(order = 0) val fakeBanner = FakeBannerRule()
     @get:Rule(order = 1) val rule = createAndroidComposeRule<MainActivity>()
+
+    /** FileProvider keeps the first test's cache folder in a static map. Each test has its own folder. */
+    @Before fun forgetEarlierCacheFolder() {
+        ReflectionHelpers.getStaticField<MutableMap<*, *>>(FileProvider::class.java, "sCache").clear()
+    }
 
     private fun loadedModel(): AppModel {
         val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
