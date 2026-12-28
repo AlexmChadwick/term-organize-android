@@ -32,6 +32,10 @@ object VariableCredits {
         return value.roundToInt().coerceIn(least, most).toDouble()
     }
 
+    /** An explicit zero records an attempt that earned nothing, so it is never raised to the minimum. */
+    fun keepingZero(value: Double, low: Double, high: Double): Double =
+        if (value == 0.0) 0.0 else clamp(value, low, high)
+
     fun label(chosen: Double, low: Double, high: Double): String =
         "Credits: ${CreditFormatter.number(chosen)} (${CreditFormatter.number(low)} to ${CreditFormatter.number(high)})"
 
@@ -41,7 +45,7 @@ object VariableCredits {
         val high = creditHigh ?: course.maxCredits
         if (!isVariable(low, high)) return course.minCredits
         val chosen = credits ?: return defaultChosen(course.creditHours, low, high)
-        return clamp(chosen, low, high)
+        return keepingZero(chosen, low, high)
     }
 
     data class Seed(val credits: Double, val low: Double?, val high: Double?)
@@ -54,5 +58,11 @@ object VariableCredits {
             course.minCredits,
             course.maxCredits,
         )
+    }
+
+    /** Hours the user chose. Zero stays zero and other values are kept inside the course's range. */
+    fun seedChosen(course: Course?, chosen: Double): Seed {
+        if (course == null || !course.isVariableCredit) return Seed(chosen, null, null)
+        return Seed(keepingZero(chosen, course.minCredits, course.maxCredits), course.minCredits, course.maxCredits)
     }
 }
