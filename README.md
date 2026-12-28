@@ -1,10 +1,10 @@
 # Term Organize for Android
 
-**Unofficial.** Term Organize is not affiliated with or endorsed by Northeastern University. It is not an official audit, registration, or advising tool.
+**Unofficial.** Term Organize is not affiliated with or endorsed by Northeastern University or Sandbox. It is not an official audit, registration, or advising tool.
 
-This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern courses, building a weekly schedule, and checking a degree plan against catalog requirements. It is an Android port of [Term Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize). The in-app disclaimer (`app/src/main/res/values/strings.xml`) also says it is not affiliated with Sandbox. Course listings come from Northeastern's public Banner class search. Program pages, when you load one, come from the public academic catalog.
+This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern courses, building a weekly schedule, and checking a degree plan against catalog requirements. It is an Android port of [Term Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize). The in-app disclaimer is in `app/src/main/res/values/strings.xml`. Course listings come from Northeastern's public Banner class search. Program pages, when you load one, come from the public academic catalog.
 
-The app is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and seat-alert rules are derived from [SearchNEU](https://github.com/sandboxnu/searchneu). See [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE). Course and catalog text is published by Northeastern University and is not covered by the AGPL grant.
+The app is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and seat-alert rules are derived from [SearchNEU](https://github.com/sandboxnu/searchneu). See [NOTICE.md](NOTICE.md), which also lists the third-party libraries, and [LICENSE](LICENSE). Course and catalog text is published by Northeastern University and is not covered by the AGPL grant.
 
 There is no store listing in this repository. Build an APK and install it yourself. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 2). Settings shows that version name.
 
@@ -23,7 +23,7 @@ Paths below are under `app/src/main/java/app/termorganize/` unless another path 
 **Search.** The search field takes a course, a professor, a CRN, or a shorthand such as `orgo`, `fundies`, or `cs3000`. Close spellings still match (`logic/search/SearchEngine.kt`, `ui/Screens.kt`). Filters include:
 
 - All, Undergrad, or Grad. Undergrad is a course number below 5000. Grad is 5000 and above (`logic/search/SearchEngine.kt`, chips in `ui/Screens.kt`).
-- Subject, NUpath, level (1000 through 9000), credits, campus, section type, honors, open seats, no prerequisites, no corequisites, in person or online, meeting days, and a start or end time (`logic/search/SearchEngine.kt`, `ui/Screens.kt`). "Open seats only" uses the waitlist-aware open check below.
+- Subject (the first 24 in the open term), NUpath, level (1000 through 9000), minimum credits, campus, section type, honors, open seats, no prerequisites, no corequisites, in person or online, meeting days, and a start or end time (`logic/search/SearchEngine.kt`, `ui/Screens.kt`). "Open seats only" uses the waitlist-aware open check below.
 - The no-prerequisite and no-corequisite switches apply only after that course's catalog details have been loaded.
 
 A five-digit CRN is listed as its own card, and tapping it opens that section. Professor hits from the same search open a professor page. If the main search finds nothing and no filters are set, an on-device AndroidX AppSearch index is checked (`logic/search/CourseAppSearch.kt`, `ui/Screens.kt`). Recent searches are chips on the search screen.
@@ -61,7 +61,9 @@ Presets cover morning person, night owl, long weekends, and compact days (`logic
 
 Instructor email addresses are kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The check is ASCII and case-insensitive, and the domain must be the whole domain: `husky.neu.edu`, `ece.northeastern.edu`, a trailing dot, a second `@`, and non-ASCII lookalikes are dropped. Several addresses in one field are split on spaces, commas, semicolons, and angle brackets. Only the exact-domain ones are kept. An obfuscated string that is not one of those addresses is dropped with the rest (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
 
-The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). They stay in the on-device document.
+The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). Settings, Export data writes both into the JSON file too. Review either file before you share it.
+
+The app itself sends that document nowhere, but the manifest leaves Android's backup on (`android:allowBackup="true"` in `AndroidManifest.xml`). If backup is on for the phone, Android may copy the app's data, including an imported plan's student name and ID, to the backup account or to a new phone during setup.
 
 Widget state is `widget-schedule.json` in app files (`data/Store.kt`). Downloaded catalogs are `files/catalogs/term-<code>.json` (`data/CatalogStore.kt`). Offering history is `files/course-info/offering-history.json`, and extra course info is `files/course-info/course-info.json` (`logic/offering/OfferingHistoryRepository.kt`, `logic/offering/CourseInfoRepository.kt`).
 
@@ -100,7 +102,13 @@ With no `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS
 
 Copy the debug APK to the phone. In Settings, Apps, Special app access, Install unknown apps, allow the file manager. Open the APK and install it. Android Studio can also run the `app` configuration.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `./gradlew test`, lint, and `assembleDebug` on Ubuntu with JDK 17, and uploads the debug APK. The same lint task locally is `./gradlew :app:lint`.
+GitHub Actions (`.github/workflows/ci.yml`) runs two jobs on Ubuntu for each push and pull request. `android` runs lint, builds the debug APK, compiles the instrumented tests, checks the release Banner code (`tools/verify-banner-release.sh`) and the documented seat wording (`tools/verify-seat-parity.py`), runs `./gradlew test` with no outside network, and uploads the debug APK. It does not run the instrumented test.
+
+`dashes` fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
+
+```bash
+python3 tools/check-dashes.py origin/main...HEAD
+```
 
 Unit tests read the bundled catalogs because the test source set includes `src/main/assets` (`app/build.gradle.kts`). The loader accepts `catalog/term-<code>.json.gz` or `catalog/term-<code>.json`, and decompresses gzip bytes (`ui/AppModel.kt`).
 
@@ -112,4 +120,4 @@ Unit tests read the bundled catalogs because the test source set includes `src/m
 
 ## License
 
-[AGPL-3.0-only](LICENSE). If you distribute the app you must offer the corresponding source under the same license.
+[AGPL-3.0-only](LICENSE). If you distribute the app you must offer the corresponding source under the same license. The source for this app is <https://github.com/AlexmChadwick/term-organize-android>, and Settings links to it. If you distribute a modified build, change `LegalText.SOURCE_CODE_URL` (`logic/rooms/Rooms.kt`) to your own source.

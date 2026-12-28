@@ -1,5 +1,7 @@
 # Term Organize Android parity
 
+Term Organize is unofficial. It is not affiliated with or endorsed by Northeastern University or Sandbox.
+
 This maps the SwiftUI app at [AlexmChadwick/Northeastern-Term-Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize) onto the Kotlin app in `app/`. Status is **ported**, **partial**, or **not ported**.
 
 The Apple targets share one logic layer and two SwiftUI shells. Android has one adaptive Compose UI. Mac windowing, menus, and keyboard shortcuts are the tablet rail and the same screens.
@@ -34,18 +36,23 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Deep links `termorganize://` and `neuclasssearch://` | `MainActivity.route` | Ported for search, schedule, next, course, and section |
 | Siri / App Intents | `res/xml/shortcuts.xml` | Ported as static shortcuts: Search courses, My schedule, Next class |
 | AppSearch course index | `logic/search/CourseAppSearch.kt` | Ported. Courses are indexed in AndroidX AppSearch local storage when a catalog opens, and published to platform storage when the device has it. In-app search still uses `SearchEngine`. AppSearch is consulted only when that search returns nothing. `SearchEngine` tests do not depend on the native Icing library. |
-| Settings, disclaimer, license, export/import | Settings screen, Room, JSON | Ported. Dynamic color and dark mode are included. |
-| iCloud / CloudKit sync | — | Not ported. There is no CloudKit on Android. Local Room storage plus JSON export/import is the replacement. `CloudSyncTests.swift` was not ported. |
+| Settings, disclaimer, license, export/import | Settings screen, Room, JSON | Ported. Dynamic color and dark mode are included. The source link opens this repository. Settings shows the start of the AGPL text; the whole text is in the APK. |
+| Whole-plan reorganization with per-change accept | None | Not ported. Android offers single moves, swaps, and a new semester (see offering history). |
+| Degree plan Add Course search | Code, title, and hours fields on the degree screen | Partial. A course is added by typing its code. There is no catalog search in that form. |
+| Local MCP server (`term-organize-mcp`) | None | Not ported |
+| iCloud / CloudKit sync | None | Not ported. There is no CloudKit on Android. Local Room storage plus JSON export/import is the replacement. `CloudSyncTests.swift` was not ported. |
 
 ## Swift file areas
 
+Area names follow the Swift layout at the time of the port. Much of the shared code has since moved to `TermOrganizeKit/Sources/TermOrganizeKit` in that repository.
+
 | Swift area | Android | Status |
 | --- | --- | --- |
-| `Core/Model` (`Term`, `Course`, `DaySet`, meetings, catalog) | `core/model/Models.kt` | Ported |
-| `Core/Model/Requisite` | `core/model/Requisite.kt` | Ported, including JSON `{s,n}` / `{and}` / `{or}` / `{test,score}` |
-| `Core/Model/CourseEquivalences` | `core/model/Equivalences.kt` | Ported (union-find, order-independent roots) |
-| `Core/Model/CourseTitleMatcher` | `core/model/TitleMatcher.kt` | Ported |
-| `Core/Model/CourseInfo`, `CourseInfoStore`, equivalence suggestions | `CourseInfo`, `CourseInfoRepository`, `CourseInfoStore`, `EquivalenceSuggester` | Ported and tested. The degree screen starts the store’s Banner fetch for the plan’s courses, including NUpath attributes. |
+| `Core/Models` (`Term`, `Course`, `DaySet`, meetings, catalog) | `core/model/Models.kt` | Ported |
+| `Core/Models/Requisite` | `core/model/Requisite.kt` | Ported, including JSON `{s,n}` / `{and}` / `{or}` / `{test,score}` |
+| `Core/Models/CourseEquivalences` | `core/model/Equivalences.kt` | Ported (union-find, order-independent roots) |
+| `Core/Models/CourseTitleMatcher` | `core/model/TitleMatcher.kt` | Ported |
+| `Core/Models/CourseInfo`, `CourseInfoStore`, equivalence suggestions | `CourseInfo`, `CourseInfoRepository`, `CourseInfoStore`, `EquivalenceSuggester` | Ported and tested. The degree screen starts the store’s Banner fetch for the plan’s courses, including NUpath attributes. |
 | `Core/Banner/BannerClient` | `core/banner/BannerClient.kt` | Ported: paged terms, session, paged section download, faculty meeting times, subjects, campuses, attributes, offered-course probe, one-course refresh, catalog entry including the description (`fetchCourseInfo`), and per-course section search (`fetchSections`, used for attributes) |
 | `Core/Banner/BannerParsers`, `CatalogBuilder` | `core/banner/Banner.kt` | Ported, including `merge` and `applyCourseRefresh` |
 | `Core/Banner/CatalogArchive` (LZFSE) | `CatalogStore` JSON, gzip asset | Partial. The on-disk format is JSON. The Fall 2026 and Spring 2027 snapshots are the same catalogs, gzipped. LZFSE is not read. |
@@ -64,7 +71,9 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | `Logic/Professors` | `logic/professors/Professors.kt` | Ported |
 | `Logic/WidgetSchedule` | `logic/widget/WidgetSchedule.kt` | Ported |
 | `Logic/UserData`, plans, preferences | `logic/degree/UserData.kt`, Room `data/Store.kt` | Ported locally |
-| `Logic/CloudSync` | — | Not ported |
+| `Logic/CloudSync` | None | Not ported |
+| `Logic/DegreePlan/DegreePlanReorganization` | None | Not ported. See the feature row. |
+| `MCP` server | None | Not ported |
 | `Logic/Settings/LegalText` | `res/values/strings.xml`, Settings, `assets/legal/LICENSE.txt` | Ported. Disclaimer text is the unofficial / not affiliated wording. |
 | `DesignSystem` | `ui/Theme.kt` Material 3, dynamic color | Ported in Material 3 (teal and copper seed, paper background) rather than a pixel copy of the Swift tokens |
 | iOS SwiftUI screens | `ui/Screens.kt` | Ported as phone and tablet adaptive screens |
@@ -97,6 +106,7 @@ Ported assertion-by-assertion, unless a row says otherwise:
 
 Not ported, or only partly covered:
 
+- `DegreePlanReorganizationTests`, `MCPTests`, `PlanMergeTests`, `AddCourseSearchTests`, and `CloudSyncDiagnosticsTests`. Android does not have those features.
 - `CloudSyncTests` (CloudKit record merge, fingerprints, and account state). There is no CloudKit client. Local Room storage plus JSON export/import is the replacement. The merge rules were not reimplemented.
 - `SchedulePreferencesTests` sentences that only an on-device Apple Intelligence model would fill. The deterministic parser covers the ported draft cases (times, bands, firmness, other languages, the block cap, and failure messages). It does not call a language model.
 - `DegreePlanMacSupportTests` and `ShellSupportTests` cases that only assert Mac window and menu structure.
@@ -105,7 +115,7 @@ Not ported, or only partly covered:
 
 `CourseAppSearchTest` checks that a missing Icing native library does not throw and does not invent hits. The library loads from the APK on a device; the JVM unit-test runner has no Android `liblog`.
 
-Live Banner is used by Refresh this term, Refresh seats, Older terms, offering history, course-catalog lookup, and section-attribute lookup. Unit tests do not require the network. If Banner is down, those actions report the error and leave the snapshot in place.
+Live Banner is used by the term list, downloading or refreshing a term, Refresh seats, background seat checks, Older terms, offering history, course-catalog lookup, and section-attribute lookup. Unit tests do not require the network. If Banner is down, those actions report the error and leave the snapshot in place.
 
 `connectedDebugAndroidTest` passed on an Android 14 AOSP ATD emulator (AVD `nto`, software CPU). The home test waits with UiAutomator: the catalog decode and the progress indicator keep the main looper busy, so the Compose test rule never sees an idle app on that emulator. Robolectric covers the same disclaimer and CS 3000 search.
 
