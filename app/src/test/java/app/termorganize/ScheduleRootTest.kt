@@ -22,7 +22,12 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseKey
+import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanCourse
+import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -93,6 +98,30 @@ class ScheduleRootTest {
         rule.onNodeWithText("No CS 3000 sections left").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("AACE 6000 isn’t offered in $term").assertDoesNotExist()
         assertEquals(0, options())
+    }
+
+    @Test fun applyingAMoveUpdatesTheScheduleAndShowsWhenHistoryIsUnknown() {
+        openSchedule()
+        val blocked = CourseKey("ZZZZ", "9999")
+        val term = model.index.value!!.term
+        val season = PlanSeason.entries.first { DegreePlanTerm(season = it, year = term.calendarYear).matches(term) }
+        val origin = DegreePlanTerm(season = season, year = term.calendarYear, courses = listOf(DegreePlanCourse.of(blocked, "Blocked", 4.0)))
+        val later = DegreePlanTerm(season = season, year = term.calendarYear + 1)
+        val planId = model.user.value.plans.single().id
+        model.update { it.copy(degreePlans = listOf(DegreePlan(name = "Degree", isPrimary = true, terms = listOf(origin, later)))) }
+        model.updatePlan(planId) { it.copy(courses = it.courses + PlanCourse(blocked)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Generate schedules").performScrollTo().performClick()
+        rule.onNodeWithText(ScheduleNoResultsText.UNKNOWN_HISTORY).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Offering history unknown").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Move ZZZZ 9999 to ${later.shortName}").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(
+            listOf(CourseKey("CS", "3000"), CourseKey("AACE", "6000")),
+            model.user.value.plans.single().courses.map { it.key },
+        )
+        assertEquals(listOf(blocked), model.user.value.degreePlans.single().terms.last().courses.map { it.key })
+        generate()
     }
 
     @Test fun untimedRowBackReturnsToScheduleWithPlanStateKept() {

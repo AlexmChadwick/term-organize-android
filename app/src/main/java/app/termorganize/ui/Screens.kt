@@ -1147,6 +1147,7 @@ internal data class ScheduleStamp(
 private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) -> Unit) {
     val user by model.user.collectAsState()
     val index by model.index.collectAsState()
+    val offering by model.offering.collectAsState()
     val term = index?.term?.code
     val plans = user.plans.filter { term == null || it.termCode == term }
     val selectedId = plans.firstOrNull { it.id == ui.selectedId }?.id ?: (plans.firstOrNull { it.isPrimary } ?: plans.firstOrNull())?.id
@@ -1289,8 +1290,12 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     reason.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
                 val moves = analysis?.blockers?.let { model.scheduleMoves(it) }.orEmpty()
+                if (moves.isNotEmpty() && offering.checkedTerms.isEmpty()) {
+                    Text(ScheduleNoResultsText.UNKNOWN_HISTORY, style = MaterialTheme.typography.bodyMedium)
+                }
                 moves.forEach { option ->
-                    TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
+                    TextButton(onClick = { model.applyReorder(plan.id, option); ui.clear() }) { Text(option.title) }
+                    option.reasons.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                     if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
                 }
             }

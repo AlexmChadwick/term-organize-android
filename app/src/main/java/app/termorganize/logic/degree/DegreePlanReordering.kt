@@ -50,6 +50,8 @@ object DegreePlanReordering {
         prerequisites: (CourseKey) -> PrerequisiteLookup,
         equivalences: CourseEquivalences = CourseEquivalences.none,
         maxCreditsPerTerm: Double = 20.0,
+        /** Considers only the first row of each blocking course, so repeated rows leave room for other courses. */
+        firstRowPerCourse: Boolean = false,
     ): List<Suggestion> {
         val sorted = plan.sorted()
         val origin = sorted.terms.indexOfFirst { it.id == termId }
@@ -75,7 +77,7 @@ object DegreePlanReordering {
         val seen = HashSet<String>()
         for ((order, key) in blocking.withIndex()) {
             val matches = sorted.terms[origin].courses.filter { it.key == key }
-            for (course in matches) {
+            for (course in if (firstRowPerCourse) matches.take(1) else matches) {
                 if (!seen.add(course.id)) continue
                 candidates += engine.candidates(course, order, blocking.toSet())
             }

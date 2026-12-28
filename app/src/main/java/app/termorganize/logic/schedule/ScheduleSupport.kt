@@ -20,6 +20,7 @@ import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.degree.ScheduleAutofillSuggestion
 import app.termorganize.logic.degree.ScheduleCourseSync
 import app.termorganize.logic.degree.SchedulePlan
+import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.offering.OfferingHistory
@@ -705,6 +706,10 @@ object ScheduleNoResultsText {
         return parts.joinToString(" · ")
     }
 
+    /** Shown with move suggestions when no offering history has been loaded to check them against. */
+    const val UNKNOWN_HISTORY =
+        "Offering history isn\u2019t loaded, so check when these courses are taught before you move them. Opening the Degree tab loads it."
+
     fun isUncertain(reason: String): Boolean =
         reason.contains("unknown", ignoreCase = true) || reason.contains("couldn’t", ignoreCase = true)
 
@@ -989,6 +994,8 @@ data class ScheduleReorderOption(
     val addsSemester: Boolean,
     val movedAway: List<CourseKey>,
     val movedIn: List<CourseKey>,
+    val originId: String? = null,
+    val moves: List<DegreePlanReordering.Move> = emptyList(),
     val apply: (DegreePlan) -> DegreePlan,
 ) {
     val appliedText: String
@@ -1021,6 +1028,59 @@ data class ScheduleReorderResult(
     val historyKnown: Boolean = true,
 )
 
+object ScheduleReorderApplication {
+    /**
+     * Applies [option] to the primary degree plan and to the schedule it was suggested for. Courses that leave
+     * the semester come out of the schedule. Courses that enter it are added when [index] lists sections.
+     * Returns null, changing nothing, when either plan is gone or the suggestion no longer fits the degree plan.
+     */
+    fun apply(
+        option: ScheduleReorderOption,
+        planId: String,
+        data: UserData,
+        index: CatalogIndex,
+        now: Long = System.currentTimeMillis(),
+        newCourse: (CourseKey, Int) -> PlanCourse = { key, color -> PlanCourse(key, colorIndex = color) },
+    ): UserData? {
+        val degree = data.degreePlans.firstOrNull { it.isPrimary } ?: return null
+        var schedule = data.plans.firstOrNull { it.id == planId } ?: return null
+        val moved = option.apply(degree)
+        if (moved.terms == degree.terms) return null
+        for (move in option.moves.filter { it.from == option.originId }) {
+            schedule = remove(move, option.originId, moved, schedule, index)
+        }
+        for (key in option.movedIn) {
+            if (index.sections(key).isEmpty() || !schedule.admitsCourse(key, null)) continue
+            schedule = schedule.copy(courses = schedule.courses + newCourse(key, schedule.nextColorIndex))
+        }
+        return data.copy(
+            degreePlans = data.degreePlans.map { if (it.id == degree.id) moved.copy(updatedAt = now) else it },
+            plans = data.plans.map { if (it.id == planId) schedule.copy(updatedAt = now) else it },
+        )
+    }
+
+    /** Removes one row while the semester still has another copy of the course, and otherwise every row of it. */
+    private fun remove(
+        move: DegreePlanReordering.Move,
+        originId: String?,
+        degree: DegreePlan,
+        plan: SchedulePlan,
+        index: CatalogIndex,
+    ): SchedulePlan {
+        val sections = index.sections(move.course).map { it.crn }.toSet()
+        val remains = degree.terms.any { term -> term.id == originId && term.courses.any { it.key == move.course } }
+        if (remains) {
+            val pin = move.crn?.trim()?.takeIf { crn -> plan.courses.any { it.key == move.course && it.manualCRN == crn } }
+            return PlanEditing.removeCourse(plan, move.course, pin, sectionsOfCourse = sections)
+        }
+        var next = plan
+        while (next.courses.any { it.key == move.course }) {
+            next = PlanEditing.removeCourse(next, move.course, sectionsOfCourse = sections)
+        }
+        return next
+    }
+}
+
 object ScheduleReorderSuggestions {
     /** Both Swift generator screens consider the first four distinct blockers across all options. */
     fun fromHistory(
@@ -1036,6 +1096,7 @@ object ScheduleReorderSuggestions {
         if (candidates.isEmpty()) return emptyList()
         val found = DegreePlanReordering.suggestions(
             degreePlan, origin.id, candidates, history, prerequisites, degreePlan.declaredEquivalences,
+            firstRowPerCourse = true,
         )
         return preferSingleMoves(found).map { option(it, origin) }
     }
@@ -1070,7 +1131,9 @@ object ScheduleReorderSuggestions {
         if (candidates.isEmpty()) return ScheduleReorderResult()
         val later = plan.terms.dropWhile { it.id != origin.id }.drop(1).flatMap { termRow -> termRow.courses.mapNotNull { it.key } }
         var history = historyOf(candidates)
-        fun suggestions() = DegreePlanReordering.suggestions(degreePlan, origin.id, candidates, history, prerequisites, equivalences)
+        fun suggestions() = DegreePlanReordering.suggestions(
+            degreePlan, origin.id, candidates, history, prerequisites, equivalences, firstRowPerCourse = true,
+        )
         var found = preferSingleMoves(suggestions())
         if (found.none { it.moves.size == 1 } && later.isNotEmpty()) {
             history = history.merging(historyOf(later))
@@ -1087,6 +1150,8 @@ object ScheduleReorderSuggestions {
             addsSemester = suggestion.addsSemester != null,
             movedAway = suggestion.moves.filter { it.from == origin.id }.map { it.course },
             movedIn = suggestion.moves.filter { it.to == origin.id }.map { it.course },
+            originId = origin.id,
+            moves = suggestion.moves,
             apply = { DegreePlanReordering.apply(suggestion, it) },
         )
 }

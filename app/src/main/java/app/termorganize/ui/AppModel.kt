@@ -82,6 +82,7 @@ import app.termorganize.logic.schedule.PlanEditing
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
+import app.termorganize.logic.schedule.ScheduleReorderApplication
 import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
@@ -515,9 +516,18 @@ class AppModel internal constructor(
         return ScheduleReorderSuggestions.fromHistory(blockers, degree, term, _offering.value, ::prerequisitesOf)
     }
 
-    fun applyReorder(option: ScheduleReorderOption) {
-        val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return
-        updateDegree(degree.id) { option.apply(it) }
+    /** Moves the courses in the degree plan and makes the matching change to the schedule in one update. */
+    fun applyReorder(planId: String, option: ScheduleReorderOption) {
+        val index = _index.value ?: return
+        val changed = ScheduleReorderApplication.apply(option, planId, _user.value, index) { key, color ->
+            seededPlanCourse(key, color, null)
+        }
+        if (changed == null) {
+            report("Your degree plan changed. Generate again to see updated suggestions.")
+            return
+        }
+        update { changed }
+        publishWidget()
     }
 
     fun updatePlan(id: String, block: (SchedulePlan) -> SchedulePlan) {

@@ -48,11 +48,14 @@ import app.termorganize.logic.schedule.ScheduleBlockerOption
 import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.SchedulePreferencesContext
+import app.termorganize.logic.schedule.ScheduleReorderApplication
 import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.analyzeBlockers
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
+import app.termorganize.logic.search.CatalogIndex
 import kotlinx.coroutines.runBlocking
 import app.termorganize.logic.schedule.ScheduleFilterReason
 import app.termorganize.logic.schedule.ScheduleFilters
@@ -1812,6 +1815,84 @@ class ScheduleReorderBridgeTests {
         assertEquals("CS 3386 comes out of this schedule. CS 4100 will be added to it if it\u2019s offered this term.", option.scheduleEffect)
     }
 
+    private fun userData(degree: DegreePlan, vararg codes: String, selected: List<String> = emptyList()) = UserData(
+        plans = listOf(
+            SchedulePlan(
+                id = "schedule", name = "Plan", termCode = "202710", selectedCRNs = selected,
+                courses = codes.map { PlanCourse(CourseKey.parse(it)!!) },
+            ),
+        ),
+        degreePlans = listOf(degree.copy(isPrimary = true)),
+    )
+
+    private fun catalog(vararg sections: Pair<String, String>) = CatalogIndex.build(
+        TermCatalog(
+            term = Term("202710", "Fall 2026 Semester"),
+            courses = emptyList(),
+            sections = sections.map { (crn, code) ->
+                val key = CourseKey.parse(code)!!
+                section(crn, key.subject, key.number, listOf(1), 9.0, 10.0)
+            },
+        ),
+    )
+
+    @Test fun applyingAMoveAlsoTakesTheCourseOutOfTheSchedule() {
+        val degree = degreePlan()
+        val option = moves(degree, "CS 3386").single()
+        val before = userData(degree, "CS 3386", "CS 3800", selected = listOf("11111", "22222"))
+        val index = catalog("11111" to "CS 3386", "22222" to "CS 3800")
+        val after = ScheduleReorderApplication.apply(option, "schedule", before, index)!!
+        assertEquals(listOf("CS 3800"), after.plans.single().courses.map { it.key.description })
+        assertEquals(listOf("22222"), after.plans.single().selectedCRNs)
+        assertEquals(listOf("CS 4100", "CS 3386"), after.degreePlans.single().terms[1].courses.map { it.key?.description })
+        assertNull(ScheduleReorderApplication.apply(option, "schedule", after, index))
+        assertNull(ScheduleReorderApplication.apply(option, "missing", before, index))
+    }
+
+    @Test fun applyingASwapAddsTheIncomingCourseOnlyWhenItHasSections() {
+        val base = degreePlan()
+        val spring = base.terms.last().copy(courses = (4100..4104).map { planned("CS $it") })
+        val degree = base.copy(terms = listOf(base.terms.first(), spring))
+        val option = moves(degree, "CS 3386").first { it.movedIn.single().description == "CS 4100" }
+        val before = userData(degree, "CS 3386", "CS 3800")
+        val offered = ScheduleReorderApplication.apply(option, "schedule", before, catalog("44444" to "CS 4100"))!!
+        assertEquals(listOf("CS 3800", "CS 4100"), offered.plans.single().courses.map { it.key.description })
+        val absent = ScheduleReorderApplication.apply(option, "schedule", before, catalog("22222" to "CS 3800"))!!
+        assertEquals(listOf("CS 3800"), absent.plans.single().courses.map { it.key.description })
+    }
+
+    @Test fun movingOneOfTwoPinnedRowsKeepsTheOtherInTheSchedule() {
+        val key = CourseKey.parse("CS 3386")!!
+        fun pinned(crn: String) = DegreePlanCourse.of(key, "Topics", 4.0, crn = crn)
+        val base = degreePlan()
+        val degree = base.copy(
+            terms = listOf(base.terms[0].copy(courses = listOf(pinned("11111"), pinned("33333"))), base.terms[1]),
+        )
+        val option = moves(degree, "CS 3386").single()
+        val data = userData(degree)
+        val before = data.copy(
+            plans = data.plans.map {
+                it.copy(
+                    courses = listOf(PlanCourse(key, crn = "33333"), PlanCourse(key, crn = "11111")),
+                    selectedCRNs = listOf("33333", "11111"),
+                )
+            },
+        )
+        val after = ScheduleReorderApplication.apply(
+            option, "schedule", before, catalog("11111" to "CS 3386", "33333" to "CS 3386"),
+        )!!
+        assertEquals(listOf("33333"), after.plans.single().courses.map { it.crn })
+        assertEquals(listOf("33333"), after.plans.single().selectedCRNs)
+    }
+
+    @Test fun repeatedRowsDoNotCrowdOutALaterBlocker() {
+        val base = degreePlan()
+        val repeated = (1..5).map { planned("CS 3386") }
+        val degree = base.copy(terms = listOf(base.terms[0].copy(courses = repeated + planned("CS 3387")), base.terms[1]))
+        val moved = moves(degree, "CS 3386", "CS 3387").map { it.movedAway.single().description }
+        assertEquals(listOf("CS 3386", "CS 3387"), moved)
+    }
+
     @Test fun aNewSemesterIsFlagged() {
         val plan = degreePlan().copy(terms = listOf(DegreePlanTerm(season = PlanSeason.FALL, year = 2026, courses = listOf(planned("CS 3386")))))
         val origin = plan.terms[0]
@@ -1842,7 +1923,7 @@ class ScheduleReorderBridgeTests {
     }
 
     @Test fun titlesThatAreNotMovesStillReadSensibly() {
-        val option = ScheduleReorderOption("x", "Something else", emptyList(), false, emptyList(), emptyList()) { it }
+        val option = ScheduleReorderOption("x", "Something else", emptyList(), false, emptyList(), emptyList(), apply = { it })
         assertEquals("Updated your degree plan", option.appliedText)
         assertEquals("", option.scheduleEffect)
     }
