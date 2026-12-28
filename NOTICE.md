@@ -1,9 +1,11 @@
 # Notice
 
-**Term Organize** — an unofficial iPhone, iPad and Mac app for searching Northeastern
+**Term Organize for Android** is an unofficial Android app for searching Northeastern
 University courses, building class schedules, planning degrees, and getting seat alerts.
+It is a modified version of the iPhone, iPad and Mac app Term Organize.
 
-Copyright (C) 2026 Term Organize contributors. Source code:
+Copyright (C) 2026 Term Organize contributors. Source code for this Android version:
+<https://github.com/AlexmChadwick/term-organize-android>. The Apple apps it was ported from:
 <https://github.com/AlexmChadwick/Northeastern-Term-Organize>.
 
 This program is free software: you can redistribute it and/or modify it under the terms
@@ -13,29 +15,29 @@ version 3 (SPDX: `AGPL-3.0-only`).
 This program is distributed in the hope that it will be useful, but **WITHOUT ANY
 WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. The full
-license text is in [`LICENSE`](LICENSE); the same text ships inside the app and can be read
-under **Settings › Acknowledgements & Licenses**.
+license text is in [`LICENSE`](LICENSE). The same text ships inside the app as
+`assets/legal/LICENSE.txt`, and **Settings** shows the beginning of it.
 
-If you distribute this app (for example through TestFlight or the App Store) you must make
-its complete corresponding source code available to recipients under the same license
-(AGPL-3.0 §6). Before distributing, set `LegalText.sourceCodeURL`
-(`NEUClassSearch/Logic/Settings/LegalText.swift`) to where the source can be downloaded;
-the app's About and Licenses screens then show that link in their source-code offer. Note
+If you distribute this app you must make its complete corresponding source code available to
+recipients under the same license (AGPL-3.0 §6). Settings shows the source address from
+`LegalText.SOURCE_CODE_URL` (`app/src/main/java/app/termorganize/logic/rooms/Rooms.kt`). If you
+distribute a modified build, change that address to where your source can be downloaded. Note
 that app-store terms may impose restrictions that conflict with the AGPL; only the
 copyright holders (including SearchNEU's) can grant an exception for their code.
 
 ## Based on SearchNEU
 
-This app is a modified work based on **SearchNEU** — <https://github.com/sandboxnu/searchneu>
-— Copyright (C) Sandbox at Northeastern University and the SearchNEU contributors, licensed
+This app is a modified work based on **SearchNEU**, <https://github.com/sandboxnu/searchneu>,
+Copyright (C) Sandbox at Northeastern University and the SearchNEU contributors, licensed
 under the GNU Affero General Public License v3. Upstream revision consulted:
 `3ffa0f2402054ffe1115178b92bb3b99da1bdcba` (2026-09-30).
 
 The following parts were ported from SearchNEU's TypeScript sources to Swift and modified
-on 2026-10-02 to 2026-10-05. Each file carries a notice naming its upstream source files, the upstream
+on 2026-10-02 to 2026-10-05. Paths in the first column are in the Apple repository as of that
+port. Each Swift file carries a notice naming its upstream source files, the upstream
 copyright holder, the license, and the date and nature of the modification.
 
-| This project | Derived from (SearchNEU) | Modifications |
+| Apple app file | Derived from (SearchNEU) | Modifications |
 | --- | --- | --- |
 | `NEUClassSearch/Core/Banner/BannerParsers.swift` | `packages/scraper/src/generate/steps/reqs.ts` (`parsePrereqs`, `parseCoreqs`), `packages/scraper/src/generate/steps/courseNames.ts` | Ported to Swift; tolerant of unknown subjects and score-less tests; college/department parsing added |
 | `NEUClassSearch/Core/Banner/CatalogBuilder.swift` | `packages/scraper/src/generate/marshall.ts` (`arrangeCourses`) | Ported to Swift; merge logic for on-device refreshes added |
@@ -50,12 +52,13 @@ copyright holder, the license, and the date and nature of the modification.
 | `NEUClassSearch/Logic/Schedule/ScheduleGenerator.swift` | `apps/searchneu/lib/scheduler/generateSchedules.ts`, `apps/searchneu/lib/scheduler/binaryMeetingTime.ts`, `apps/searchneu/lib/scheduler/filters.ts` | Ported to Swift; odometer replaced by a depth-first search with forward checking, maximal optional-course combinations, scoring and sort options, sampling of very large search spaces |
 | `NEUClassSearch/Logic/Watchlist/WatchlistComparison.swift` | `packages/scraper/src/update/main.ts` (seat-change rules) | Reimplemented as a pure function feeding on-device notifications instead of SMS |
 
-The rest of the app (SwiftUI interface, widgets, storage, notifications, rooms, calendar
+The rest of the Apple app (SwiftUI interface, widgets, storage, notifications, rooms, calendar
 export) is original work released under the same license. Some of it was designed after
 SearchNEU's features (notably the on-device search in
-`NEUClassSearch/Services/SearchEngine.swift` — cf.
-`apps/searchneu/lib/catalog/use-catalog-search.ts` — the course page and the rooms page),
-but these are independent implementations, not translations of SearchNEU's code.
+`NEUClassSearch/Services/SearchEngine.swift`, cf.
+`apps/searchneu/lib/catalog/use-catalog-search.ts`, the course page and the rooms page),
+but these are independent implementations, not translations of SearchNEU's code. The Kotlin
+files ported from the table above are listed under [Android port](#android-port-modified-version).
 
 "SearchNEU" and "Sandbox" are names of their respective owners. This project is **not
 affiliated with, endorsed by, or sponsored by Sandbox or Northeastern University**.
@@ -63,15 +66,16 @@ affiliated with, endorsed by, or sponsored by Sandbox or Northeastern University
 ## Course data
 
 Course, section, seat and instructor information is retrieved from Northeastern
-University's public class search (<https://nubanner.neu.edu/StudentRegistrationSsb>) — the
+University's public class search (<https://nubanner.neu.edu/StudentRegistrationSsb>), the
 same source SearchNEU uses. Course titles, descriptions and other catalog content are
-© Northeastern University. The bundled snapshot
-(`NEUClassSearch/Resources/Catalog/term-202710.catalog`) was generated on 2026-10-03 with
-`Tools/build-catalog-snapshot.sh`. It includes the instructor names and work email
-addresses that Northeastern publishes in its class search. This data belongs to Northeastern
-University and is **not** covered by this project's AGPL license grant. "Northeastern
-University" and "NUpath" are used only descriptively; no Northeastern logos or other marks
-are included.
+© Northeastern University. The bundled snapshots are
+`app/src/main/assets/catalog/term-202710.json.gz` (Fall 2026, generated on 2026-10-03) and
+`app/src/main/assets/catalog/term-202730.json.gz` (Spring 2027, generated on 2026-10-20). They
+include the instructor names that Northeastern publishes in its class search. Instructor email
+addresses are kept only when the domain is exactly `northeastern.edu` or `neu.edu`; other
+addresses were removed. This data belongs to Northeastern University and is **not** covered by
+this project's AGPL license grant. "Northeastern University" and "NUpath" are used only
+descriptively; no Northeastern logos or other marks are included.
 
 SearchNEU's separate cache repository (`sandboxnu/searchneu-cache`) was **not** used or
 redistributed, because it does not carry a license.
@@ -88,37 +92,32 @@ Northeastern's degree audit planner creates with *View Plan* (header fields, “
 Courses”, semester headings and course lines, on A4 pages in Helvetica). The layout was
 reimplemented from a sample export; no code, templates or other material from the degree
 audit system are included, and the PDF library that system uses is not used here (exports
-are drawn with Apple's UIKit). Imported plans stay on the device.
-
-## Third-party software
-
-No third-party libraries or assets are used; the only third-party code is the
-SearchNEU-derived code listed above. The app uses only Apple system frameworks (such as
-SwiftUI, WidgetKit, EventKit, UserNotifications, BackgroundTasks, AppIntents, CoreSpotlight,
-CloudKit, FoundationModels, NaturalLanguage, PDFKit, UniformTypeIdentifiers and Foundation).
-Apple Intelligence (FoundationModels) runs on the device; nothing typed into the schedule
-description is sent anywhere. SF Symbols are used in the interface under Apple's terms; the
-app icon is an original vector drawing and does not use SF Symbols.
+are drawn by this project's own PDF writer). See the [README](README.md#instructor-emails-and-your-data)
+for where imported plans are stored.
 
 ## Android port (modified version)
 
-This repository also contains a modified version: a native Android app under `app/`, written
-in Kotlin with Jetpack Compose. Copyright (C) 2026 Term Organize contributors. It is the same
-AGPL-3.0-only program, modified on 2026-10-13 to run on Android. The Apple apps are not
-included in this tree; their sources remain at
-<https://github.com/AlexmChadwick/Northeastern-Term-Organize>.
+The app under `app/` is written in Kotlin with Jetpack Compose. It is the same AGPL-3.0-only
+program, modified on 2026-10-13 to run on Android. The Apple sources are not included in this
+tree.
 
-The SearchNEU-derived logic listed above was ported again, from the Swift sources to Kotlin,
-in `app/src/main/java/app/termorganize/core/banner`, `logic/schedule`, `logic/watchlist`, and
-the requisite model. The modifications are the same in nature as the Swift port (Banner 9
-session and search, requisite tables, section assembly, conflict-free schedule search, and
-seat-open alerts), adapted to Ktor, coroutines, and WorkManager.
+The SearchNEU-derived logic listed above was ported again, from the Swift sources to Kotlin.
+Paths are under `app/src/main/java/app/termorganize/`:
+
+- `core/banner/Banner.kt` and `core/banner/BannerClient.kt`
+- `core/model/Models.kt` and `core/model/Requisite.kt`
+- `logic/schedule/Schedule.kt`, `logic/schedule/ScheduleEngine.kt` and `logic/schedule/ScheduleScoring.kt`
+- `logic/watchlist/Watchlist.kt`
+- the requisite tree in `ui/Screens.kt`
+
+The modifications are the same in nature as the Swift port (Banner 9 session and search,
+requisite tables, section assembly, conflict-free schedule search, and seat-open alerts),
+adapted to Ktor, coroutines, and WorkManager.
 
 Android-only changes:
 
-- The bundled catalog is gzip-compressed JSON (`app/src/main/assets/catalog/term-202710.json.gz`),
-  not an LZFSE `.catalog` file. The Android Gradle Plugin may store it in the APK without the
-  `.gz` suffix; the loader accepts either.
+- The bundled catalogs are gzip-compressed JSON, not LZFSE `.catalog` files. The Android Gradle
+  Plugin may store them in the APK without the `.gz` suffix; the loader accepts either.
 - Degree-plan PDFs are written and read by a small PDF 1.4 implementation in
   `logic/degree/DegreePlanPdf.kt` (Helvetica, the same line layout). UIKit and PDFKit are not used.
 - Schedule descriptions are parsed on device by `logic/nl/PreferencesParser.kt`. Nothing in that
@@ -126,23 +125,31 @@ Android-only changes:
 - Persistence is a Room JSON document plus export and import. CloudKit is not used.
 - Home-screen widgets use Glance. Background seat checks use WorkManager.
 
-The Android app links to AndroidX (Compose, Room, WorkManager, Glance, Navigation, DataStore,
-and AppSearch), Ktor Client with the OkHttp engine, kotlinx.serialization, and
-kotlinx.coroutines. Those libraries keep their own licenses (Apache-2.0). They are not part of
-the AGPL grant and are not derived from SearchNEU. Settings shows each notice under **Open
-source licenses**, with a link to the Apache License 2.0.
+Settings offers the corresponding source at <https://github.com/AlexmChadwick/term-organize-android>
+(`LegalText.SOURCE_CODE_URL`) and credits SearchNEU's source at
+<https://github.com/sandboxnu/searchneu>.
+
+## Third-party software
+
+The release build includes these libraries, some of them brought in by others. They keep their
+own licenses, are not part of the AGPL grant, and are not derived from SearchNEU.
 
 | Component | Copyright | License |
 | --- | --- | --- |
 | AndroidX (Compose, Activity, Lifecycle, Navigation, Room, WorkManager, Glance, DataStore, AppSearch, Core) | The Android Open Source Project | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| Kotlin, kotlinx.coroutines, kotlinx.serialization | JetBrains s.r.o. and the Kotlin project | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| Kotlin, kotlinx.coroutines, kotlinx.serialization, kotlinx-io | JetBrains s.r.o. and the Kotlin project | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | Ktor | JetBrains s.r.o. | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| OkHttp | Square, Inc. | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| OkHttp, Okio | Square, Inc. | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| Guava ListenableFuture, AutoService annotations | Google LLC and the project authors | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| JSpecify | The JSpecify Authors | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| Protocol Buffers (inside AppSearch, DataStore, and Glance) | Google Inc. | [BSD-3-Clause](https://opensource.org/license/bsd-3-clause) |
+| SLF4J API | QOS.ch Sarl | [MIT](https://opensource.org/license/mit) |
+| Public Suffix List (inside OkHttp) | The Public Suffix List contributors | [MPL-2.0](https://mozilla.org/MPL/2.0/) |
 
-Settings also offers the corresponding source, as AGPL-3.0 section 13 requires, at
-<https://github.com/AlexmChadwick/Northeastern-Term-Organize> (`LegalText.SOURCE_CODE_URL`).
-SearchNEU’s source is credited there as well:
-<https://github.com/sandboxnu/searchneu>.
+The MIT and BSD license texts and the Public Suffix List notice ship in the app as
+[`assets/legal/THIRD_PARTY_NOTICES.txt`](app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt).
+Settings shows them under **Open source licenses**, with a link for each component. Libraries
+used only to build or test the app are not listed. SF Symbols and Apple frameworks are not used.
 
 Northeastern course and catalog text remains © Northeastern University and is not covered by
 the AGPL grant. The app is unofficial and is not affiliated with Northeastern University or

@@ -2177,8 +2177,10 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
     val prefs = user.preferences
     val context = LocalContext.current
     var license by remember { mutableStateOf("") }
+    var thirdPartyNotices by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         license = runCatching { context.assets.open("legal/LICENSE.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
+        thirdPartyNotices = runCatching { context.assets.open("legal/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
@@ -2209,7 +2211,7 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
         )
         Text("Source code", style = MaterialTheme.typography.titleSmall)
         Text(
-            "This Android app is a modified version of Term Organize. Under AGPL-3.0 section 13, the corresponding source is offered at ${LegalText.SOURCE_CODE_URL}. SearchNEU, by Sandbox, is at ${LegalText.SEARCHNEU_URL}.",
+            "This Android app is a modified version of Term Organize. Under AGPL-3.0, the corresponding source is offered at ${LegalText.SOURCE_CODE_URL}. SearchNEU, by Sandbox, is at ${LegalText.SEARCHNEU_URL}.",
             style = MaterialTheme.typography.bodyMedium,
         )
         TextButton(
@@ -2235,6 +2237,9 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(notice.license) }
             }
+        }
+        if (thirdPartyNotices.isNotBlank()) {
+            Text(thirdPartyNotices.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text("Version ${app.termorganize.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

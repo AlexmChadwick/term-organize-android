@@ -217,7 +217,7 @@ object SettingsFormat {
 
 object LegalText {
     const val LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.html"
-    const val SOURCE_CODE_URL = "https://github.com/AlexmChadwick/Northeastern-Term-Organize"
+    const val SOURCE_CODE_URL = "https://github.com/AlexmChadwick/term-organize-android"
     const val SEARCHNEU_URL = "https://github.com/sandboxnu/searchneu"
     const val PLATFORM_NAME = "Android"
     val SEARCH_NEU_SUMMARY =
@@ -227,8 +227,13 @@ object LegalText {
 
     val OSS_NOTICES = listOf(
         OssNotice("AndroidX (Compose, Activity, Lifecycle, Navigation, Room, WorkManager, Glance, DataStore, AppSearch, Core)", "The Android Open Source Project", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
-        OssNotice("Kotlin, kotlinx.coroutines, and kotlinx.serialization", "JetBrains s.r.o. and the Kotlin project", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
+        OssNotice("Kotlin, kotlinx.coroutines, kotlinx.serialization, and kotlinx-io", "JetBrains s.r.o. and the Kotlin project", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
         OssNotice("Ktor", "JetBrains s.r.o.", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
-        OssNotice("OkHttp", "Square, Inc.", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
+        OssNotice("OkHttp and Okio", "Square, Inc.", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
+        OssNotice("Guava ListenableFuture and AutoService annotations", "Google LLC and the project authors", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
+        OssNotice("JSpecify", "The JSpecify Authors", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
+        OssNotice("Protocol Buffers (in AppSearch, DataStore, and Glance)", "Google Inc.", "BSD 3-Clause License", "https://opensource.org/license/bsd-3-clause"),
+        OssNotice("SLF4J API", "QOS.ch Sarl", "MIT License", "https://opensource.org/license/mit"),
+        OssNotice("Public Suffix List (in OkHttp)", "The Public Suffix List contributors", "Mozilla Public License 2.0", "https://mozilla.org/MPL/2.0/"),
     )
 }
