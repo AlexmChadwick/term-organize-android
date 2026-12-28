@@ -399,7 +399,6 @@ class SchedulePreferencesFilterTests {
         val courses = listOf(a, b)
         val diagnostics = generate(courses, prefs).diagnostics
         assertEquals(ConflictReason.TRAVEL_TIME, diagnostics.conflictingPairs.single().reason)
-        assertTrue(diagnostics.suggestions.single().contains("walking time"))
         val reason = ScheduleNoResultsText.reasons(diagnostics, "Fall").single()
         assertEquals("Not enough walking time between A 1 and B 1", reason.title)
         assertTrue(reason.detail.orEmpty().contains("under 15 minutes"))
@@ -412,7 +411,6 @@ class SchedulePreferencesFilterTests {
         }
         val onlyOverlap = generate(listOf(a, b.copy(excludedCRNs = setOf("B2"))), prefs).diagnostics
         assertEquals(ConflictReason.OVERLAP, onlyOverlap.conflictingPairs.single().reason)
-        assertTrue(onlyOverlap.suggestions.single().contains("overlap"))
     }
 
     @Test fun aDailyLimitDoesNotImplyATimeConflict() {
@@ -424,7 +422,6 @@ class SchedulePreferencesFilterTests {
         val result = generate(courses, prefs)
         assertEquals(0, result.totalFound)
         assertTrue(result.diagnostics.conflictingPairs.isEmpty())
-        assertTrue(result.diagnostics.suggestions.none { "overlap" in it })
         val analysis = ScheduleGenerator.analyzeEmptyResult(courses, ScheduleFilters(), prefs, result.diagnostics)
         assertEquals(
             listOf("1 schedule without A 1", "1 schedule without B 1"),

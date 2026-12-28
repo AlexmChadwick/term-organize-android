@@ -487,7 +487,6 @@ class CrnPinTests {
         assertTrue(result.schedules.none { other in it.crns })
         val reasons = ScheduleNoResultsText.reasons(result.diagnostics, "Fall 2026")
         assertEquals(listOf("CRN $pin is unavailable"), reasons.map { it.title })
-        assertTrue(result.diagnostics.suggestions.contains("CRN $pin is unavailable"))
     }
 
     @Test fun aSavedPlanWithoutACrnStillLoads() {

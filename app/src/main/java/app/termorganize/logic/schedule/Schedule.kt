@@ -526,7 +526,6 @@ data class ScheduleDiagnostics(
     val courses: List<CourseReport> = emptyList(),
     val conflictingPairs: List<ConflictPair> = emptyList(),
     val countProblem: CountProblem? = null,
-    val suggestions: List<String> = emptyList(),
     val filters: ScheduleFilters = ScheduleFilters(),
     val preferences: SchedulePreferences = SchedulePreferences(),
 ) {
@@ -755,23 +754,6 @@ object ScheduleGenerator {
         preferences: SchedulePreferences = SchedulePreferences(),
         includeCourseRelaxations: Boolean = true,
     ): List<ScheduleSuggestion> = ScheduleEngine.suggestRelaxations(courses, filters, preferences.normalized(), includeCourseRelaxations)
-
-    fun suggestions(courses: List<ScheduleCourseInput>, kept: List<List<CourseSection>>, filters: ScheduleFilters, prefs: SchedulePreferences): List<String> {
-        val out = mutableListOf<String>()
-        courses.forEachIndexed { i, course ->
-            if (course.isRequired && kept.getOrNull(i)?.isEmpty() == true) {
-                val pin = course.unavailableCRN
-                out += if (pin == null) "${course.key.description} has no section that fits the current constraints."
-                else "CRN $pin is unavailable"
-            }
-        }
-        if (filters.earliestStart != null) out += "Try an earlier start than ${TimeOfDay.label(filters.earliestStart)}."
-        if (filters.latestEnd != null) out += "Try a later finish than ${TimeOfDay.label(filters.latestEnd)}."
-        if (!filters.freeDays.isEmpty) out += "Allow classes on ${filters.freeDays.shortLabel}."
-        if (filters.hideFullSections || filters.minSeats > 0 || prefs.seats == SeatPolicy.OPEN_ONLY) out += "Include full sections or a waitlist."
-        if (prefs.activeBlockedTimes.isNotEmpty()) out += "Shorten or turn off a blocked time."
-        return out.distinct()
-    }
 }
 
 object SchedulePreferenceRules {

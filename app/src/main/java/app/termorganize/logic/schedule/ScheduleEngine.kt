@@ -136,19 +136,17 @@ internal object ScheduleEngine {
         val target = filters.courseCount?.takeIf { it > 0 }
         val credit = preferences.creditTarget
         if (required.any { kept[it].isEmpty() }) {
-            return ScheduleGenerationResult(diagnostics = diagnostics.copy(suggestions = ScheduleGenerator.suggestions(courses, kept, filters, preferences)))
+            return ScheduleGenerationResult(diagnostics = diagnostics)
         }
         if (target != null) {
             if (required.size > target) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.TooManyRequired(required.size, target),
-                    suggestions = listOf("More required courses (${required.size}) than the $target you asked for."),
                 ))
             }
             if (required.size + optional.size < target) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.TooFewCourses(required.size + optional.size, target),
-                    suggestions = listOf("Only ${required.size + optional.size} courses can be scheduled, and you asked for $target."),
                 ))
             }
         }
@@ -157,14 +155,12 @@ internal object ScheduleEngine {
             if (requiredCredits > credit.upper) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.CreditsOverTarget(requiredCredits, credit.upper),
-                    suggestions = listOf("Required courses are already $requiredCredits credits, above the ${credit.upper} credit limit."),
                 ))
             }
             val available = required.sumOf { courses[it].maxCredits } + optional.sumOf { courses[it].maxCredits }
             if (available < credit.lower) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.CreditsUnderTarget(available, credit.lower),
-                    suggestions = listOf("These courses add up to $available credits, short of the ${credit.lower} you asked for."),
                 ))
             }
         }
@@ -248,14 +244,7 @@ internal object ScheduleEngine {
         }
         if (totalFound == 0) {
             val pairs = if (exhaustive) conflictingPairs(search, slots, courses) else emptyList()
-            val suggestions = ScheduleGenerator.suggestions(courses, kept, filters, preferences).toMutableList()
-            if (pairs.any { it.reason == ConflictReason.TRAVEL_TIME }) {
-                suggestions += "Lower the required walking time or make a course optional."
-            }
-            if (pairs.any { it.reason == ConflictReason.OVERLAP }) {
-                suggestions += "Two required courses overlap in every combination. Move one to another semester if your degree plan allows it."
-            }
-            diagnostics = diagnostics.copy(conflictingPairs = pairs, suggestions = suggestions)
+            diagnostics = diagnostics.copy(conflictingPairs = pairs)
             return ScheduleGenerationResult(totalFound = 0, isExhaustive = exhaustive, diagnostics = diagnostics)
         }
         val schedules = ArrayList<GeneratedSchedule>(collector.count)
