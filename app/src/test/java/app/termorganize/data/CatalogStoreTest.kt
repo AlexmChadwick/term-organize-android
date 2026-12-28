@@ -3,20 +3,29 @@
 
 package app.termorganize.data
 
+import app.termorganize.core.model.AppJson
+import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.io.IOException
 
 class CatalogStoreTest {
     @get:Rule val folder = TemporaryFolder()
     private val term = Term("202710", "Fall 2026 Semester")
-    private val snapshot = TermCatalog(term = term, sectionsUpdatedAt = 1.0)
+    private val snapshot = TermCatalog(
+        term = term, sectionsUpdatedAt = 1.0,
+        courses = listOf(Course("CS", "3000", "Algorithms and Data")),
+        sections = listOf(CourseSection("1", "CS", "3000")),
+    )
 
     @Test fun corruptDownloadFallsBackAndCanBeReplaced() {
         val store = CatalogStore(folder.root) { snapshot }
@@ -29,6 +38,32 @@ class CatalogStoreTest {
         store.save(fresh)
         assertEquals(fresh, store.load(term.code))
         assertEquals(listOf(file.name), folder.root.list()!!.toList())
+    }
+
+    @Test fun incompleteDownloadDoesNotOutrankTheBundledSnapshot() {
+        val store = CatalogStore(folder.root) { snapshot }
+        val section = snapshot.sections.single()
+        val file = File(folder.root, CatalogStore.fileName(term.code))
+        val incomplete = listOf(
+            snapshot.copy(courses = emptyList()),
+            snapshot.copy(sections = emptyList()),
+            snapshot.copy(sections = listOf(section.copy(crn = ""))),
+            snapshot.copy(sections = listOf(section, section)),
+            snapshot.copy(sections = listOf(section.copy(number = "4050"))),
+        ).map { AppJson.catalog.encodeToString(TermCatalog.serializer(), it.copy(sectionsUpdatedAt = 9.0)) }
+        for (text in incomplete + """{"term":{"code":"202710","bannerDescription":"Fall"},"sectionsUpdatedAt":9.0}""") {
+            file.writeText(text)
+            assertEquals(snapshot, store.load(term.code))
+        }
+    }
+
+    @Test fun failedReplacementKeepsTheOldFile() {
+        val target = File(folder.root, "saved.json").apply { File(this, "in-the-way").mkdirs() }
+        assertTrue(runCatching { replaceFile(target, "new") }.exceptionOrNull() is IOException)
+        assertEquals(listOf(target.name), folder.root.list()!!.toList())
+        val old = folder.newFile("old.json").apply { writeText("old") }
+        assertTrue(runCatching { replaceFile(File(old, "child.json"), "new") }.exceptionOrNull() is IOException)
+        assertEquals("old", old.readText())
     }
 
     @Test fun wrongTermAndBrokenBundleCannotMasqueradeAsRequestedTerm() {

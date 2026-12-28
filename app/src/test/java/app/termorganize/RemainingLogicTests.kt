@@ -976,6 +976,7 @@ class CatalogCacheTests {
             term = Term("202710", "Fall 2026 Semester"),
             sectionsUpdatedAt = 1.0,
             courses = listOf(Course("CS", "3000", "Old title", detailsLoaded = true)),
+            sections = listOf(CourseSection("1", "CS", "3000")),
         )
         val newer = older.copy(sectionsUpdatedAt = 9.0, courses = listOf(Course("CS", "3000", "New title", detailsLoaded = true)))
         val store = CatalogStore(directory) { code -> if (code == "202710") older else null }

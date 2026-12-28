@@ -9,8 +9,6 @@ import app.termorganize.core.model.TermCatalog
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
 import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 
 /**
  * Catalogs downloaded from Banner, plus the last term list. A bundled snapshot is used when it
@@ -25,7 +23,7 @@ class CatalogStore(
 ) {
     fun load(code: String): TermCatalog? {
         val downloaded = readCache(File(directory, fileName(code))) {
-            AppJson.catalog.decodeFromString(TermCatalog.serializer(), it).takeIf { catalog -> catalog.term.code == code }
+            AppJson.catalog.decodeFromString(TermCatalog.serializer(), it).takeIf { catalog -> catalog.term.code == code && isUsable(catalog) }
         }
         val snapshot = snapshot(code)
         return listOfNotNull(downloaded, snapshot)
@@ -59,16 +57,7 @@ class CatalogStore(
     }.orEmpty()
 
     @Synchronized
-    private fun writeCache(file: File, text: String) {
-        directory.mkdirs()
-        val temp = File.createTempFile("catalog-", ".tmp", directory)
-        try {
-            temp.writeText(text)
-            Files.move(temp.toPath(), file.toPath(), ATOMIC_MOVE)
-        } finally {
-            temp.delete()
-        }
-    }
+    private fun writeCache(file: File, text: String) = replaceFile(file, text)
 
     @Synchronized
     private fun <T> readCache(file: File, decode: (String) -> T?): T? {
@@ -85,6 +74,18 @@ class CatalogStore(
         }
         if (value == null) file.delete()
         return value
+    }
+
+    /**
+     * Lists missing from the file decode as empty, so a matching term alone does not make a download
+     * complete. An unusable download must not outrank the bundled snapshot by its timestamp.
+     */
+    private fun isUsable(catalog: TermCatalog): Boolean {
+        if (catalog.courses.isEmpty() || catalog.sections.isEmpty()) return false
+        val courses = catalog.courses.mapTo(HashSet()) { it.key }
+        val crns = HashSet<String>()
+        return courses.none { it.subject.isBlank() || it.number.isBlank() } &&
+            catalog.sections.all { it.crn.isNotBlank() && it.courseKey in courses && crns.add(it.crn) }
     }
 
     private fun freshness(catalog: TermCatalog): Pair<Double, Int> =
