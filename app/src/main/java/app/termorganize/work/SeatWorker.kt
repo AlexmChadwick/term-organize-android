@@ -3,27 +3,19 @@
 
 package app.termorganize.work
 
-import android.Manifest
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import app.termorganize.R
 import app.termorganize.TermOrganizeApp
 import app.termorganize.core.banner.BannerProvider
 import app.termorganize.core.banner.appBannerProvider
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
 import app.termorganize.logic.degree.WatchItem
-import app.termorganize.logic.degree.UserJson
-import app.termorganize.logic.watchlist.WatchlistAlert
 import app.termorganize.logic.watchlist.WatchlistComparison
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
@@ -47,6 +39,34 @@ internal suspend fun fetchWatchedCourses(
     return live
 }
 
+/**
+ * One background check. While Android would hide alerts it leaves every baseline alone, as the Swift app
+ * does, so a seat that opens in the meantime still alerts once notifications are back on.
+ */
+internal suspend fun checkWatchedSeats(app: TermOrganizeApp, banner: BannerProvider): ListenableWorker.Result {
+    val stored = app.users.load()
+    val data = stored.data
+    if (!data.preferences.backgroundRefreshEnabled || data.watchlist.isEmpty()) return ListenableWorker.Result.success()
+    if (!SeatAlerts.canPost(app)) return ListenableWorker.Result.success()
+    val client = banner.create()
+    val live = try {
+        fetchWatchedCourses(data.watchlist) { term, key -> client.refreshCourse(term, key, emptyList()) }
+    } finally {
+        client.close()
+    }
+    if (live.isEmpty()) return ListenableWorker.Result.retry()
+    // Notifications can be turned off during the requests.
+    if (!SeatAlerts.canPost(app)) return ListenableWorker.Result.success()
+    val outcome = WatchlistComparison.compare(data.watchlist, live, System.currentTimeMillis(), partialTerms = true)
+    // Do not restore a removed watch or overwrite edits made during the network requests.
+    if (!app.users.replaceIfUnchanged(stored, data.copy(watchlist = outcome.items))) return ListenableWorker.Result.retry()
+    for (alert in outcome.alerts) {
+        val item = data.watchlist.first { it.termCode == alert.termCode && it.crn == alert.crn }
+        app.users.whileWatching(item) { SeatAlerts.post(app, alert) }
+    }
+    return ListenableWorker.Result.success()
+}
+
 class SeatCheckWorker internal constructor(
     context: Context,
     params: WorkerParameters,
@@ -54,42 +74,7 @@ class SeatCheckWorker internal constructor(
 ) : CoroutineWorker(context, params) {
     constructor(context: Context, params: WorkerParameters) : this(context, params, appBannerProvider())
 
-    override suspend fun doWork(): Result {
-        val dao = (applicationContext as TermOrganizeApp).database.userDao()
-        val stored = dao.get() ?: return Result.success()
-        val data = UserJson.decode(stored.json)
-        if (!data.preferences.backgroundRefreshEnabled || data.watchlist.isEmpty()) return Result.success()
-        val client = banner.create()
-        val live = try {
-            fetchWatchedCourses(data.watchlist) { term, key -> client.refreshCourse(term, key, emptyList()) }
-        } finally {
-            client.close()
-        }
-        if (live.isEmpty()) return Result.retry()
-        val outcome = WatchlistComparison.compare(data.watchlist, live, System.currentTimeMillis(), partialTerms = true)
-        val updated = UserJson.encode(data.copy(watchlist = outcome.items))
-        // Do not restore a removed watch or overwrite edits made during the network requests.
-        if (dao.replaceIfUnchanged(stored.json, updated) == 0) return Result.retry()
-        outcome.alerts.forEach { notify(it) }
-        return Result.success()
-    }
-
-    private fun notify(alert: WatchlistAlert) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            applicationContext.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
-        val manager = applicationContext.getSystemService(NotificationManager::class.java)
-        val channelId = "seat-alerts"
-        manager.createNotificationChannel(NotificationChannel(channelId, "Seat alerts", NotificationManager.IMPORTANCE_DEFAULT))
-        val notification = NotificationCompat.Builder(applicationContext, channelId)
-            .setSmallIcon(R.drawable.ic_stat_schedule)
-            .setContentTitle(alert.title)
-            .setContentText(alert.body)
-            .setSubText(alert.termCode)
-            .setAutoCancel(true)
-            .build()
-        manager.notify(alert.identifier, 0, notification)
-    }
+    override suspend fun doWork(): Result = checkWatchedSeats(applicationContext as TermOrganizeApp, banner)
 
     companion object {
         fun schedule(context: Context) {

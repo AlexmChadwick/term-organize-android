@@ -17,7 +17,6 @@ import android.provider.CalendarContract
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.room.withTransaction
 import app.termorganize.TermOrganizeApp
 import app.termorganize.core.banner.BannerProvider
 import app.termorganize.core.banner.appBannerProvider
@@ -38,7 +37,6 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.TermMenu
 import app.termorganize.data.CatalogStore
-import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.CatalogProgram
 import app.termorganize.logic.degree.CatalogYear
@@ -70,7 +68,6 @@ import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.degree.WatchItem
 import app.termorganize.logic.watchlist.newWatchItem
-import app.termorganize.logic.watchlist.withNewerChecks
 import app.termorganize.logic.nl.PreferencesParser
 import app.termorganize.logic.offering.AttributeFetching
 import app.termorganize.logic.offering.CourseAttributeRepository
@@ -107,7 +104,9 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -125,8 +124,12 @@ class AppModel internal constructor(
     constructor(app: Application) : this(app, appBannerProvider())
 
     private val bundledCache = HashMap<String, TermCatalog>()
-    private val database = (app as TermOrganizeApp).database
-    private val dao = database.userDao()
+    private val users = (app as TermOrganizeApp).users
+    private val commits = Mutex()
+    private var pendingEdits = 0
+
+    /** The stored version that [_user] is built on. */
+    private var basis = -1L
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
@@ -143,6 +146,7 @@ class AppModel internal constructor(
     private val courseInfoLock = Mutex()
     private val courseDetailsWrites = Mutex()
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
+    internal var beforeSeatRefreshSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
     private val courseInfos by lazy {
         CourseInfoStore(
@@ -170,18 +174,9 @@ class AppModel internal constructor(
     init {
         viewModelScope.launch {
             try {
-                val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
-                if (stored != null) _user.value = stored
-                viewModelScope.launch(Dispatchers.IO) {
-                    dao.observe().collect { row ->
-                        if (row == null || _user.value.watchlist.isEmpty()) return@collect
-                        val checks = UserJson.decode(row.json).watchlist
-                        withContext(Dispatchers.Main) {
-                            val current = _user.value
-                            _user.value = current.copy(watchlist = current.watchlist.withNewerChecks(checks))
-                        }
-                    }
-                }
+                users.load()
+                adoptStored()
+                viewModelScope.launch { users.document.collect { adoptStored() } }
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -196,11 +191,7 @@ class AppModel internal constructor(
     }
 
     private fun adopt(catalog: TermCatalog) {
-        val clamped = CreditSync.clampSaved(_user.value, catalog)
-        if (clamped !== _user.value) {
-            _user.value = clamped
-            saveUser(clamped)
-        }
+        if (CreditSync.clampSaved(_user.value, catalog) !== _user.value) update { CreditSync.clampSaved(it, catalog) }
         _index.value = CatalogIndex.build(catalog)
         _status.value = ""
         _syncLabel.value = ""
@@ -413,22 +404,39 @@ class AppModel internal constructor(
     private fun currentTermCode(): String =
         _index.value?.term?.code ?: catalogs.defaultTermCode() ?: CatalogStore.bundledTermCodes.max()
 
+    /**
+     * Shows the edit at once, then saves it in order. [block] may run a second time on the latest
+     * document when another activity or the seat worker saved first. Call on the main thread.
+     */
     fun update(block: (UserData) -> UserData) {
         val next = block(_user.value)
         _user.value = next
-        saveUser(next)
-    }
-
-    private fun saveUser(next: UserData) {
+        pendingEdits++
         viewModelScope.launch {
-            database.withTransaction {
-                val saved = if (next.watchlist.isEmpty()) null else dao.get()
-                val merged = if (saved == null) next else next.copy(
-                    watchlist = next.watchlist.withNewerChecks(UserJson.decode(saved.json).watchlist),
-                )
-                dao.upsert(UserRow(json = UserJson.encode(merged)))
+            withContext(NonCancellable) {
+                try {
+                    commits.withLock {
+                        val expected = basis
+                        val saved = users.edit(expected, next, block)
+                        // Later queued edits were built on this result only if nobody else saved first.
+                        if (saved.version == expected + 1) basis = saved.version
+                    }
+                } catch (error: Exception) {
+                    _error.value = "Couldn't save your changes. ${error.message.orEmpty()}".trim()
+                } finally {
+                    pendingEdits--
+                    adoptStored()
+                }
             }
         }
+    }
+
+    /** Takes the latest stored document unless a local edit is still on its way there. */
+    private fun adoptStored() {
+        if (pendingEdits > 0) return
+        val stored = users.document.value ?: return
+        basis = stored.version
+        _user.value = stored.data
     }
 
     fun search(text: String, filters: SearchFilters = SearchFilters()) =
@@ -966,31 +974,45 @@ class AppModel internal constructor(
         }
     }
 
-    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>) -> Unit) {
-        val term = _index.value?.term?.code ?: return
+    /** [onDone] always runs. It gets null when the refresh failed or its term is no longer open. */
+    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>?) -> Unit) {
+        val term = _index.value?.term?.code ?: return onDone(null)
         val previous = sections(key)
         viewModelScope.launch {
-            val fresh = runCatching {
-                withContext(Dispatchers.IO) {
-                    banner.create().let { client ->
-                        try {
-                            val sections = client.refreshCourse(term, key, previous)
-                            CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
-                        } finally {
-                            client.close()
-                        }
+            var applied: List<CourseSection>? = null
+            try {
+                val fresh = withContext(Dispatchers.IO) {
+                    val client = banner.create()
+                    try {
+                        val sections = client.refreshCourse(term, key, previous)
+                        CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
+                    } finally {
+                        client.close()
                     }
                 }
+                if (courseDetailsWrites.withLock { saveRefreshedCourse(term, key, fresh) }) applied = fresh
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Couldn’t refresh seats"
+            } finally {
+                onDone(applied)
             }
-            fresh.onSuccess { sections ->
-                val applied = courseDetailsWrites.withLock {
-                    val next = _index.value?.replacingCourse(key, null, sections)?.catalog ?: return@withLock false
-                    withContext(Dispatchers.IO) { catalogs.save(next) }
-                    adopt(next)
-                    true
-                }
-                if (applied) onDone(sections)
-            }.onFailure { _error.value = it.message ?: "Couldn’t refresh seats" }
+        }
+    }
+
+    /** Applies seats only to the term they were requested for, even if the student switches terms during the save. */
+    private suspend fun saveRefreshedCourse(term: String, key: CourseKey, sections: List<CourseSection>): Boolean {
+        while (true) {
+            val current = _index.value?.takeIf { it.term.code == term } ?: return false
+            val next = current.replacingCourse(key, null, sections).catalog
+            beforeSeatRefreshSave?.invoke()
+            withContext(Dispatchers.IO) { catalogs.save(next) }
+            if (_index.value === current) {
+                adopt(next)
+                return true
+            }
+            // The index changed during the save. Reapply if this term was reloaded, otherwise stop.
         }
     }
 
@@ -1001,8 +1023,7 @@ class AppModel internal constructor(
             val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }?.decodeToString() ?: return@launch
             val decoded = runCatching { UserJson.decode(text) }.getOrNull() ?: return@launch
             withContext(Dispatchers.Main) {
-                _user.value = decoded
-                dao.upsert(UserRow(json = UserJson.encode(decoded)))
+                update { decoded }
                 publishWidget()
             }
         }

@@ -36,8 +36,12 @@ data class WatchlistAlert(
                 "$spots open in $sectionName (CRN $crn). Join soon!"
             }
         }
-    val identifier: String get() = "watch-${kind.name.lowercase()}-${termCode}-$crn"
+    val identifier: String get() = identifier(kind, termCode, crn)
     val url: String get() = "termorganize://section/$termCode/$crn"
+
+    companion object {
+        fun identifier(kind: Kind, termCode: String, crn: String) = "watch-${kind.name.lowercase()}-$termCode-$crn"
+    }
 }
 
 /** A new watch, seeded with open seats so a queued section alerts only once seats truly open. */
@@ -56,24 +60,6 @@ fun newWatchItem(
     seatCapacity = section.seatCapacity,
     notifyOnWaitlist = true,
 )
-
-/** Merge only newer checks for watches that still exist and have not been recreated. */
-internal fun List<WatchItem>.withNewerChecks(saved: List<WatchItem>): List<WatchItem> {
-    val byId = saved.associateBy { it.id }
-    return map { item ->
-        val check = byId[item.id]
-        if (check == null || check.addedAt != item.addedAt || check.courseKey != item.courseKey ||
-            (check.lastCheckedAt ?: Long.MIN_VALUE) <= (item.lastCheckedAt ?: Long.MIN_VALUE)
-        ) item else item.copy(
-            lastSeatsRemaining = check.lastSeatsRemaining,
-            lastWaitlistRemaining = check.lastWaitlistRemaining,
-            seatCapacity = check.seatCapacity,
-            lastCheckedAt = check.lastCheckedAt,
-            lastNotifiedAt = check.lastNotifiedAt,
-            isMissing = check.isMissing,
-        )
-    }
-}
 
 object WatchlistComparison {
     data class Outcome(
