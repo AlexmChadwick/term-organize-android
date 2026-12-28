@@ -339,7 +339,7 @@ class AppModel internal constructor(
         val snapshot = _courseInfo.value
         val lookup = snapshot.lookup()
         val term = if (completed) -1 else termIndex
-        return DegreePlanAnalysis.prerequisiteStatus(key, term, plan, catalog, lookup, snapshot.equivalences)
+        return DegreePlanAnalysis.prerequisiteStatus(key, term, plan, catalog, lookup, snapshot.equivalences, snapshot::offeredForZero)
     }
 
     fun offeringLine(key: CourseKey?, season: PlanSeason?): String? {
@@ -356,12 +356,16 @@ class AppModel internal constructor(
         if (blocking.isEmpty()) return emptyList()
         return DegreePlanReordering.suggestions(
             plan, term.id, blocking, history, ::prerequisitesOf, plan.declaredEquivalences,
+            offeredForZero = ::offeredForZero,
         )
     }
 
     fun applyMove(planId: String, suggestion: DegreePlanReordering.Suggestion) {
         updateDegree(planId) { DegreePlanReordering.apply(suggestion, it) }
     }
+
+    private fun offeredForZero(key: CourseKey): Boolean =
+        _index.value?.course(key)?.isOfferedForZeroCredit == true || _courseInfo.value.offeredForZero(key)
 
     private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup {
         val course = _index.value?.course(key)
@@ -516,6 +520,7 @@ class AppModel internal constructor(
         if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
         val suggestions = DegreePlanReordering.suggestions(
             degree, origin.id, blocking, _offering.value, ::prerequisitesOf, degree.declaredEquivalences,
+            offeredForZero = ::offeredForZero,
         )
         return suggestions.map { ScheduleReorderSuggestions.option(it, origin) }
     }
@@ -623,6 +628,7 @@ class AppModel internal constructor(
                 source,
                 _user.value.plans,
                 { code -> if (code == _index.value?.term?.code) _index.value else null },
+                offeredForZero = ::offeredForZero,
             ).copy(isPrimary = _user.value.degreePlans.isEmpty())
         } else DegreePlan(name = "Degree Plan", isPrimary = _user.value.degreePlans.isEmpty())
         update { it.copy(degreePlans = it.degreePlans + plan) }
@@ -1068,4 +1074,6 @@ data class CourseInfoSnapshot(
         val info = infos[key]
         if (info == null) RequisiteAnswer.Unknown else RequisiteAnswer.Known(info.prerequisites)
     }
+
+    fun offeredForZero(key: CourseKey): Boolean = infos[key]?.isOfferedForZeroCredit == true
 }

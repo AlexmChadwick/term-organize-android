@@ -125,6 +125,7 @@ import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
+import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.EquivalenceSuggester
 import app.termorganize.core.model.PrerequisiteListing
@@ -1478,7 +1479,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     val plan = user.degreePlans.firstOrNull { it.id == selected }
     var code by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
-    var credits by remember { mutableStateOf("4") }
+    var credits by remember { mutableStateOf<String?>(null) }
     var programQuery by remember { mutableStateOf("") }
     var equivA by remember { mutableStateOf("") }
     var equivB by remember { mutableStateOf("") }
@@ -1515,10 +1516,10 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             "${plan.completedCredits} completed · ${plan.plannedCredits} planned · ${plan.completedCredits + plan.plannedCredits} total hours",
             style = MaterialTheme.typography.bodyLarge,
         )
-        val duplicateCount = DegreePlanAnalysis.duplicateKeys(plan).size
-        if (duplicateCount > 0) {
+        val duplicateHeader = DegreePlanAnalysis.duplicateHeader(plan)
+        if (duplicateHeader != null) {
             DuplicateWarningNote(
-                text = DegreePlanAnalysis.duplicateHeader(duplicateCount),
+                text = duplicateHeader,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -1551,10 +1552,20 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         Text("Add a course", style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(code, { code = it }, label = { Text("Code, such as CS 3000") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
         OutlinedTextField(title, { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(credits, { credits = it }, label = { Text("Hours") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         val parsedKey = CourseKey.parse(code)
         val listedCourse = parsedKey?.let { index?.course(it) }
-        val enteredCredits = credits.toDoubleOrNull() ?: 0.0
+        val enteredCredits = DegreePlanAnalysis.draftCredits(credits, listedCourse)
+        OutlinedTextField(
+            credits ?: enteredCredits?.let(CreditFormatter::number).orEmpty(),
+            { credits = it },
+            label = { Text("Hours") },
+            isError = enteredCredits == null,
+            supportingText = if (enteredCredits == null) {
+                { Text("Enter hours as a number, zero or more.") }
+            } else null,
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
         val alreadyThere = parsedKey?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) }
         if (alreadyThere != null) {
             DuplicateWarningNote(
@@ -1563,21 +1574,23 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             )
         }
         ChipFlow {
-            Button(onClick = {
+            Button(enabled = enteredCredits != null, onClick = {
+                val hours = enteredCredits ?: return@Button
                 model.addCompleted(
                     plan.id,
-                    DegreePlanAnalysis.courseFromDraft(code, title, enteredCredits, listedCourse),
+                    DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse),
                 )
             }) { Text("Completed") }
             val next = DegreePlanAutofill.nextSemesters(plan, 1).firstOrNull()
             if (next != null) {
-                OutlinedButton(onClick = {
+                OutlinedButton(enabled = enteredCredits != null, onClick = {
+                    val hours = enteredCredits ?: return@OutlinedButton
                     model.addTerm(plan.id, next.season, next.year)
                     val termId = model.user.value.degreePlans.first { it.id == plan.id }.terms.first { it.season == next.season && it.year == next.year }.id
                     model.addPlanned(
                         plan.id,
                         termId,
-                        DegreePlanAnalysis.courseFromDraft(code, title, enteredCredits, listedCourse),
+                        DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse),
                     )
                 }) { Text("Next semester") }
             }
@@ -1716,13 +1729,13 @@ private fun DuplicateWarningNote(text: String, style: TextStyle) {
 
 @Composable
 internal fun DegreeDuplicateRows(plan: DegreePlan) {
-    val duplicateCount = DegreePlanAnalysis.duplicateKeys(plan).size
+    val duplicateHeader = DegreePlanAnalysis.duplicateHeader(plan)
     val already = (plan.completed + plan.terms.flatMap { it.courses })
         .firstNotNullOfOrNull { course -> course.key?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) } }
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (duplicateCount > 0) {
+        if (duplicateHeader != null) {
             DuplicateWarningNote(
-                text = DegreePlanAnalysis.duplicateHeader(duplicateCount),
+                text = duplicateHeader,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -1802,6 +1815,7 @@ private fun CourseRow(
             index,
             courseInfo.lookup(),
             courseInfo.equivalences,
+            courseInfo::offeredForZero,
         )
     } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
     val termName = if (completed) null else plan.terms.getOrNull(termIndex)?.shortName
