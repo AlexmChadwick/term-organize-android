@@ -4,6 +4,7 @@
 package app.termorganize.logic.schedule
 
 import android.Manifest
+import android.content.ContentProviderOperation
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
@@ -56,16 +57,14 @@ sealed class ScheduleCalendarOutcome {
 
 private val weekdayCodes = listOf("SU", "MO", "TU", "WE", "TH", "FR", "SA")
 
-/** One event per weekly meeting of every chosen section, plus each final exam. */
+/**
+ * One event per weekly meeting of every chosen section, plus each final exam. Sections come from
+ * [ResolvedPlan], so a CRN left over from a removed course is not exported.
+ */
 fun ScheduleExporter.events(plan: SchedulePlan, index: CatalogIndex): Pair<List<ScheduleExportEvent>, ScheduleExportSummary> {
-    val selected = LinkedHashMap<String, CourseSection>()
-    for (crn in plan.selectedCRNs) {
-        val section = index.section(crn) ?: continue
-        selected.putIfAbsent(crn, section)
-    }
     val summary = ScheduleExportSummary()
     val events = ArrayList<ScheduleExportEvent>()
-    for (section in selected.values) {
+    for (section in ResolvedPlan(plan, index).selectedSections) {
         summary.classCount += 1
         val code = section.courseKey.description
         val catalogTitle = index.course(section.courseKey)?.title.orEmpty()
@@ -90,7 +89,7 @@ fun ScheduleExporter.events(plan: SchedulePlan, index: CatalogIndex): Pair<List<
             val examDate = parseLocalDate(exam.startDate)
             if (examDate != null) {
                 summary.finalExams += 1
-                val timed = exam.start != null && exam.end != null
+                val timed = hasValidTimes(exam.start, exam.end)
                 events += ScheduleExportEvent(
                     uid = "${plan.id.lowercase(Locale.US)}-${section.crn}-final@neuclasssearch",
                     title = "$code Final Exam",
@@ -150,19 +149,31 @@ fun ScheduleExporter.contentValues(event: ScheduleExportEvent, calendarId: Long)
     return values
 }
 
-/** Inserts every meeting. Recurring events use DURATION, not DTEND, which Calendar requires. */
+/** Choosing a calendar reads the calendar list, which needs READ_CALENDAR. Android grants each permission separately. */
+val ScheduleExporter.calendarPermissions: List<String>
+    get() = listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+
+fun ScheduleExporter.hasCalendarPermission(context: Context): Boolean = calendarPermissions.all {
+    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+}
+
+/**
+ * Inserts every meeting in one batch, so a failure does not leave half a schedule behind.
+ * Recurring events use DURATION, not DTEND, which Calendar requires.
+ */
 fun ScheduleExporter.insertAll(context: Context, events: List<ScheduleExportEvent>): ScheduleCalendarOutcome {
     if (events.isEmpty()) return ScheduleCalendarOutcome.NothingToAdd
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
-        return ScheduleCalendarOutcome.Denied
-    }
-    val calendarId = primaryCalendarId(context) ?: return ScheduleCalendarOutcome.Failed("No calendar is available for new events.")
-    var added = 0
+    if (!hasCalendarPermission(context)) return ScheduleCalendarOutcome.Denied
+    val added: Int
     try {
-        for (event in events) {
-            val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ScheduleExporter.contentValues(event, calendarId))
-            if (uri != null) added += 1
+        val calendarId = primaryCalendarId(context)
+            ?: return ScheduleCalendarOutcome.Failed("No calendar is available for new events.")
+        val inserts = events.map { event ->
+            ContentProviderOperation.newInsert(CalendarContract.Events.CONTENT_URI)
+                .withValues(ScheduleExporter.contentValues(event, calendarId))
+                .build()
         }
+        added = context.contentResolver.applyBatch(CalendarContract.AUTHORITY, ArrayList(inserts)).count { it.uri != null }
     } catch (error: SecurityException) {
         return ScheduleCalendarOutcome.Denied
     } catch (error: Exception) {
@@ -210,6 +221,15 @@ fun ScheduleExporter.calendarText(events: List<ScheduleExportEvent>, calendarNam
         } catch (_: Exception) {
             null
         } ?: continue
+        val lastDate = if (event.isRecurring) {
+            try {
+                LocalDate.of(event.lastYear!!, event.lastMonth!!, event.lastDay!!)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+        } else {
+            null
+        }
         lines += "BEGIN:VEVENT"
         lines += "UID:${event.uid}"
         lines += "DTSTAMP:$stamp"
@@ -223,12 +243,7 @@ fun ScheduleExporter.calendarText(events: List<ScheduleExportEvent>, calendarNam
             val next = eventDate.plusDays(1)
             lines += "DTEND;VALUE=DATE:${dateStamp(next.year, next.monthValue, next.dayOfMonth)}"
         }
-        if (event.isRecurring) {
-            val lastDate = try {
-                LocalDate.of(event.lastYear!!, event.lastMonth!!, event.lastDay!!)
-            } catch (_: Exception) {
-                null
-            } ?: continue
+        if (lastDate != null) {
             val days = event.weekdays.joinToString(",") { weekdayCodes[it] }
             val until = if (start != null && end != null) {
                 untilStamp(lastDate.year, lastDate.monthValue, lastDate.dayOfMonth)
@@ -257,6 +272,7 @@ private fun weeklyEvent(
 ): ScheduleExportEvent? {
     val start = meeting.start ?: return null
     val end = meeting.end ?: return null
+    if (!hasValidTimes(start, end)) return null
     val startDay = parseLocalDate(meeting.startDate) ?: return null
     val endDay = parseLocalDate(meeting.endDate) ?: return null
     val weekdays = meeting.days.indices
@@ -279,6 +295,10 @@ private fun weeklyEvent(
         lastDay = endDay.dayOfMonth,
     )
 }
+
+/** Both times fall within one day and the end is later, as RFC 5545 requires of DTEND. */
+private fun hasValidTimes(start: Int?, end: Int?): Boolean =
+    start != null && end != null && start >= 0 && end > start && end < 24 * 60
 
 private fun firstDay(start: LocalDate, weekdays: List<Int>): LocalDate? {
     var day = start
@@ -356,7 +376,8 @@ private fun primaryCalendarId(context: Context): Long? {
     val cursor = context.contentResolver.query(
         CalendarContract.Calendars.CONTENT_URI,
         projection,
-        "${CalendarContract.Calendars.VISIBLE}=1",
+        "${CalendarContract.Calendars.VISIBLE}=1 AND " +
+            "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL}>=${CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR}",
         null,
         null,
     ) ?: return null

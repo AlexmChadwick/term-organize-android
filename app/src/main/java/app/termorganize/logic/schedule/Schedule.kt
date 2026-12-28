@@ -1054,52 +1054,5 @@ private fun formatTitle(format: FormatPreference) = when (format) {
     FormatPreference.ONLINE -> "Online"
 }
 
-object ScheduleExporter {
-    fun ics(termName: String, planName: String, sections: List<CourseSection>, termStart: String?, termEnd: String?): String {
-        val b = StringBuilder()
-        b.appendLine("BEGIN:VCALENDAR")
-        b.appendLine("VERSION:2.0")
-        b.appendLine("PRODID:-//Term Organize//Android//EN")
-        b.appendLine("CALSCALE:GREGORIAN")
-        b.appendLine("X-WR-CALNAME:${escape(planName)} ($termName)")
-        for (section in sections) {
-            for (meeting in section.weeklyMeetings) {
-                val start = meeting.start ?: continue
-                val end = meeting.end ?: continue
-                val day = meeting.days.indices.firstOrNull() ?: continue
-                val until = (meeting.endDate ?: termEnd ?: "20261220").replace("-", "")
-                val dtStart = firstDate(meeting.startDate ?: termStart ?: "20260909", day, start)
-                val dtEnd = firstDate(meeting.startDate ?: termStart ?: "20260909", day, end)
-                val byday = meeting.days.indices.joinToString(",") { listOf("SU", "MO", "TU", "WE", "TH", "FR", "SA")[it] }
-                b.appendLine("BEGIN:VEVENT")
-                b.appendLine("UID:${section.crn}-$day-$start@termorganize")
-                b.appendLine("SUMMARY:${escape(section.courseKey.description)} ${escape(section.title)}")
-                b.appendLine("LOCATION:${escape(meeting.locationLabel)}")
-                b.appendLine("DESCRIPTION:CRN ${section.crn}\\n${escape(section.instructorLabel)}")
-                b.appendLine("DTSTART;TZID=America/New_York:$dtStart")
-                b.appendLine("DTEND;TZID=America/New_York:$dtEnd")
-                b.appendLine("RRULE:FREQ=WEEKLY;BYDAY=$byday;UNTIL=${until}T235959Z")
-                b.appendLine("END:VEVENT")
-            }
-        }
-        b.appendLine("END:VCALENDAR")
-        return b.toString()
-    }
-
-    private fun firstDate(iso: String, weekday: Int, minutes: Int): String {
-        val parts = iso.split("-")
-        var y = parts.getOrNull(0)?.toIntOrNull() ?: 2026
-        var m = parts.getOrNull(1)?.toIntOrNull() ?: 9
-        var d = parts.getOrNull(2)?.toIntOrNull() ?: 1
-        val date = java.time.LocalDate.of(y, m, d)
-        val current = date.dayOfWeek.value % 7
-        val delta = (weekday - current + 7) % 7
-        val day = date.plusDays(delta.toLong())
-        val hh = minutes / 60
-        val mm = minutes % 60
-        return "%04d%02d%02dT%02d%02d00".format(Locale.US, day.year, day.monthValue, day.dayOfMonth, hh, mm)
-    }
-
-    private fun escape(s: String) = s.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;").replace("\n", "\\n")
-    private fun StringBuilder.appendLine(s: String) = append(s).append("\r\n")
-}
+/** Calendar export. The members are extensions in ScheduleExport.kt. */
+object ScheduleExporter
