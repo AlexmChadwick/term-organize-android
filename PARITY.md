@@ -35,7 +35,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Siri / App Intents | `res/xml/shortcuts.xml` | Ported as static shortcuts: Search courses, My schedule, Next class |
 | AppSearch course index | `logic/search/CourseAppSearch.kt` | Ported. Courses are indexed in AndroidX AppSearch local storage when a catalog opens, and published to platform storage when the device has it. In-app search still uses `SearchEngine`. AppSearch is consulted only when that search returns nothing. `SearchEngine` tests do not depend on the native Icing library. |
 | Settings, disclaimer, license, export/import | Settings screen, Room, JSON | Ported. Dynamic color and dark mode are included. |
-| iCloud / CloudKit sync | — | Not ported. There is no CloudKit on Android. Local Room storage plus JSON export/import is the replacement. `CloudSyncTests.swift` was not ported. |
+| iCloud / CloudKit sync | None | Not ported. There is no CloudKit on Android. Local Room storage plus JSON export/import is the replacement. `CloudSyncTests.swift` was not ported. |
 
 ## Swift file areas
 
@@ -64,7 +64,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | `Logic/Professors` | `logic/professors/Professors.kt` | Ported |
 | `Logic/WidgetSchedule` | `logic/widget/WidgetSchedule.kt` | Ported |
 | `Logic/UserData`, plans, preferences | `logic/degree/UserData.kt`, Room `data/Store.kt` | Ported locally |
-| `Logic/CloudSync` | — | Not ported |
+| `Logic/CloudSync` | None | Not ported |
 | `Logic/Settings/LegalText` | `res/values/strings.xml`, Settings, `assets/legal/LICENSE.txt` | Ported. Disclaimer text is the unofficial / not affiliated wording. |
 | `DesignSystem` | `ui/Theme.kt` Material 3, dynamic color | Ported in Material 3 (teal and copper seed, paper background) rather than a pixel copy of the Swift tokens |
 | iOS SwiftUI screens | `ui/Screens.kt` | Ported as phone and tablet adaptive screens |
