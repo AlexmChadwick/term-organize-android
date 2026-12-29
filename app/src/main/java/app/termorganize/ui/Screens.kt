@@ -494,9 +494,10 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
         val found = if (current == null) null else withContext(Dispatchers.Default) { model.search(text, filters) }
         settled = SettledSearch(text, filters, current, found)
     }
+    val lastSettled = settled
     val pending = index != null &&
-        (settled == null || settled.text != text || settled.filters != filters || settled.index !== index)
-    val response = settled?.response
+        (lastSettled == null || lastSettled.text != text || lastSettled.filters != filters || lastSettled.index !== index)
+    val response = lastSettled?.response
     var indexed by remember { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
     LaunchedEffect(text, filters, settled) {
         val current = settled
