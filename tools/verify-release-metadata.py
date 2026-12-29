@@ -26,4 +26,10 @@ for file, limit in {
         raise SystemExit(f"{file} needs the unofficial app disclaimer")
     if file == notes and name not in text:
         raise SystemExit(f"{file} must describe {name}")
+    if file == "full_description.txt":
+        # Claims the Android UI cannot back: there is no section-pin control and no
+        # blocked-time editor, only the "Describe the week" text shortcuts.
+        for claim in ("pin a section", "block out time"):
+            if claim in text.lower():
+                raise SystemExit(f"{file} advertises '{claim}', which the app has no control for")
     print(f"{file} {len(text)}/{limit}")

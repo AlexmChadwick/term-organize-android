@@ -4,6 +4,8 @@
 package app.termorganize
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -43,5 +45,24 @@ class AppUiTest {
             rule.onAllNodes(hasText("CS 3000", substring = true)).fetchSemanticsNodes().size > 1
         }
         rule.onNodeWithText("Algorithms", substring = true).assertIsDisplayed()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = TermOrganizeApp::class, qualifiers = "w411dp-h840dp-mdpi")
+class SettingsRowTest {
+    @get:Rule(order = 0)
+    val fakeBannerRule = FakeBannerRule()
+
+    @get:Rule(order = 1)
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    @Test fun settingsRowMentionsThePrivacyPolicy() {
+        rule.waitUntil(timeoutMillis = 60_000) {
+            rule.onAllNodes(hasText("Search the catalog")).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("More").performClick()
+        rule.onNodeWithText("Theme, backups, privacy and licenses").assertExists()
+        rule.onNodeWithText("Theme, backups, and the license").assertDoesNotExist()
     }
 }

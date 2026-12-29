@@ -1095,12 +1095,32 @@ class ScheduleCalendarTests {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ScheduleCalendarPermissionTest {
+    private val event = app.termorganize.logic.schedule.ScheduleExportEvent("uid", "CS 3000 Lecture", null, "notes", 2026, 9, 9, 600, 675, listOf(1), 2026, 12, 13)
+
     @Test fun insertIsDeniedWithoutCalendarPermission() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         Shadows.shadowOf(context as android.app.Application).denyPermissions(Manifest.permission.WRITE_CALENDAR)
-        val event = app.termorganize.logic.schedule.ScheduleExportEvent("uid", "CS 3000 Lecture", null, "notes", 2026, 9, 9, 600, 675, listOf(1), 2026, 12, 13)
         val outcome = ScheduleExporter.insertAll(context, listOf(event))
         assertTrue(outcome is app.termorganize.logic.schedule.ScheduleCalendarOutcome.Denied)
+    }
+
+    @Test fun insertIsDeniedWithoutReadCalendarPermission() {
+        // Listing calendars to pick a target needs READ_CALENDAR, not just WRITE_CALENDAR.
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = Shadows.shadowOf(context as android.app.Application)
+        app.grantPermissions(Manifest.permission.WRITE_CALENDAR)
+        app.denyPermissions(Manifest.permission.READ_CALENDAR)
+        val outcome = ScheduleExporter.insertAll(context, listOf(event))
+        assertTrue(outcome is app.termorganize.logic.schedule.ScheduleCalendarOutcome.Denied)
+    }
+
+    @Test fun insertWithBothPermissionsPassesThePermissionGate() {
+        // Robolectric registers no calendar provider, so a granted insert reaches the calendar query.
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        Shadows.shadowOf(context as android.app.Application)
+            .grantPermissions(Manifest.permission.WRITE_CALENDAR, Manifest.permission.READ_CALENDAR)
+        val outcome = ScheduleExporter.insertAll(context, listOf(event))
+        assertTrue(outcome is app.termorganize.logic.schedule.ScheduleCalendarOutcome.Failed)
     }
 }
 
