@@ -56,10 +56,12 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -852,6 +854,10 @@ internal fun FilterSheet(
     onChange: (SearchFilters) -> Unit,
     close: () -> Unit,
 ) {
+    var choosingSubjects by remember { mutableStateOf(false) }
+    if (choosingSubjects) {
+        SubjectPicker(index, filters.subjects, { onChange(filters.copy(subjects = it)) }, { choosingSubjects = false })
+    }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -877,22 +883,20 @@ internal fun FilterSheet(
         }
         Text("Subjects", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            index.activeSubjects.take(24).forEach { subject ->
+            // The selected ones stay in view. The dialog lists every subject.
+            index.activeSubjects.filter { it.code in filters.subjects }.forEach { subject ->
                 FilterChip(
-                    selected = subject.code in filters.subjects,
-                    onClick = {
-                        val next = filters.subjects.toMutableSet()
-                        if (!next.add(subject.code)) next.remove(subject.code)
-                        onChange(filters.copy(subjects = next))
-                    },
+                    selected = true,
+                    onClick = { onChange(filters.copy(subjects = filters.subjects - subject.code)) },
                     label = { Text(subject.code) },
-                    modifier = Modifier.semantics {
-                        contentDescription = if (subject.name.isBlank() || subject.name == subject.code) {
-                            subject.code
-                        } else "${subject.code}, ${subject.name}"
-                    },
+                    modifier = Modifier.semantics { contentDescription = spokenSubject(subject) },
                 )
             }
+            AssistChip(
+                onClick = { choosingSubjects = true },
+                label = { Text("Choose subjects") },
+                modifier = Modifier.testTag("filter-choose-subjects"),
+            )
         }
         Text("NUpath", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
@@ -911,7 +915,7 @@ internal fun FilterSheet(
         }
         Text("Level", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            (1..9).forEach { level ->
+            (0..9).forEach { level ->
                 FilterChip(
                     selected = level in filters.levels,
                     onClick = {
@@ -919,7 +923,7 @@ internal fun FilterSheet(
                         if (!next.add(level)) next.remove(level)
                         onChange(filters.copy(levels = next))
                     },
-                    label = { Text("${level}000") },
+                    label = { Text(if (level == 0) "Under 1000" else "${level}000") },
                 )
             }
         }
@@ -929,7 +933,7 @@ internal fun FilterSheet(
         SettingSwitch("No corequisites", filters.noCorequisites, tag = "filter-no-corequisites") { onChange(filters.copy(noCorequisites = it)) }
         Text("Credits", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            listOf(null to "Any", 1.0 to "1+", 3.0 to "3+", 4.0 to "4").forEach { (value, label) ->
+            listOf(null to "Any", 1.0 to "1+", 3.0 to "3+", 4.0 to "4+").forEach { (value, label) ->
                 FilterChip(
                     selected = filters.minCredits == value,
                     onClick = { onChange(filters.copy(minCredits = value)) },
@@ -943,7 +947,7 @@ internal fun FilterSheet(
         if (index.campusNames.isNotEmpty()) {
             Text("Campus", style = MaterialTheme.typography.titleSmall)
             ChipFlow {
-                index.campusNames.take(8).forEach { campus ->
+                index.campusNames.forEach { campus ->
                     FilterChip(
                         selected = campus in filters.campuses,
                         onClick = {
@@ -959,7 +963,7 @@ internal fun FilterSheet(
         if (index.classTypes.isNotEmpty()) {
             Text("Section type", style = MaterialTheme.typography.titleSmall)
             ChipFlow {
-                index.classTypes.take(6).forEach { type ->
+                index.classTypes.forEach { type ->
                     FilterChip(
                         selected = type in filters.classTypes,
                         onClick = {
@@ -1029,6 +1033,64 @@ internal fun FilterSheet(
         TextButton(onClick = { onChange(SearchFilters()); close() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clear filters") }
         Button(onClick = close, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Done") }
     }
+}
+
+private fun spokenSubject(subject: Subject): String =
+    if (subject.name.isBlank() || subject.name == subject.code) subject.code else "${subject.code}, ${subject.name}"
+
+/** Every subject taught this term, searchable by code or name. Selected subjects come first. */
+@Composable
+private fun SubjectPicker(
+    index: CatalogIndex,
+    selected: Set<String>,
+    onChange: (Set<String>) -> Unit,
+    close: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    // Fixed while the dialog is open, so a row does not jump away when it is tapped.
+    val ordered = remember(index) { index.activeSubjects.sortedBy { it.code !in selected } }
+    val needle = text.trim()
+    val shown = ordered.filter { it.code.contains(needle, ignoreCase = true) || it.name.contains(needle, ignoreCase = true) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Subjects") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().testTag("subject-search"),
+                    label = { Text("Search subjects") },
+                    singleLine = true,
+                )
+                if (shown.isEmpty()) EmptyText("No subjects match.")
+                LazyColumn(Modifier.weight(1f, fill = false).testTag("subject-list")) {
+                    items(shown, key = { it.code }) { subject ->
+                        val on = subject.code in selected
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Checkbox) {
+                                onChange(if (it) selected + subject.code else selected - subject.code)
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Checkbox(checked = on, onCheckedChange = null)
+                            Column(Modifier.weight(1f)) {
+                                Text(if (subject.name == subject.code) subject.code else "${subject.code} · ${subject.name}")
+                                Text(
+                                    countText(index.courseCountBySubject[subject.code] ?: 0, "course", "courses"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Done") } },
+        dismissButton = { TextButton(onClick = { onChange(emptySet()) }, enabled = selected.isNotEmpty()) { Text("Clear") } },
+    )
 }
 
 @Composable
