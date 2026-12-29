@@ -37,6 +37,7 @@ import app.termorganize.logic.degree.DegreeRequirementNotes
 import app.termorganize.logic.degree.DegreeRequirementsFilter
 import app.termorganize.logic.degree.DegreeSubstituteRows
 import app.termorganize.logic.degree.DegreeSubstitutionEditing
+import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.ProgramCatalogParser
 import app.termorganize.logic.degree.ProgramRequirements
@@ -1033,7 +1034,7 @@ class ScheduleCalendarTests {
                 Meeting(DaySet(listOf(1)), 9 * 60, 10 * 60),
             ),
         )
-        val plan = SchedulePlan(name = "Primary", termCode = "202710", selectedCRNs = listOf("11111"))
+        val plan = SchedulePlan(name = "Primary", termCode = "202710", courses = listOf(PlanCourse(CourseKey("CS", "3000"))), selectedCRNs = listOf("11111"))
         val index = CatalogIndex.build(TermCatalog(term = Term("202710", "Fall 2026"), sections = listOf(section)))
         val (exported, summary) = ScheduleExporter.events(plan, index)
         assertEquals(3, exported.size)

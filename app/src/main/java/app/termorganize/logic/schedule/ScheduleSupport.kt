@@ -329,6 +329,9 @@ class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
 
     val creditsLabel: String get() = CreditFormatter.label(credits.first, credits.second)
     val isOverCreditLimit: Boolean get() = credits.first > 19
+
+    /** CRNs in plan-course order, ready for registration. Leaves out unlisted CRNs and sections of removed courses. */
+    val crnsForRegistration: List<String> get() = selectedSections.map { it.crn }
     val coursesWithoutSection: List<Entry> get() = entries.filter { it.selected.isEmpty() && !it.isMissing && !it.hasNoSections }
 
     fun entry(key: CourseKey) = entries.firstOrNull { it.key == key }

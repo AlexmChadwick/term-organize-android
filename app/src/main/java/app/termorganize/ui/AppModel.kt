@@ -7,13 +7,11 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
-import android.provider.CalendarContract
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -79,6 +77,7 @@ import app.termorganize.logic.offering.OfferingFetching
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.offering.OfferingHistoryRepository
 import app.termorganize.logic.schedule.PlanEditing
+import app.termorganize.logic.schedule.ResolvedPlan
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
@@ -835,25 +834,47 @@ class AppModel internal constructor(
         return writeShare("${plan.name.ifBlank { "Degree Plan" }} \u2013 view-plan.pdf", bytes, "application/pdf")
     }
 
-    fun exportIcs(plan: SchedulePlan): Uri {
-        val index = _index.value
-        val name = if (index != null) ScheduleExporter.calendarName(plan.name, index.term.name) else plan.name
-        val events = if (index != null) ScheduleExporter.events(plan, index).first else emptyList()
-        val text = ScheduleExporter.calendarText(events, name)
-        return writeShare("$name.ics", text.toByteArray(), "text/calendar")
+    /** The open catalog when it is the plan's own term. CRNs repeat across terms, so another term would match the wrong sections. */
+    private fun indexFor(plan: SchedulePlan) = _index.value?.takeIf { it.term.code == plan.termCode }
+
+    /** Writes the `.ics` file, or reports why there is nothing to share and returns null. */
+    fun exportIcs(plan: SchedulePlan): Uri? {
+        val index = indexFor(plan)
+        if (index == null) {
+            report(TERM_NOT_OPEN)
+            return null
+        }
+        val (events, summary) = ScheduleExporter.events(plan, index)
+        if (events.isEmpty()) {
+            report(NOTHING_TO_EXPORT)
+            return null
+        }
+        skippedNote(summary.skippedMeetings)?.let(::report)
+        val name = ScheduleExporter.calendarName(plan.name, index.term.name)
+        return writeShare("$name.ics", ScheduleExporter.calendarText(events, name).toByteArray(), "text/calendar")
     }
 
     /** Writes every weekly meeting and every final into the device calendar. */
     fun insertCalendar(plan: SchedulePlan): String {
-        val index = _index.value ?: return "Open a catalog before adding classes to the calendar."
+        val index = indexFor(plan) ?: return TERM_NOT_OPEN
         val (events, summary) = ScheduleExporter.events(plan, index)
         return when (val outcome = ScheduleExporter.insertAll(getApplication(), events)) {
-            is ScheduleCalendarOutcome.Added ->
-                "Added ${outcome.count} events (${summary.weeklyMeetings} meetings, ${summary.finalExams} finals)."
-            ScheduleCalendarOutcome.NothingToAdd -> "There are no scheduled classes to export yet."
+            is ScheduleCalendarOutcome.Added -> listOfNotNull(
+                "Added ${counted(outcome.count, "event")} (${counted(summary.weeklyMeetings, "meeting")}, ${counted(summary.finalExams, "final")}).",
+                skippedNote(summary.skippedMeetings),
+            ).joinToString(" ")
+            ScheduleCalendarOutcome.NothingToAdd -> NOTHING_TO_EXPORT
             ScheduleCalendarOutcome.Denied -> "Calendar permission is required to add every meeting."
             is ScheduleCalendarOutcome.Failed -> outcome.message
         }
+    }
+
+    private fun counted(count: Int, noun: String) = if (count == 1) "1 $noun" else "$count ${noun}s"
+
+    private fun skippedNote(count: Int): String? = when (count) {
+        0 -> null
+        1 -> "1 meeting without usable dates or times was left out."
+        else -> "$count meetings without usable dates or times were left out."
     }
 
     fun shareImage(plan: SchedulePlan): Uri {
@@ -874,21 +895,21 @@ class AppModel internal constructor(
         return writeShare("${plan.name}.png", stream.toByteArray(), "image/png")
     }
 
+    /** Copies the chosen sections' CRNs, one per line in plan-course order, and reports the result. */
     fun copyCrns(plan: SchedulePlan) {
-        val text = plan.selectedCRNs.joinToString(", ")
+        val index = indexFor(plan)
+        if (index == null) {
+            report(TERM_NOT_OPEN)
+            return
+        }
+        val crns = ResolvedPlan(plan, index).crnsForRegistration
+        if (crns.isEmpty()) {
+            report("Choose sections first.")
+            return
+        }
         val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("CRNs", text))
-    }
-
-    fun calendarIntent(plan: SchedulePlan): Intent? {
-        val section = plan.selectedCRNs.firstNotNullOfOrNull { _index.value?.section(it) } ?: return null
-        val meeting = section.weeklyMeetings.firstOrNull() ?: return null
-        return Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
-            .putExtra(CalendarContract.Events.TITLE, "${section.courseKey.description} ${section.title}")
-            .putExtra(CalendarContract.Events.EVENT_LOCATION, meeting.locationLabel)
-            .putExtra(CalendarContract.Events.DESCRIPTION, "CRN ${section.crn}")
-            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, System.currentTimeMillis())
-            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, System.currentTimeMillis() + ((meeting.duration ?: 60) * 60_000L))
+        clipboard.setPrimaryClip(ClipData.newPlainText("CRNs", crns.joinToString("\n")))
+        report("Copied ${counted(crns.size, "CRN")}.")
     }
 
     fun ensureCourseDetails(key: CourseKey) {
@@ -1037,6 +1058,9 @@ class AppModel internal constructor(
 
     fun freeDayLabel(days: DaySet) = days.shortLabel
 }
+
+private const val TERM_NOT_OPEN = "Open this schedule’s term first."
+private const val NOTHING_TO_EXPORT = "There are no scheduled classes to export yet."
 
 private class BannerOfferingFetcher(private val banner: BannerProvider) : OfferingFetching {
     override suspend fun terms(): List<Term> = banner.shared { it.fetchTerms() }

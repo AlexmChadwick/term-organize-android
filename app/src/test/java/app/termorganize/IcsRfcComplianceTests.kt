@@ -35,7 +35,7 @@ class IcsRfcComplianceTests {
     private fun index() = CatalogIndex.build(TermCatalog(term = Term("202710", "Fall 2026"), sections = listOf(section())))
 
     @Test fun everyVeventHasUtcDtstamp() {
-        val plan = SchedulePlan(name = "P", termCode = "202710", selectedCRNs = listOf("11111"))
+        val plan = SchedulePlan(name = "P", termCode = "202710", courses = listOf(PlanCourse(CourseKey("CS", "3000"))), selectedCRNs = listOf("11111"))
         val (events, summary) = ScheduleExporter.events(plan, index())
         assertEquals(1, summary.weeklyMeetings)
         assertEquals(1, summary.finalExams)
@@ -52,8 +52,8 @@ class IcsRfcComplianceTests {
     }
 
     @Test fun uidsAreUniquePerPlanAndMeetingNotCrnOnly() {
-        val one = SchedulePlan(id = "AAAA", name = "Fall", termCode = "202710", selectedCRNs = listOf("11111"))
-        val two = SchedulePlan(id = "BBBB", name = "Spring", termCode = "202730", selectedCRNs = listOf("11111"))
+        val one = SchedulePlan(id = "AAAA", name = "Fall", termCode = "202710", courses = listOf(PlanCourse(CourseKey("CS", "3000"))), selectedCRNs = listOf("11111"))
+        val two = SchedulePlan(id = "BBBB", name = "Spring", termCode = "202730", courses = listOf(PlanCourse(CourseKey("CS", "3000"))), selectedCRNs = listOf("11111"))
         val (firstEvents, firstSummary) = ScheduleExporter.events(one, index())
         val (secondEvents, secondSummary) = ScheduleExporter.events(two, index())
         assertEquals(1, firstSummary.weeklyMeetings)
@@ -89,7 +89,7 @@ class IcsRfcComplianceTests {
     }
 
     @Test fun weeklyMeetingWithoutKnownEndDateIsSkippedNotUnbounded() {
-        val plan = SchedulePlan(name = "P", termCode = "202710", selectedCRNs = listOf("11111"))
+        val plan = SchedulePlan(name = "P", termCode = "202710", courses = listOf(PlanCourse(CourseKey("CS", "3000"))), selectedCRNs = listOf("11111"))
         val (events, summary) = ScheduleExporter.events(plan, index())
         assertEquals(1, summary.weeklyMeetings)
         assertEquals(1, summary.finalExams)
@@ -120,7 +120,7 @@ class IcsRfcComplianceTests {
             term = Term("202630", "Spring 2026"),
             sections = listOf(springTransitionSection, fallTransitionSection),
         ))
-        val plan = SchedulePlan(name = "DST", termCode = "202630", selectedCRNs = listOf("22222", "33333"))
+        val plan = SchedulePlan(name = "DST", termCode = "202630", courses = listOf(PlanCourse(CourseKey("CS", "3500")), PlanCourse(CourseKey("CS", "4500"))), selectedCRNs = listOf("22222", "33333"))
         val (events, summary) = ScheduleExporter.events(plan, cat)
         assertEquals(2, summary.weeklyMeetings)
         assertEquals(0, summary.finalExams)
@@ -130,7 +130,7 @@ class IcsRfcComplianceTests {
     }
 
     @Test fun fullFileCrlfLineEndingsWithNoBareCrOrBareLf() {
-        val plan = SchedulePlan(name = "Line\rEndings", termCode = "202710", selectedCRNs = listOf("11111"))
+        val plan = SchedulePlan(name = "Line\rEndings", termCode = "202710", courses = listOf(PlanCourse(CourseKey("CS", "3000"))), selectedCRNs = listOf("11111"))
         val (events, _) = ScheduleExporter.events(plan, index())
         val text = ScheduleExporter.calendarText(events, "Fall\rTerm", 0L)
         assertTrue(text.endsWith("\r\n"))
@@ -201,7 +201,9 @@ class IcsRfcComplianceTests {
             term = Term("202710", "Fall 2026"), sections = listOf(section(), partialFinal),
         ))
         val plan = SchedulePlan(
-            id = "Mixed", name = "Mixed", termCode = "202710", selectedCRNs = listOf("11111", "22222", "11111"),
+            id = "Mixed", name = "Mixed", termCode = "202710",
+            courses = listOf(PlanCourse(CourseKey("CS", "3000")), PlanCourse(CourseKey("CS", "3500"))),
+            selectedCRNs = listOf("11111", "22222", "11111"),
         )
         val (events, summary) = ScheduleExporter.events(plan, catalog)
         assertEquals(2, summary.classCount)
@@ -251,7 +253,9 @@ class IcsRfcComplianceTests {
             term = Term("202710", "Fall 2026"),
             sections = listOf(sectionWithBadDates, sectionWithUntimedFinal),
         ))
-        val plan = SchedulePlan(id = "baddates", name = "BadDates", termCode = "202710", selectedCRNs = listOf("66666", "77777"))
+        val plan = SchedulePlan(id = "baddates", name = "BadDates", termCode = "202710",
+            courses = listOf(PlanCourse(CourseKey("CS", "2500")), PlanCourse(CourseKey("CS", "2510"))),
+            selectedCRNs = listOf("66666", "77777"))
         val (events, summary) = ScheduleExporter.events(plan, cat)
         assertEquals(2, summary.weeklyMeetings)
         assertEquals(1, summary.finalExams)
