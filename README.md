@@ -6,7 +6,7 @@ This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern
 
 The app is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and seat-alert rules are derived from [SearchNEU](https://github.com/sandboxnu/searchneu). See [NOTICE.md](NOTICE.md), which also lists the third-party libraries, and [LICENSE](LICENSE). Course and catalog text is published by Northeastern University and is not covered by the AGPL grant.
 
-There is no store listing in this repository. Build an APK and install it yourself. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 2). Settings shows that version name.
+Build an APK and install it yourself. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 3, after code 2 in the earlier release candidate). Settings shows that version name.
 
 Paths below are under `app/src/main/java/app/termorganize/` unless another path is given.
 

@@ -9,7 +9,6 @@ sdk="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/36.0.0"
 out=app/build/signing-test/outputs
 apk="$out/apk/release/app-release.apk"
 bundle="$out/bundle/release/app-release.aab"
-mapping="$out/mapping/release/mapping.txt"
 gradle=(./gradlew --no-configuration-cache -PreleaseSmokeTest "$@")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"; rm -f "$apk" "$bundle"' EXIT
@@ -39,16 +38,5 @@ keytool -genkeypair -noprompt -alias "$ANDROID_KEY_ALIAS" -keystore "$ANDROID_KE
     -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD
 
 "${gradle[@]}" -PrequireReleaseSigning :app:assembleRelease :app:bundleRelease
-"$sdk/apksigner" verify --print-certs "$apk" >"$tmp/signer"
-grep -F 'certificate DN: CN=Disposable release test' "$tmp/signer"
-jarsigner -verify -strict -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD \
-    "$bundle" "$ANDROID_KEY_ALIAS"
-"$sdk/zipalign" -c -P 16 4 "$apk"
-"$sdk/aapt" dump badging "$apk" >"$tmp/badging"
-grep -F "package: name='app.termorganize' versionCode='2' versionName='1.1.0'" "$tmp/badging"
-grep -F '# compiler: R8' "$mapping"
-grep -F 'app.termorganize.work.SeatCheckWorker -> app.termorganize.work.SeatCheckWorker:' "$mapping"
-grep -F 'app.termorganize.data.AppDatabase_Impl -> app.termorganize.data.AppDatabase_Impl:' "$mapping"
-unzip -p "$apk" assets/legal/LICENSE.txt | cmp - LICENSE
-unzip -p "$bundle" base/assets/legal/THIRD_PARTY_NOTICES.txt | cmp - app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt
+tools/verify-signed-release.sh "$out"
 echo "Verified unsigned release, R8 mapping, signed APK and signed bundle."
