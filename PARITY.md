@@ -21,6 +21,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Share image, copy CRNs | `AppModel` | Ported |
 | Degree-plan PDF import (picker and Open with) | SAF `OpenDocument`, VIEW `application/pdf` | Ported |
 | Edit plan, prerequisite checks, repeat checks, totals | Degree screen, `DegreePlanAnalysis` | Ported. Duplicate makes a copy named “name copy”, with new ids for the plan, semesters, and courses. |
+| Add course search in a degree plan: the semester's own catalog, else every loaded catalog, then add by code | `AddCourseSearch`, `DegreePlanCatalogSnapshot`, degree screen dialog | Ported. Each planned semester has an Add course button. The dialog searches the semester's own Banner term catalog when it is on the device, else merges results from every Northeastern catalog saved on the device (newest first, one copy per course, ordered by score) with a note saying so. An empty field lists saved and recently viewed courses; Android records neither yet, so that list stays empty until a writer exists. When nothing matches a typed code, Add <code> adds it at 4 credits, and Done in the field does the same. Rows warn when the course's prerequisites are not taken before the semester and when the plan already lists the course; adding keeps the dialog open so a second copy can be added. |
 | PDF export in the audit layout | `DegreePlanPdf.kt` | Ported. A4, Helvetica, the same headers, dash rules, and course lines. |
 | Autofill from a degree plan or another schedule | `DegreePlanAutofill` | Ported |
 | Degree audit, optimal rebalance, petition course numbers | `AuditEngine`, `DegreePetitionQuestions` | Ported. Substitutions, demand and contest, required and choice fill, rebalance (budget 2000, steps 0..3), `ensureBestMatching`, hour trim, note checks, and the petition course-number questions. The degree screen asks the question and stores the answer. |
@@ -56,6 +57,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | `Logic/Schedule` generator, scoring, sampler, reasons, notices, blockers, ICS, calendar | `Schedule.kt`, `ScheduleEngine.kt`, `ScheduleScoring.kt`, `ScheduleSupport.kt`, `ScheduleExport.kt` | Ported |
 | `Logic/Schedule/ScheduleAssistant` | `logic/nl/PreferencesParser.kt` | Ported without a language model |
 | `Logic/DegreePlan` format, PDF, analysis, autofill, reordering, editing | `DegreePlan.kt`, `DegreePlanPdf.kt`, `DegreePlanReordering.kt`, `DegreePlanEditing.kt` | Ported |
+| `Logic/DegreePlan` add-course search (`AddCourseSearch`, `DegreePlanCatalogSnapshot.searchForAdding`) | `AddCourseSearch.kt`, `DegreePlanCatalog.kt`, `AppModel.degreePlanSnapshot` | Ported. The snapshot reads the open catalog plus every Northeastern catalog saved on disk, newest first, where Swift reads its in-memory store; `bannerTermFor` prefers the exact season over the combined summer term. Added rows keep the catalog's full title (the PDF export truncates as before) and seed variable-credit bounds the way the manual add form does. |
 | `Logic/DegreeAudit`, petition questions | `AuditEngine.kt`, `DegreePetitionQuestions.kt` | Ported |
 | `Logic/DegreePlan` substitution editing, renumbering, note filters, substitute rows | `DegreePresentation.kt` | Ported |
 | `Logic/NUpath` | `NUpathMatching` inside `DegreeAudit.kt` | Ported (13 requirements, limited areas, co-op note) |
@@ -84,6 +86,7 @@ Ported assertion-by-assertion, unless a row says otherwise:
 | `SchedulePreferencesTests` weight table, filters, ranking, reasons, sampler, summary, presets, lenient JSON, draft grounding, blockers, survey context, reorder bridge | `SchedulePreferencesTests` (`ScheduleScoringTests`, `SchedulePreferencesFilterTests`, `SchedulePreferencesRankingTests`, `ScheduleReasonTests`, `SchedulePreferencesModelTests`, `ScheduleDraftTests`, `ScheduleBlockerTests`, `SchedulePreferencesContextTests`, `ScheduleReorderBridgeTests`, `SchedulePreferencesCatalogTests`) |
 | `DegreeRequirementsTests`, `DegreeNUpathTests`, `DegreeAuditMatchingTests` | `DegreeAuditTests` |
 | `DegreePlanTests` parse, format, PDF round-trip, prerequisites, autofill | `LogicTests` |
+| `AddCourseSearchTests` merge and code parsing, and the `DegreePlanCatalogSnapshot` search cases | `AddCourseSearchTests`, `DegreePlanCatalogTests` |
 | `ShellSupportTests` watchlist and rooms, preferences sentence, widgets, active term | `LogicTests` |
 | `PrerequisiteDataTests` offering history, repositories, reordering, equivalences, title matcher, suggester, course-info store | `RemainingLogicTests`, `PortedSuiteTests` |
 | `DegreeSubstitutionPresentationTests` | `RemainingLogicTests` |
