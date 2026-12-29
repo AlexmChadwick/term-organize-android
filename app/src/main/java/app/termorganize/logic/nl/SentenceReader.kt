@@ -135,7 +135,8 @@ internal class SentenceReader(description: String) {
             val end = match.range.last + 1
             val lead = before(start, maxOf(0, previousEnd))
             val label = label(lead)
-            val aboutClasses = label.isEmpty() || CLASS_LABEL.containsMatchIn(label)
+            // Check the full phrase too. Trimming the label drops "in" from "in person sections".
+            val aboutClasses = label.isEmpty() || CLASS_LABEL.containsMatchIn(label) || FORMAT_CLASS.containsMatchIn(lead)
             val refused = polarityBefore(lead) == Polarity.UNWANTED
             val busy = BUSY.containsMatchIn(lead)
             val stated = polarityBefore(lead) != Polarity.UNSTATED || AVAILABLE.containsMatchIn(lead) || label.isNotEmpty()
@@ -570,6 +571,7 @@ internal class SentenceReader(description: String) {
         private val CONNECTOR = Regex("""\s*,?\s*(?:(?:and|or|nor|&)\s+)?(?:(?:classes|class|anything|on|from)\s+){0,12}""")
         private val TRAILING_LABEL = Regex("""^ (?:(?:i have|i've got|i got|for|is|there's|i'm at) |(?=i work\b|(?:$JOBS)\b))([a-z][a-z' -]*)""")
         private val CLASS_LABEL = Regex("""^(?:class|courses?|sections?|anything|nothing)$|\bclasses\b""")
+        private val FORMAT_CLASS = Regex("""\b(?:$FORMATS) (?:class(?:es)?|courses?|sections?)(?: on| every| each)?\s*$""")
         private val BUSY = Regex("""\b(?:busy|unavailable|not (?:free|available)|n't (?:free|available|make))\b""")
         private val AVAILABLE = Regex("""\b(?:free|available|open)\b""")
         private val LABEL_FILLER = setOf(

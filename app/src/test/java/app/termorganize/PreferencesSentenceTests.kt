@@ -188,6 +188,20 @@ class PreferencesSentenceTests {
 
     // Formats
 
+    @Test fun formatRequestsWithDaysAndTimesDoNotBlockClasses() {
+        for ((text, format) in listOf(
+            "I want online courses Tuesdays 1-3" to FormatPreference.ONLINE,
+            "I prefer hybrid sections on Tuesdays 1-3" to FormatPreference.HYBRID,
+            "I want in person sections 1-3 on Tuesdays" to FormatPreference.IN_PERSON,
+            "I want a remote class Tuesdays 1-3" to FormatPreference.ONLINE,
+        )) {
+            val prefs = parse(text)
+            assertEquals(text, format, prefs.format)
+            assertTrue(text, prefs.blockedTimes.isEmpty())
+        }
+        assertBlocks("remote job Tuesdays 1-3", listOf("Remote job", DaySet.TUESDAY, 13 * 60, 15 * 60))
+    }
+
     @Test fun negatedFormatsAreNotChosen() {
         assertFormat("no online classes", FormatPreference.IN_PERSON)
         assertFormat("not online or hybrid", FormatPreference.IN_PERSON)
