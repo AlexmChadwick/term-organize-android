@@ -228,14 +228,14 @@ class CatalogIndex(
             val (instructors, byName) = makeInstructorDirectory(catalog.sections)
             val buildingRooms = mutableMapOf<String, MutableList<RoomSchedule>>()
             for (room in rooms.values) buildingRooms.getOrPut(room.buildingCode) { mutableListOf() }.add(room)
-            val buildings = buildingRooms.map { (code, list) ->
+            val buildings = StandardOrder.sorted(buildingRooms.map { (code, list) ->
                 BuildingSummary(
                     code,
                     buildingNames[code]?.first ?: code,
                     buildingNames[code]?.second,
-                    list.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.room }),
+                    StandardOrder.sorted(list) { it.room },
                 )
-            }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            }) { it.name }
             val attributeNames = catalog.attributes.associate { it.code to it.name }
             val documents = catalog.courses.map { course ->
                 makeDocument(course, subjectsByCode[course.subject]?.name ?: "", stats[course.key], sortedSections[course.key] ?: emptyList())
@@ -259,15 +259,16 @@ class CatalogIndex(
                     if (entry.email == null) entry.email = i.email
                 }
             }
-            val list = entries.map { (name, e) ->
+            val list = StandardOrder.sorted(entries.map { (name, e) ->
                 InstructorSummary(name, e.display, e.email, e.crns, e.keys.sorted())
-            }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.displayName })
+            }) { it.displayName }
             return list to list.associateBy { it.name }
         }
 
         fun sortedSections(list: List<CourseSection>): List<CourseSection> {
             val typeOrder = mapOf("Lecture" to 0, "Lab" to 1, "Recitation/Discussion" to 2, "Seminar" to 3)
-            return list.sortedWith(compareBy<CourseSection> { typeOrder[it.classType] ?: 9 }.thenBy { it.classType }.thenBy { it.sectionNumber })
+            return StandardOrder.sorted(list) { it.sectionNumber }
+                .sortedWith(compareBy<CourseSection> { typeOrder[it.classType] ?: 9 }.thenBy { it.classType })
         }
 
         fun makeStats(list: List<CourseSection>): CourseStats {

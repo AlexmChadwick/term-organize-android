@@ -162,7 +162,7 @@ data class SearchDocument(
         subjectWords = SearchText.words(subjectName),
         instructorNames = instructorNames,
         instructorWords = instructorNames.flatMap { SearchText.words(it) },
-        descriptionWords = SearchText.words(course.description).filter { it.length >= 3 }.toSet(),
+        descriptionWords = SearchText.words(course.description).filter { SearchText.length(it) >= 3 }.toSet(),
         topicWords = sectionTitles.flatMap { SearchText.words(it) },
         nupathShorts = course.nupaths.map { it.short.lowercase(Locale.US) }.toSet(),
     )
@@ -184,16 +184,19 @@ object SearchText {
     )
 
     fun normalize(s: String): String {
-        val folded = Normalizer.normalize(s, Normalizer.Form.NFD)
-            .replace("\\p{Mn}+".toRegex(), "")
-            .lowercase(Locale.US)
+        val stripped = Normalizer.normalize(s, Normalizer.Form.NFD).replace(marks, "").lowercase(Locale.US)
+        val folded = Normalizer.normalize(stripped, Normalizer.Form.NFC)
         val out = StringBuilder()
         var lastWasSpace = true
-        for (ch in folded) {
-            if (ch.isLetter() || ch.isDigit()) {
-                out.append(ch)
+        var i = 0
+        // Code points, not Chars: letters outside the basic plane take two Chars.
+        while (i < folded.length) {
+            val ch = folded.codePointAt(i)
+            i += Character.charCount(ch)
+            if (isWordPart(ch) || (!lastWasSpace && Character.getType(ch) == Character.COMBINING_SPACING_MARK.toInt())) {
+                out.appendCodePoint(ch)
                 lastWasSpace = false
-            } else if (ch == '&') {
+            } else if (ch == '&'.code) {
                 if (!lastWasSpace) out.append(' ')
                 out.append("and ")
                 lastWasSpace = true
@@ -205,6 +208,28 @@ object SearchText {
         return out.toString().trim()
     }
 
+    private val marks = "\\p{Mn}+".toRegex()
+
+    private fun isWordPart(ch: Int): Boolean = Character.isLetter(ch) || when (Character.getType(ch).toByte()) {
+        Character.DECIMAL_DIGIT_NUMBER, Character.LETTER_NUMBER, Character.OTHER_NUMBER -> true
+        else -> false
+    }
+
+    /** Length in characters a reader would count, so one supplementary letter is one. */
+    fun length(s: String): Int = s.codePointCount(0, s.length)
+
+    fun prefix(s: String, count: Int): String = if (length(s) <= count) s else s.substring(0, s.offsetByCodePoints(0, count))
+
+    private fun codePoints(s: String): IntArray {
+        val out = IntArray(length(s))
+        var at = 0
+        for (i in out.indices) {
+            out[i] = s.codePointAt(at)
+            at += Character.charCount(out[i])
+        }
+        return out
+    }
+
     fun expandAliases(normalized: String, subjectCodes: Set<String>): String =
         normalized.split(' ').filter { it.isNotEmpty() }.joinToString(" ") { word ->
             if (word.uppercase(Locale.US) in subjectCodes) word else aliases[word] ?: word
@@ -212,15 +237,17 @@ object SearchText {
 
     fun words(s: String): List<String> = normalize(s).split(' ').filter { it.isNotEmpty() }
 
-    fun editDistance(a: String, b: String, limit: Int): Int {
-        if (a.isEmpty() || b.isEmpty()) return maxOf(a.length, b.length)
-        if (kotlin.math.abs(a.length - b.length) > limit) return limit + 1
-        var prev = IntArray(b.length + 1) { it }
-        var curr = IntArray(b.length + 1)
-        for (i in 1..a.length) {
+    fun editDistance(first: String, second: String, limit: Int): Int {
+        val a = codePoints(first)
+        val b = codePoints(second)
+        if (a.isEmpty() || b.isEmpty()) return maxOf(a.size, b.size)
+        if (kotlin.math.abs(a.size - b.size) > limit) return limit + 1
+        var prev = IntArray(b.size + 1) { it }
+        var curr = IntArray(b.size + 1)
+        for (i in 1..a.size) {
             curr[0] = i
             var rowMin = curr[0]
-            for (j in 1..b.length) {
+            for (j in 1..b.size) {
                 val cost = if (a[i - 1] == b[j - 1]) 0 else 1
                 curr[j] = minOf(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
                 rowMin = minOf(rowMin, curr[j])
@@ -230,7 +257,7 @@ object SearchText {
             prev = curr
             curr = tmp
         }
-        return prev[b.length]
+        return prev[b.size]
     }
 }
 
@@ -263,10 +290,10 @@ object SearchEngine {
         val subjects = index.activeSubjects.filter { subject ->
             val name = SearchText.normalize(subject.name)
             subject.code.lowercase(Locale.US) == rawNormalized || name == rawNormalized || name == normalized ||
-                (rawNormalized.length >= 4 && name.startsWith(rawNormalized))
+                (SearchText.length(rawNormalized) >= 4 && name.startsWith(rawNormalized))
         }
         val rawTokens = rawNormalized.split(' ').filter { it.isNotEmpty() }
-        val instructors = if (rawTokens.all { it.length >= 2 } && !rawTokens.all { t -> t.all { it.isDigit() } }) {
+        val instructors = if (rawTokens.all { SearchText.length(it) >= 2 } && !rawTokens.all { t -> t.all { it.isDigit() } }) {
             index.instructors.filter { instructor ->
                 val words = SearchText.words(instructor.displayName)
                 rawTokens.all { t -> words.any { it.startsWith(t) } }
@@ -313,6 +340,7 @@ object SearchEngine {
         val meaningful = tokens.filter { it !in SearchText.stopWords }
         val wantsIntro = tokens.any { it == "intro" || it == "introduction" || it == "introductory" }
         for (token in if (meaningful.isEmpty()) tokens else meaningful) {
+            val length = SearchText.length(token)
             var best = 0.0
             var bestNote: String? = null
             if (token == doc.subjectLower) best = maxOf(best, 50.0)
@@ -320,27 +348,27 @@ object SearchEngine {
             else if (token.all { it.isDigit() } && doc.numberLower.startsWith(token)) best = maxOf(best, 30.0)
             if (token in doc.titleWords) {
                 best = maxOf(best, 40.0); titleHits++
-            } else if (token.length >= 2 && doc.titleWords.any { it.startsWith(token) }) {
+            } else if (length >= 2 && doc.titleWords.any { it.startsWith(token) }) {
                 best = maxOf(best, 28.0); titleHits++
             }
-            if (doc.subjectWords.any { it.startsWith(token) }) best = maxOf(best, if (token.length >= 3) 20.0 else 8.0)
+            if (doc.subjectWords.any { it.startsWith(token) }) best = maxOf(best, if (length >= 3) 20.0 else 8.0)
             if (token in doc.nupathShorts) best = maxOf(best, 15.0)
-            if (best == 0.0 && token.length >= 2 && doc.topicWords.any { it.startsWith(token) }) {
+            if (best == 0.0 && length >= 2 && doc.topicWords.any { it.startsWith(token) }) {
                 best = 24.0; bestNote = "Topic match"
             }
-            if (best == 0.0 && token.length >= 2 && doc.instructorWords.any { it.startsWith(token) }) {
+            if (best == 0.0 && length >= 2 && doc.instructorWords.any { it.startsWith(token) }) {
                 best = 22.0
                 val name = doc.instructorNames.firstOrNull { SearchText.words(it).any { w -> w.startsWith(token) } }
                 if (name != null) bestNote = "Taught by $name"
             }
-            if (best == 0.0 && token.length >= 3 && (token in doc.descriptionWords || (token.length >= 5 && doc.descriptionWords.any { it.startsWith(token) }))) {
+            if (best == 0.0 && length >= 3 && (token in doc.descriptionWords || (length >= 5 && doc.descriptionWords.any { it.startsWith(token) }))) {
                 best = 6.0; bestNote = "Description mentions \u201c$token\u201d"
             }
-            if (best == 0.0 && token.length >= 4) {
-                val limit = if (token.length >= 7) 2 else 1
+            if (best == 0.0 && length >= 4) {
+                val limit = if (length >= 7) 2 else 1
                 if (doc.titleWords.any {
                         SearchText.editDistance(it, token, limit) <= limit ||
-                            (it.length > token.length && SearchText.editDistance(it.take(token.length), token, 1) <= 1)
+                            (SearchText.length(it) > length && SearchText.editDistance(SearchText.prefix(it, length), token, 1) <= 1)
                     }
                 ) {
                     best = 12.0; titleHits++
@@ -352,7 +380,7 @@ object SearchEngine {
         }
         if (doc.titleNormalized == phrase) total += 150
         else if (doc.titleNormalized.startsWith(phrase)) total += 80
-        else if (phrase.length >= 4 && phrase in doc.titleNormalized) total += 50
+        else if (SearchText.length(phrase) >= 4 && phrase in doc.titleNormalized) total += 50
         if (titleHits >= maxOf(1, meaningful.size)) {
             total += 25; note = null
         }
@@ -367,7 +395,7 @@ object SearchEngine {
     fun sort(results: List<SearchResult>, sort: SearchSort): List<SearchResult> = when (sort) {
         SearchSort.RELEVANCE -> results.sortedWith(compareByDescending<SearchResult> { it.score }.thenBy { it.course.key })
         SearchSort.COURSE_NUMBER -> results.sortedBy { it.course.key }
-        SearchSort.TITLE -> results.sortedBy { it.course.title.lowercase(Locale.US) }
+        SearchSort.TITLE -> StandardOrder.sorted(results) { it.course.title }
         SearchSort.OPEN_SEATS -> results.sortedWith(compareByDescending<SearchResult> { it.stats.seatsRemaining }.thenBy { it.course.key })
     }
 }
