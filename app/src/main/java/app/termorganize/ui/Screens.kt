@@ -2178,7 +2178,10 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
     val context = LocalContext.current
     var license by remember { mutableStateOf("") }
     var thirdPartyNotices by remember { mutableStateOf("") }
+    var privacyPolicy by remember { mutableStateOf("") }
+    var showPrivacy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
+        privacyPolicy = context.assets.open("legal/PRIVACY.txt").bufferedReader().use { it.readText() }
         license = runCatching { context.assets.open("legal/LICENSE.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
         thirdPartyNotices = runCatching { context.assets.open("legal/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
     }
@@ -2205,6 +2208,12 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
         OutlinedButton(onClick = onImportJson, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Import data") }
         Text("Legal", style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.disclaimer), style = MaterialTheme.typography.bodyLarge)
+        TextButton(onClick = { showPrivacy = !showPrivacy }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (showPrivacy) "Hide privacy policy" else "Privacy policy")
+        }
+        if (showPrivacy) {
+            Text(privacyPolicy, style = MaterialTheme.typography.bodyMedium)
+        }
         Text(
             "Term Organize is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and watchlist rules are derived from SearchNEU. Course data is published by Northeastern University and is not covered by that license. This app is unofficial and is not affiliated with Northeastern University or Sandbox.",
             style = MaterialTheme.typography.bodyMedium,

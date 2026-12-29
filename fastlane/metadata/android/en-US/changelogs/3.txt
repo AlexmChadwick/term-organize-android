@@ -1,0 +1,3 @@
+Version 1.1.0 includes course search, a weekly schedule builder, watchlists and degree planning. Check waitlist counts alongside open seats and see conflicts on the week grid.
+
+Unofficial, not affiliated with Northeastern University or Sandbox.

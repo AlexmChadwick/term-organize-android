@@ -29,4 +29,5 @@ grep -F '# compiler: R8' "$mapping"
 grep -F 'app.termorganize.work.SeatCheckWorker -> app.termorganize.work.SeatCheckWorker:' "$mapping"
 grep -F 'app.termorganize.data.AppDatabase_Impl -> app.termorganize.data.AppDatabase_Impl:' "$mapping"
 unzip -p "$apk" assets/legal/LICENSE.txt | cmp - LICENSE
+unzip -p "$bundle" base/assets/legal/PRIVACY.txt | cmp - app/src/main/assets/legal/PRIVACY.txt
 unzip -p "$bundle" base/assets/legal/THIRD_PARTY_NOTICES.txt | cmp - app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt
