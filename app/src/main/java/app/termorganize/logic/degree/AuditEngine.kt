@@ -66,6 +66,9 @@ internal class AuditEngine(
     private val rules = sections.flatMap { it.groups.flatMap { group -> group.rules } }
     private val pool = LinkedHashMap<String, DegreeAudit.CourseUse>()
     private val instances = LinkedHashMap<CourseKey, MutableList<String>>()
+    // Preserve every plan row for notes and unused courses. Only credited rows can
+    // enter either the initial match or the later search for a better assignment.
+    private val credited: List<String>
     private val available = HashSet<String>()
     private val used = LinkedHashMap<String, MutableList<DegreeAudit.CourseUse>>()
     private val optionsCounted = HashMap<String, Int>()
@@ -122,7 +125,8 @@ internal class AuditEngine(
         }
         plan.completed.forEach { offer(it, null) }
         plan.terms.forEach { term -> term.courses.forEach { offer(it, term.name) } }
-        available += pool.keys
+        credited = pool.values.filter { it.credits > 0 }.map { it.id }
+        available += credited
     }
 
     fun run(): DegreeAudit.Result {
@@ -185,7 +189,7 @@ internal class AuditEngine(
             requirements,
             results,
             general,
-            remaining(),
+            pool.values.filter { it.credits <= 0 || it.id in available },
             pool.values.filter { it.isCompleted }.sumOf { maxOf(0.0, it.credits) },
             pool.values.filter { !it.isCompleted }.sumOf { maxOf(0.0, it.credits) },
             requirements.totalHours,
@@ -646,7 +650,7 @@ internal class AuditEngine(
 
     private fun ensureBestMatching(): Boolean {
         val pinned = used.values.flatten().filter { it.bySubstitution }.map { it.id }.toSet()
-        val free = pool.keys.filter { it !in pinned }.sortedWith(::comesFirst)
+        val free = credited.filter { it !in pinned }.sortedWith(::comesFirst)
         if (free.isEmpty() || free.size > 128) return false
         val index = free.withIndex().associate { it.value to it.index }
         val credits = free.map { maxOf(0.0, pool[it]?.credits ?: 0.0) }
@@ -1116,6 +1120,8 @@ internal class AuditEngine(
     }
 
     private fun nupaths(use: DegreeAudit.CourseUse): Set<NUPath>? {
+        // Rows with no credit cannot supply an attribute or keep a check pending.
+        if (use.credits <= 0 && !isCoop(use)) return emptySet()
         attributes.nupaths[use.key]?.let { return it }
         if (isCoop(use)) return emptySet()
         for (other in equivalences.group(use.key)) if (other != use.key) attributes.nupaths[other]?.let { return it }
@@ -1125,7 +1131,7 @@ internal class AuditEngine(
     private fun sortedPool() = pool.values.sortedBy { it.order }
 
     private fun isCoop(use: DegreeAudit.CourseUse) =
-        use.key.subject == "COOP" || Regex("""(?i)co-?op\s+(?:work\s+)?experience|cooperative\s+education""").containsMatchIn(use.title)
+        DegreePlanCourse.isCoop(use.key, use.title)
 
     companion object {
         private fun isNupathNote(note: String) =
