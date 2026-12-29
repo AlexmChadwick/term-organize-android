@@ -182,7 +182,14 @@ class AppModel internal constructor(
         }
     }
 
-    private fun adopt(catalog: TermCatalog) {
+    /**
+     * Adopts a catalog as the open term. The index build runs on a worker thread so the
+     * largest cached catalogs never block the main thread. When [replaceOnlyIf] is given,
+     * the adoption is skipped unless that exact index is still the open one, so a slow
+     * build cannot overwrite a newer catalog. Returns whether the catalog was adopted.
+     */
+    private suspend fun adopt(catalog: TermCatalog, replaceOnlyIf: CatalogIndex? = null): Boolean {
+        if (replaceOnlyIf != null && _index.value !== replaceOnlyIf) return false
         val clamped = CreditSync.clampSaved(_user.value, catalog)
         if (clamped !== _user.value) {
             _user.value = clamped
@@ -190,7 +197,9 @@ class AppModel internal constructor(
                 dao.upsert(UserRow(json = UserJson.encode(clamped)))
             }
         }
-        _index.value = CatalogIndex.build(catalog)
+        val built = withContext(Dispatchers.Default) { CatalogIndex.build(catalog) }
+        if (replaceOnlyIf != null && _index.value !== replaceOnlyIf) return false
+        _index.value = built
         _status.value = ""
         _syncLabel.value = ""
         if (_availableTerms.value.none { it.code == catalog.term.code }) {
@@ -202,6 +211,7 @@ class AppModel internal constructor(
         viewModelScope.launch(Dispatchers.IO) {
             CourseAppSearch.index(getApplication(), code, courses)
         }
+        return true
     }
 
     fun termLabel(code: String): String {
@@ -937,7 +947,7 @@ class AppModel internal constructor(
                     beforeCourseDetailsSave?.invoke()
                     if (_index.value !== current) return@withLock
                     withContext(Dispatchers.IO) { catalogs.save(catalog) }
-                    if (_index.value === current) adopt(catalog)
+                    adopt(catalog, replaceOnlyIf = current)
                 }
             } finally {
                 loadingCourseDetails.remove(request)
@@ -963,10 +973,10 @@ class AppModel internal constructor(
             }
             fresh.onSuccess { sections ->
                 val applied = courseDetailsWrites.withLock {
-                    val next = _index.value?.replacingCourse(key, null, sections)?.catalog ?: return@withLock false
+                    val current = _index.value ?: return@withLock false
+                    val next = current.replacingCourse(key, null, sections).catalog
                     withContext(Dispatchers.IO) { catalogs.save(next) }
-                    adopt(next)
-                    true
+                    adopt(next, replaceOnlyIf = current)
                 }
                 if (applied) onDone(sections)
             }.onFailure { _error.value = it.message ?: "Couldn’t refresh seats" }
@@ -990,29 +1000,31 @@ class AppModel internal constructor(
     fun publishWidget() {
         val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
         val index = _index.value ?: return
-        val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
-            section.weeklyMeetings.flatMap { meeting ->
-                meeting.days.indices.map { day ->
-                    WidgetMeeting(
-                        "${section.crn}-$day-${meeting.start}",
-                        section.crn,
-                        section.courseKey.description,
-                        section.title,
-                        meeting.locationLabel,
-                        section.classType,
-                        day,
-                        meeting.start ?: 0,
-                        meeting.end ?: 0,
-                        plan.courses.firstOrNull { it.key == section.courseKey }?.colorIndex ?: 0,
-                        meeting.startDate,
-                        meeting.endDate,
-                    )
-                }
-            }
-        }
-        val data = WidgetScheduleData(System.currentTimeMillis(), plan.termCode, index.term.name, plan.name, meetings = meetings)
-        WidgetFiles.save(getApplication(), data)
         viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
+                    section.weeklyMeetings.flatMap { meeting ->
+                        meeting.days.indices.map { day ->
+                            WidgetMeeting(
+                                "${section.crn}-$day-${meeting.start}",
+                                section.crn,
+                                section.courseKey.description,
+                                section.title,
+                                meeting.locationLabel,
+                                section.classType,
+                                day,
+                                meeting.start ?: 0,
+                                meeting.end ?: 0,
+                                plan.courses.firstOrNull { it.key == section.courseKey }?.colorIndex ?: 0,
+                                meeting.startDate,
+                                meeting.endDate,
+                            )
+                        }
+                    }
+                }
+                val data = WidgetScheduleData(System.currentTimeMillis(), plan.termCode, index.term.name, plan.name, meetings = meetings)
+                WidgetFiles.save(getApplication(), data)
+            }
             UpNextWidget().updateAll(getApplication())
             AgendaWidget().updateAll(getApplication())
         }
