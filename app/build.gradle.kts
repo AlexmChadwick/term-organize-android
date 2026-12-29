@@ -9,9 +9,14 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-fun signingValue(name: String): String? =
-    System.getenv(name)?.takeIf { it.isNotBlank() }
-        ?: findProperty(name)?.toString()?.takeIf { it.isNotBlank() }
+// Keep the disposable signing check separate from real release artifacts.
+if (providers.gradleProperty("releaseSmokeTest").isPresent) {
+    layout.buildDirectory.set(layout.projectDirectory.dir("build/signing-test"))
+}
+
+val signingEnvironment = listOf(
+    "ANDROID_KEYSTORE_PATH", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD",
+).associateWith { providers.environmentVariable(it).orNull }
 
 android {
     namespace = "app.termorganize"
@@ -28,31 +33,30 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
-    val keystorePath = signingValue("ANDROID_KEYSTORE_PATH")
-    val keystorePassword = signingValue("ANDROID_KEYSTORE_PASSWORD")
-    val keyAliasName = signingValue("ANDROID_KEY_ALIAS")
-    val keyPassword = signingValue("ANDROID_KEY_PASSWORD")
-
-    signingConfigs {
-        create("release") {
-            if (keystorePath != null && keystorePassword != null && keyAliasName != null && keyPassword != null) {
-                storeFile = file(keystorePath)
-                storePassword = keystorePassword
-                keyAlias = keyAliasName
-                this.keyPassword = keyPassword
-                storeType = "PKCS12"
-            }
+    // Unsigned builds are useful for contributors and F-Droid. Never fall back to the debug key.
+    val releaseSigning = if (signingEnvironment.values.any { it != null } ||
+        providers.gradleProperty("requireReleaseSigning").isPresent
+    ) {
+        val missing = signingEnvironment.filterValues { it.isNullOrBlank() }.keys
+        require(missing.isEmpty()) { "Missing release signing variables: ${missing.joinToString()}" }
+        val keystore = File(signingEnvironment.getValue("ANDROID_KEYSTORE_PATH")!!)
+        require(keystore.isAbsolute && keystore.isFile && keystore.canRead()) {
+            "ANDROID_KEYSTORE_PATH must be an absolute path to a readable PKCS12 file"
         }
-    }
+        signingConfigs.create("release") {
+            storeFile = keystore
+            storeType = "PKCS12"
+            storePassword = signingEnvironment.getValue("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = signingEnvironment.getValue("ANDROID_KEY_ALIAS")
+            keyPassword = signingEnvironment.getValue("ANDROID_KEY_PASSWORD")
+        }
+    } else null
 
     buildTypes {
         release {
-            isMinifyEnabled = false
-            signingConfig = if (signingConfigs.getByName("release").storeFile != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = releaseSigning
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

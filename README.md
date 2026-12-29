@@ -96,9 +96,9 @@ echo "sdk.dir=$HOME/android-sdk" > local.properties
 `assemble` writes:
 
 - `app/build/outputs/apk/debug/app-debug.apk`
-- `app/build/outputs/apk/release/app-release.apk`
+- `app/build/outputs/apk/release/app-release-unsigned.apk` without signing inputs, or `app-release.apk` with them
 
-With no `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, the release build is signed with the debug keystore. No signing keys are stored in this repository (`app/build.gradle.kts`).
+Release builds use R8 and resource shrinking. Signing reads four environment variables only. Set `ANDROID_KEYSTORE_PATH` to an absolute path to a private PKCS12 file outside the repository and supply `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` through a secret manager. A partial configuration fails. Leave all four unset for an unsigned build. Add `-PrequireReleaseSigning` to fail if any input is missing. No release falls back to the debug key.
 
 Copy the debug APK to the phone. In Settings, Apps, Special app access, Install unknown apps, allow the file manager. Open the APK and install it. Android Studio can also run the `app` configuration.
 
