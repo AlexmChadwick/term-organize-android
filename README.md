@@ -6,7 +6,7 @@ This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern
 
 The app is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and seat-alert rules are derived from [SearchNEU](https://github.com/sandboxnu/searchneu). See [NOTICE.md](NOTICE.md), which also lists the third-party libraries, and [LICENSE](LICENSE). Course and catalog text is published by Northeastern University and is not covered by the AGPL grant.
 
-The [Play Store copy](fastlane/metadata/android/en-US) and [Data safety answers](docs/PLAY_DATA_SAFETY.md) are drafts. Build an APK and install it yourself. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 3, after code 2 in the earlier release candidate). Settings shows that version name.
+The [Play Store copy](fastlane/metadata/android/en-US), [Data safety answers](docs/PLAY_DATA_SAFETY.md) and [F-Droid metadata](fdroid/metadata/app.termorganize.yml) are drafts. See the [Android release checklist](docs/RELEASE_CHECKLIST.md) for verification and outstanding approvals. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 3, after code 2 in the earlier release candidate). Settings shows that version name.
 
 Paths below are under `app/src/main/java/app/termorganize/` unless another path is given.
 
@@ -82,15 +82,15 @@ From `app/build.gradle.kts` and `build.gradle.kts`:
 
 GitHub Actions (`.github/workflows/ci.yml`) uses Temurin 17 and installs `platforms;android-36` and `build-tools;36.0.0`.
 
+The examples use the shared Linux builder's native build lock. Set the paths to the installed JDK and SDK. On a standalone machine you can call the wrapper directly.
+
 ```bash
-export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # your JDK 17 path
-
-# local.properties, if the SDK is not already on ANDROID_HOME
-echo "sdk.dir=$HOME/android-sdk" > local.properties
-
-./gradlew test                     # JUnit + Robolectric
-./gradlew :app:lint
-./gradlew assemble
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export ANDROID_HOME="$HOME/Android/Sdk"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+flock /workspace/.native-build.lock ./gradlew test  # JUnit + Robolectric
+flock /workspace/.native-build.lock ./gradlew :app:lint :app:lintRelease
+flock /workspace/.native-build.lock ./gradlew assemble
 ```
 
 `./gradlew test` runs the debug unit-test variant. Release unit tests are not registered: Compose hosts need `ui-test-manifest`, and that dependency stays on `debugImplementation` so the test activity is not in the release APK (`app/build.gradle.kts`). `:app:testDebugUnitTest` runs the same suite.
@@ -108,7 +108,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs three jobs on Ubuntu for each p
 
 `release` checks that partial signing fails, builds an unsigned release, then uses a disposable PKCS12 to verify the minified APK and Android App Bundle. It validates the bundle with bundletool. On an isolated API 35 emulator, CI checks that the offline release opens the bundled catalog with its disclaimer, then runs the debug instrumented test. Run `flock /workspace/.native-build.lock tools/check-release.sh --no-daemon` on the shared Linux builder without a device. Add `--emulator` before `--no-daemon` on a clean runner with the API 35 Google APIs x86_64 image and KVM. The script uses `app/build/signing-test/` and removes the temporary key and signed outputs. CI does not use production credentials or publish release artifacts.
 
-`dashes` fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
+`dashes` checks the Play text and shell scripts. It also fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
 
 ```bash
 python3 tools/check-dashes.py origin/main...HEAD
@@ -119,7 +119,7 @@ Unit tests read the bundled catalogs because the test source set includes `src/m
 `app/src/androidTest` has one instrumented test (`AppInstrumentedTest.kt`). It needs a device:
 
 ```bash
-./gradlew :app:connectedDebugAndroidTest
+flock /workspace/.native-build.lock ./gradlew :app:connectedDebugAndroidTest
 ```
 
 ## License
