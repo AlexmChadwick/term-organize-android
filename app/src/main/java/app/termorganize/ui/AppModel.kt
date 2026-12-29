@@ -39,6 +39,7 @@ import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
 import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
+import app.termorganize.logic.degree.AddCourseSearch
 import app.termorganize.logic.degree.CatalogProgram
 import app.termorganize.logic.degree.CatalogYear
 import app.termorganize.logic.degree.CourseEquivalence
@@ -47,6 +48,7 @@ import app.termorganize.logic.degree.DegreeCourseAttributes
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanAnalysis
 import app.termorganize.logic.degree.DegreePlanAutofill
+import app.termorganize.logic.degree.DegreePlanCatalogSnapshot
 import app.termorganize.logic.degree.DegreePlanEditing
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanFormat
@@ -100,6 +102,7 @@ import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
 import app.termorganize.logic.search.SearchQuery
+import app.termorganize.logic.search.SearchResult
 import app.termorganize.logic.widget.WidgetMeeting
 import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
@@ -127,6 +130,8 @@ class AppModel internal constructor(
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
+    private val degreeIndexLock = Any()
+    private val degreeIndexCache = HashMap<String, CatalogIndex>()
     private val offeringDirectory = File(app.filesDir, "course-info")
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
@@ -183,6 +188,7 @@ class AppModel internal constructor(
     }
 
     private fun adopt(catalog: TermCatalog) {
+        synchronized(degreeIndexLock) { degreeIndexCache.clear() }
         val clamped = CreditSync.clampSaved(_user.value, catalog)
         if (clamped !== _user.value) {
             _user.value = clamped
@@ -347,6 +353,68 @@ class AppModel internal constructor(
         val history = _offering.value
         if (!history.isChecked(key)) return null
         return if (season == null) history.summary(key) else history.summary(key, season)
+    }
+
+    /**
+     * Catalogs the degree screens read: the open catalog plus every Northeastern catalog saved on
+     * the device, newest first, with Banner's term list. Built indexes are cached until a catalog
+     * changes. Blocking file and index work: call off the main thread.
+     * Ported from Swift's `CatalogStore.degreePlanSnapshot`.
+     */
+    fun degreePlanSnapshot(): DegreePlanCatalogSnapshot {
+        val open = _index.value
+        val built = ArrayList<CatalogIndex>()
+        val seen = HashSet<String>()
+        fun add(index: CatalogIndex?) {
+            if (index != null && seen.add(index.term.code)) built.add(index)
+        }
+        add(open)
+        for (code in catalogs.localCodes()) {
+            if (open != null && code == open.term.code) continue
+            val cached = synchronized(degreeIndexLock) { degreeIndexCache[code] }
+            val index = cached ?: catalogs.load(code)?.let { CatalogIndex.build(it) }?.also {
+                synchronized(degreeIndexLock) { degreeIndexCache[code] = it }
+            }
+            add(index)
+        }
+        val indexes = built.filter { it.term.college == Term.College.NEU }.sortedByDescending { it.term.code }
+        val terms = (_otherTerms.value + _availableTerms.value + listOfNotNull(open?.term)).distinctBy { it.code }
+        return DegreePlanCatalogSnapshot(indexes, terms, open?.term?.code)
+    }
+
+    /**
+     * Everything the add-course sheet needs for one query: results from the semester's own catalog
+     * when it is on the device, else merged from every loaded catalog, plus the saved and recently
+     * viewed courses behind an empty search field. Blocking: call off the main thread.
+     */
+    fun addCourseSearchState(query: String, semester: DegreePlanTerm): AddCourseSearchState {
+        val snapshot = degreePlanSnapshot()
+        val own = snapshot.indexForSemester(semester)
+        val searchIndex = own ?: snapshot.reference
+        val text = query.trim()
+        val found = if (text.isEmpty) null else snapshot.searchForAdding(SearchQuery(text = text), semester)
+        val code = searchIndex?.term?.code
+        val user = _user.value
+        val savedKeys = if (code == null) emptyList() else user.saved
+            .filter { it.termCode == code }
+            .sortedByDescending { it.savedAt }
+            .map { it.key }
+        val saved = if (searchIndex == null) emptyList() else savedKeys.mapNotNull { searchIndex.course(it) }.take(20)
+        val recent = if (searchIndex == null || code == null) emptyList() else user.recents
+            .filter { it.termCode == code }
+            .sortedByDescending { it.openedAt }
+            .map { it.key }
+            .filter { it !in savedKeys }
+            .mapNotNull { searchIndex.course(it) }
+            .take(12)
+        return AddCourseSearchState(
+            results = found?.results ?: emptyList(),
+            isMerged = own == null,
+            hasCatalogs = snapshot.hasData,
+            searchTermCode = code,
+            saved = saved,
+            recent = recent,
+        )
     }
 
     fun moveSuggestions(plan: DegreePlan, term: DegreePlanTerm): List<DegreePlanReordering.Suggestion> {
@@ -665,6 +733,17 @@ class AppModel internal constructor(
             if (!plan.admits(course)) plan
             else plan.copy(terms = plan.terms.map { term -> if (term.id == termId) term.copy(courses = term.courses + course) else term })
         }
+    }
+
+    /** Adds a catalog course to a semester, with the catalog's title and default credit choice. */
+    fun addCourseToSemester(planId: String, termId: String, course: Course) {
+        val credits = VariableCredits.defaultChosen(course.creditHours, course.minCredits, course.maxCredits)
+        addPlanned(planId, termId, DegreePlanAnalysis.courseFromDraft(course.key.description, course.title, credits, course))
+    }
+
+    /** Adds a course by its code alone, when no catalog on the device lists it. */
+    fun addCourseByCode(planId: String, termId: String, key: CourseKey) {
+        addPlanned(planId, termId, DegreePlanCourse.of(key, key.description, AddCourseSearch.BY_CODE_CREDITS))
     }
 
     fun addTerm(planId: String, season: PlanSeason, year: Int) {
@@ -1057,6 +1136,18 @@ private class BannerCourseInfoFetcher(private val banner: BannerProvider) : Cour
         }
     }
 }
+
+/** Everything the add-course sheet shows for one query against one semester. */
+data class AddCourseSearchState(
+    val results: List<SearchResult> = emptyList(),
+    /** True when the semester's own catalog is missing and every loaded catalog was searched. */
+    val isMerged: Boolean = false,
+    val hasCatalogs: Boolean = false,
+    /** The term code of the catalog behind the saved and recent suggestions. */
+    val searchTermCode: String? = null,
+    val saved: List<Course> = emptyList(),
+    val recent: List<Course> = emptyList(),
+)
 
 /** Prerequisites learned for courses the open term does not list, plus equivalences from that lookup. */
 data class CourseInfoSnapshot(
