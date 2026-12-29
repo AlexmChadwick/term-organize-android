@@ -22,6 +22,24 @@ jobs:
       - name: Test the dash check against local Git histories
         run: python3 tools/test-check-dashes.py
 
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+      - name: Check unsigned and disposable-key builds with R8
+        run: |
+          sudo mkdir -p /workspace
+          sudo touch /workspace/.native-build.lock
+          sudo chown "$USER" /workspace/.native-build.lock
+          flock /workspace/.native-build.lock tools/check-release.sh --no-daemon --max-workers=2
+
   android:
     runs-on: ubuntu-latest
     steps:
@@ -39,6 +57,12 @@ jobs:
       - name: Install SDK 36
         run: yes | sdkmanager --licenses >/dev/null; sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
+      - name: Prepare native build lock
+        run: |
+          sudo mkdir -p /workspace
+          sudo touch /workspace/.native-build.lock
+          sudo chown "$USER" /workspace/.native-build.lock
+
       - name: Ensure FakeBannerClient does not appear in production source
         run: |
           if grep -rn "FakeBannerClient" app/src/main; then
@@ -50,12 +74,12 @@ jobs:
         run: python3 tools/verify-seat-parity.py
 
       - name: Resolve unit test dependencies, lint, and build the debug APK
-        run: ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
+        run: flock /workspace/.native-build.lock ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:lintRelease :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
 
       - name: Verify fixed release Banner composition
         run: |
-          ./gradlew --no-daemon :app:compileReleaseKotlin
-          tools/verify-banner-release.sh
+          flock /workspace/.native-build.lock ./gradlew --no-daemon :app:compileReleaseKotlin
+          flock /workspace/.native-build.lock tools/verify-banner-release.sh
 
       - name: Cache the Robolectric SDK for offline execution
         run: |
@@ -79,7 +103,7 @@ jobs:
               test -z "$(ip route show)"
               test -z "$(ip -6 route show default)"
               exec setpriv --reuid="$1" --regid="$2" --init-groups \
-                ./gradlew --offline --no-daemon test --stacktrace
+                flock /workspace/.native-build.lock ./gradlew --offline --no-daemon test --stacktrace
             ' _ "$(id -u)" "$(id -g)"
 
       - name: Upload debug APK
