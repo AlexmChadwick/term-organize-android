@@ -1045,8 +1045,8 @@ private fun SectionRoute(route: String, model: AppModel, back: () -> Unit) {
 private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, highlight: String? = null, embedded: Boolean = false) {
     val index by model.index.collectAsState()
     val sections = model.sections(course.key)
-    var live by remember(course.key) { mutableStateOf<List<CourseSection>?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
+    var live by remember(course.key, index?.term?.code) { mutableStateOf<List<CourseSection>?>(null) }
+    var refreshing by remember(course.key, index?.term?.code) { mutableStateOf(false) }
     val shown = live ?: sections
     val older by model.olderNote.collectAsState()
     LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
@@ -1071,8 +1071,8 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
             OutlinedButton(
                 onClick = {
                     refreshing = true
-                    model.refreshCourse(course.key) {
-                        live = it
+                    model.refreshCourse(course.key) { sections ->
+                        if (sections != null) live = sections
                         refreshing = false
                     }
                 },

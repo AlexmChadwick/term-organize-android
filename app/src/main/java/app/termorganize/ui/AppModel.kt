@@ -102,7 +102,9 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -137,6 +139,7 @@ class AppModel internal constructor(
     private val courseInfoLock = Mutex()
     private val courseDetailsWrites = Mutex()
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
+    internal var beforeSeatRefreshSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
     private val courseInfos by lazy {
         CourseInfoStore(
@@ -939,31 +942,45 @@ class AppModel internal constructor(
         }
     }
 
-    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>) -> Unit) {
-        val term = _index.value?.term?.code ?: return
+    /** [onDone] always runs. It gets null when the refresh failed or its term is no longer open. */
+    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>?) -> Unit) {
+        val term = _index.value?.term?.code ?: return onDone(null)
         val previous = sections(key)
         viewModelScope.launch {
-            val fresh = runCatching {
-                withContext(Dispatchers.IO) {
-                    banner.create().let { client ->
-                        try {
-                            val sections = client.refreshCourse(term, key, previous)
-                            CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
-                        } finally {
-                            client.close()
-                        }
+            var applied: List<CourseSection>? = null
+            try {
+                val fresh = withContext(Dispatchers.IO) {
+                    val client = banner.create()
+                    try {
+                        val sections = client.refreshCourse(term, key, previous)
+                        CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
+                    } finally {
+                        client.close()
                     }
                 }
+                if (courseDetailsWrites.withLock { saveRefreshedCourse(term, key, fresh) }) applied = fresh
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Couldn’t refresh seats"
+            } finally {
+                onDone(applied)
             }
-            fresh.onSuccess { sections ->
-                val applied = courseDetailsWrites.withLock {
-                    val next = _index.value?.replacingCourse(key, null, sections)?.catalog ?: return@withLock false
-                    withContext(Dispatchers.IO) { catalogs.save(next) }
-                    adopt(next)
-                    true
-                }
-                if (applied) onDone(sections)
-            }.onFailure { _error.value = it.message ?: "Couldn’t refresh seats" }
+        }
+    }
+
+    /** Applies seats only to the term they were requested for, even if the student switches terms during the save. */
+    private suspend fun saveRefreshedCourse(term: String, key: CourseKey, sections: List<CourseSection>): Boolean {
+        while (true) {
+            val current = _index.value?.takeIf { it.term.code == term } ?: return false
+            val next = current.replacingCourse(key, null, sections).catalog
+            beforeSeatRefreshSave?.invoke()
+            withContext(Dispatchers.IO) { catalogs.save(next) }
+            if (_index.value === current) {
+                adopt(next)
+                return true
+            }
+            // The index changed during the save. Reapply if this term was reloaded, otherwise stop.
         }
     }
 
