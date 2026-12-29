@@ -60,6 +60,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,6 +94,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -113,7 +115,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -139,6 +143,7 @@ import app.termorganize.core.model.PrerequisiteListing
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.NUPath
 import app.termorganize.core.model.Requisite
+import app.termorganize.core.model.Subject
 import app.termorganize.core.model.TimeOfDay
 import app.termorganize.logic.degree.CourseNumberLimit
 import app.termorganize.logic.degree.DegreeAudit
@@ -169,11 +174,15 @@ import app.termorganize.logic.schedule.SchedulePreferences
 import app.termorganize.logic.schedule.SchedulePreset
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
+import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
+import app.termorganize.logic.search.SearchQuery
+import app.termorganize.logic.search.SearchResponse
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
@@ -470,32 +479,70 @@ internal fun SectionSeatsText(section: CourseSection) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Unit, listDetail: Boolean = false) {
     val index by model.index.collectAsState()
     val user by model.user.collectAsState()
+    SearchContent(
+        catalog = index, initial = initial, open = open, listDetail = listDetail,
+        history = user.searchHistory, saveSearch = model::rememberSearch, indexSearch = model::courseIndexHits,
+    ) { course ->
+        CourseScreen(course, model, back = {}, embedded = true)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SearchContent(
+    catalog: CatalogIndex?,
+    initial: String,
+    open: (String) -> Unit,
+    listDetail: Boolean,
+    history: List<String>,
+    saveSearch: (String) -> Unit,
+    indexSearch: suspend (CatalogIndex, String) -> List<CourseAppSearch.Hit>?,
+    detail: @Composable (Course) -> Unit,
+) {
     var text by remember(initial) { mutableStateOf(initial) }
     var filters by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
-    val response = remember(text, filters, index) { model.search(text, filters) }
-    var indexed by remember { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
-    LaunchedEffect(text, filters, response?.results?.size, index?.term?.code) {
-        val missed = text.isNotBlank() && filters.isEmpty && response != null && response.results.isEmpty() && response.crnMatch == null
-        indexed = if (!missed) emptyList() else withContext(Dispatchers.IO) { model.courseIndexHits(text) }
+    var subject by remember(catalog?.term?.code) { mutableStateOf<Subject?>(null) }
+    val query = SearchQuery(text, filters)
+    val response = remember(query, catalog) {
+        if (catalog == null || (query.text.isBlank() && query.filters.isEmpty)) null
+        else SearchEngine.search(query, catalog)
     }
-    val browsing = response == null || (text.isBlank() && filters.isEmpty)
-    val catalogRows = response?.results?.take(80).orEmpty()
-    val rows = if (catalogRows.isNotEmpty()) {
-        catalogRows.map { result ->
-            val note = index?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
-            val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote, note).joinToString(" · ")
-            CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
+    // A code the catalog does not list is a real miss, so the index is not asked for something similar.
+    val needsIndex = catalog != null && query.text.isNotBlank() && query.filters.isEmpty &&
+        response?.isEmpty == true && !SearchEngine.isCourseCode(query.text, catalog)
+    // Kept while a seat refresh is indexed again, so the open course and selection do not disappear.
+    var indexed by remember(query, catalog?.term?.code) { mutableStateOf<List<CourseAppSearch.Hit>?>(emptyList()) }
+    var searchingIndex by remember(query, catalog) { mutableStateOf(needsIndex) }
+    LaunchedEffect(query, catalog) {
+        if (catalog != null && needsIndex) {
+            delay(INDEX_SEARCH_DELAY_MS)
+            indexed = withContext(Dispatchers.IO) { indexSearch(catalog, query.text) }
+            searchingIndex = false
         }
-    } else {
-        indexed.map { CourseResultRow(it.code, it.title, "From the AppSearch index", it.subject, it.number) }
     }
-    var selected by remember(rows.map { it.code }) { mutableIntStateOf(0) }
+    val rows = remember(response, indexed, needsIndex, catalog) {
+        fun warning(key: CourseKey) = catalog?.let { CpsRestriction.courseNote(it.sections(key)) }
+        val results = response?.results.orEmpty()
+        if (results.isNotEmpty()) {
+            results.map { result ->
+                val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote).joinToString(" · ")
+                CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number, warning(result.course.key))
+            }
+        } else if (needsIndex) {
+            indexed.orEmpty().mapNotNull { catalog?.course(CourseKey(it.subject, it.number)) }.map { course ->
+                CourseResultRow(course.code, course.title, "From the AppSearch index", course.subject, course.number, warning(course.key))
+            }
+        } else {
+            emptyList()
+        }
+    }
+    val codes = remember(rows) { rows.map { it.code } }
+    var selected by remember(codes) { mutableIntStateOf(0) }
     val safeSelected = if (rows.isEmpty()) 0 else selected.coerceIn(0, rows.lastIndex)
     val listPane: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
@@ -510,77 +557,49 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                 )
                 ChipFlow {
                     FilterChip(selected = showFilters, onClick = { showFilters = true }, label = { Text(if (filters.activeCount == 0) "Filters" else "Filters · ${filters.activeCount}") })
-                    if (text.isNotBlank()) TextButton(onClick = { model.rememberSearch(text) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save search") }
+                    if (text.isNotBlank()) TextButton(onClick = { saveSearch(text) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Save search") }
                 }
             }
             when {
-                index == null -> CircularProgressIndicator(Modifier.padding(24.dp))
-                browsing -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                catalog == null -> CircularProgressIndicator(Modifier.padding(24.dp))
+                response == null -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Recent searches", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                    if (user.searchHistory.isEmpty()) EmptyText("Nothing saved yet.")
+                    if (history.isEmpty()) EmptyText("Nothing saved yet.")
                     ChipFlow {
-                        user.searchHistory.forEach { item -> AssistChip(onClick = { text = item }, label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
+                        history.forEach { item -> AssistChip(onClick = { text = item }, label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
                     }
                 }
-                else -> Column(Modifier.weight(1f).fillMaxWidth()) {
-                    val crn = response.crnMatch
-                    if (crn != null) {
-                        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { open("section/${crn.crn}") }) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("CRN ${crn.crn}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("${crn.courseKey.description} · ${crn.title}", style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    if (response.instructors.isNotEmpty()) {
-                        Text("Professors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                        response.instructors.take(5).forEach { person ->
-                            ListItem(
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                headlineContent = { Text(person.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = {
-                                    Text(
-                                        countText(person.courseKeys.size, "course", "courses"),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                },
-                                modifier = Modifier.clickable { open("professor/${java.net.URLEncoder.encode(person.name, "UTF-8")}") },
-                            )
-                        }
-                    }
-                    Text(
-                        countText(if (catalogRows.isNotEmpty()) response.totalCount else rows.size, "course", "courses"),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                    if (rows.isEmpty()) {
-                        Text(
-                            "No courses match. Loosen a filter or try a shorter query.",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                        )
-                    } else {
-                        if (catalogRows.isEmpty()) {
+                else -> key(query, catalog.term.code) {
+                    CourseResultList(
+                        rows = rows,
+                        selected = safeSelected,
+                        onSelected = { selected = it },
+                        listDetail = listDetail,
+                        onOpen = { i -> open("course/${rows[i].subject}/${rows[i].number}") },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    ) {
+                        DirectMatches(response, catalog, open, onSubject = { subject = it })
+                        if (rows.isNotEmpty()) {
                             Text(
-                                "Nothing in the main search. The on-device index found:",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                countText(rows.size, "course", "courses"),
+                                style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             )
+                            if (response.results.isEmpty()) {
+                                Text("From the on-device index", modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                        } else if (response.isEmpty) {
+                            Text(
+                                when {
+                                    searchingIndex -> "Checking the on-device index…"
+                                    indexed == null -> "No courses match in the main search, and the on-device index isn't available right now."
+                                    else -> "No courses match. Loosen a filter or try a shorter query."
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                         }
-                        CourseResultList(
-                            rows = rows,
-                            selected = safeSelected,
-                            onSelected = { selected = it },
-                            listDetail = listDetail,
-                            onOpen = { indexInList ->
-                                val row = rows[indexInList]
-                                open("course/${row.subject}/${row.number}")
-                            },
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        )
                     }
                 }
             }
@@ -589,22 +608,96 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
     if (listDetail) {
         Row(Modifier.fillMaxSize()) {
             listPane(Modifier.weight(0.42f).fillMaxHeight())
-            val shown = catalogRows.getOrNull(safeSelected)?.course
+            val shown = rows.getOrNull(safeSelected)?.let { catalog?.course(CourseKey(it.subject, it.number)) }
             Box(Modifier.weight(0.58f).fillMaxHeight()) {
                 if (shown == null) {
                     EmptyText("Select a course to see its sections.")
                 } else {
-                    CourseScreen(shown, model, back = {}, embedded = true)
+                    detail(shown)
                 }
             }
         }
     } else {
         listPane(Modifier.fillMaxSize())
     }
-    if (showFilters && index != null) {
+    val selectedSubject = subject
+    if (selectedSubject != null && catalog != null) {
+        ModalBottomSheet(onDismissRequest = { subject = null }) {
+            Text(
+                "${selectedSubject.code} · ${selectedSubject.name}",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(16.dp).semantics { heading() },
+            )
+            val courses = remember(catalog, selectedSubject) { catalog.coursesInSubject(selectedSubject.code) }
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(courses, key = { it.key.description }) { course ->
+                    val meta = listOf(course.creditsLabel, catalog.stats(course.key).availabilityLabel)
+                    CourseHit(
+                        course.code, course.title, meta.joinToString(" · "),
+                        warning = CpsRestriction.courseNote(catalog.sections(course.key)),
+                        modifier = Modifier.clickable {
+                            subject = null
+                            open("course/${course.subject}/${course.number}")
+                        },
+                    )
+                }
+            }
+        }
+    }
+    if (showFilters && catalog != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState) {
-            FilterSheet(index!!, filters, { filters = it }, { showFilters = false })
+            FilterSheet(catalog, filters, { filters = it }, { showFilters = false })
+        }
+    }
+}
+
+@Composable
+private fun DirectMatches(
+    response: SearchResponse,
+    catalog: CatalogIndex,
+    open: (String) -> Unit,
+    onSubject: (Subject) -> Unit,
+) {
+    val crn = response.crnMatch
+    if (crn != null) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { open("section/${crn.crn}") }) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("CRN ${crn.crn}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("${crn.courseKey.description} · ${crn.title}", style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (response.subjects.isNotEmpty()) {
+        Text("Subjects", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        response.subjects.forEach { subject ->
+            val count = catalog.courseCountBySubject[subject.code] ?: 0
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text("${subject.code} · ${subject.name}") },
+                supportingContent = { Text(countText(count, "course", "courses")) },
+                modifier = Modifier.clickable(onClickLabel = "Browse subject") { onSubject(subject) },
+            )
+        }
+    }
+    if (response.instructors.isNotEmpty()) {
+        Text("Professors", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        response.instructors.forEach { person ->
+            ListItem(
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                headlineContent = { Text(person.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                supportingContent = {
+                    Text(
+                        countText(person.courseKeys.size, "course", "courses"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                modifier = Modifier.clickable { open("professor/${java.net.URLEncoder.encode(person.name, "UTF-8")}") },
+            )
         }
     }
 }
@@ -615,7 +708,12 @@ internal data class CourseResultRow(
     val meta: String,
     val subject: String,
     val number: String,
+    /** An enrollment restriction. It is shown in full, unlike [meta]. */
+    val warning: String? = null,
 )
+
+/** The same typing pause as Swift, so a query is not sent for every letter. */
+private const val INDEX_SEARCH_DELAY_MS = 150L
 
 /**
  * One step along the result list. Null means this key is not a result-list arrow.
@@ -632,7 +730,7 @@ internal fun movedResultIndex(key: Key, index: Int, count: Int): Int? {
 }
 
 /**
- * Course rows only. Arrow keys are handled on the focused row, so a search field keeps them.
+ * Direct matches scroll with the courses. Only focused course rows handle arrow keys.
  * Up and down move one row. In a list-detail layout the caller shows that row beside the list.
  */
 @Composable
@@ -643,6 +741,7 @@ internal fun CourseResultList(
     listDetail: Boolean,
     onOpen: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    header: (@Composable () -> Unit)? = null,
 ) {
     val listState = rememberLazyListState()
     var listFocused by remember { mutableStateOf(false) }
@@ -650,7 +749,8 @@ internal fun CourseResultList(
     var focusIndex by remember { mutableIntStateOf(0) }
     LaunchedEffect(focusGeneration) {
         if (focusGeneration == 0 || rows.isEmpty()) return@LaunchedEffect
-        listState.scrollToItem(focusIndex.coerceIn(0, rows.lastIndex))
+        val firstCourse = if (header == null) 0 else 1
+        listState.scrollToItem(firstCourse + focusIndex.coerceIn(0, rows.lastIndex))
     }
     LazyColumn(
         state = listState,
@@ -658,6 +758,7 @@ internal fun CourseResultList(
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (header != null) item { Column { header() } }
         items(rows.size, key = { rows[it].code + it }) { index ->
             val requester = remember { FocusRequester() }
             val row = rows[index]
@@ -679,6 +780,7 @@ internal fun CourseResultList(
                 code = row.code,
                 title = row.title,
                 meta = row.meta,
+                warning = row.warning,
                 highlighted = highlighted,
                 modifier = Modifier
                     .focusRequester(requester)
@@ -721,6 +823,7 @@ private fun CourseHit(
     code: String,
     title: String,
     meta: String,
+    warning: String? = null,
     highlighted: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -735,6 +838,9 @@ private fun CourseHit(
             if (meta.isNotBlank()) {
                 Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
+            if (warning != null) {
+                Text(warning, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            }
         }
     }
 }
@@ -747,8 +853,14 @@ internal fun FilterSheet(
     onChange: (SearchFilters) -> Unit,
     close: () -> Unit,
 ) {
+    var choosingSubjects by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    if (choosingSubjects) {
+        SubjectPicker(index, filters.subjects, { onChange(filters.copy(subjects = it)) }, { choosingSubjects = false })
+        return
+    }
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 28.dp),
+        Modifier.fillMaxWidth().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Filters", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
@@ -772,22 +884,20 @@ internal fun FilterSheet(
         }
         Text("Subjects", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            index.activeSubjects.take(24).forEach { subject ->
+            // The selected ones stay in view. The picker lists every subject.
+            index.activeSubjects.filter { it.code in filters.subjects }.forEach { subject ->
                 FilterChip(
-                    selected = subject.code in filters.subjects,
-                    onClick = {
-                        val next = filters.subjects.toMutableSet()
-                        if (!next.add(subject.code)) next.remove(subject.code)
-                        onChange(filters.copy(subjects = next))
-                    },
+                    selected = true,
+                    onClick = { onChange(filters.copy(subjects = filters.subjects - subject.code)) },
                     label = { Text(subject.code) },
-                    modifier = Modifier.semantics {
-                        contentDescription = if (subject.name.isBlank() || subject.name == subject.code) {
-                            subject.code
-                        } else "${subject.code}, ${subject.name}"
-                    },
+                    modifier = Modifier.semantics { contentDescription = spokenSubject(subject) },
                 )
             }
+            AssistChip(
+                onClick = { choosingSubjects = true },
+                label = { Text("Choose subjects") },
+                modifier = Modifier.testTag("filter-choose-subjects"),
+            )
         }
         Text("NUpath", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
@@ -806,7 +916,7 @@ internal fun FilterSheet(
         }
         Text("Level", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            (1..9).forEach { level ->
+            (0..9).forEach { level ->
                 FilterChip(
                     selected = level in filters.levels,
                     onClick = {
@@ -814,7 +924,7 @@ internal fun FilterSheet(
                         if (!next.add(level)) next.remove(level)
                         onChange(filters.copy(levels = next))
                     },
-                    label = { Text("${level}000") },
+                    label = { Text(if (level == 0) "Under 1000" else "${level}000") },
                 )
             }
         }
@@ -824,7 +934,7 @@ internal fun FilterSheet(
         SettingSwitch("No corequisites", filters.noCorequisites, tag = "filter-no-corequisites") { onChange(filters.copy(noCorequisites = it)) }
         Text("Credits", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            listOf(null to "Any", 1.0 to "1+", 3.0 to "3+", 4.0 to "4").forEach { (value, label) ->
+            listOf(null to "Any", 1.0 to "1+", 3.0 to "3+", 4.0 to "4+").forEach { (value, label) ->
                 FilterChip(
                     selected = filters.minCredits == value,
                     onClick = { onChange(filters.copy(minCredits = value)) },
@@ -838,7 +948,7 @@ internal fun FilterSheet(
         if (index.campusNames.isNotEmpty()) {
             Text("Campus", style = MaterialTheme.typography.titleSmall)
             ChipFlow {
-                index.campusNames.take(8).forEach { campus ->
+                index.campusNames.forEach { campus ->
                     FilterChip(
                         selected = campus in filters.campuses,
                         onClick = {
@@ -854,7 +964,7 @@ internal fun FilterSheet(
         if (index.classTypes.isNotEmpty()) {
             Text("Section type", style = MaterialTheme.typography.titleSmall)
             ChipFlow {
-                index.classTypes.take(6).forEach { type ->
+                index.classTypes.forEach { type ->
                     FilterChip(
                         selected = type in filters.classTypes,
                         onClick = {
@@ -926,6 +1036,68 @@ internal fun FilterSheet(
     }
 }
 
+private fun spokenSubject(subject: Subject): String =
+    if (subject.name.isBlank() || subject.name == subject.code) subject.code else "${subject.code}, ${subject.name}"
+
+/** Every subject taught this term, searchable by code or name. It takes the place of the filters inside the sheet. */
+@Composable
+private fun SubjectPicker(
+    index: CatalogIndex,
+    selected: Set<String>,
+    onChange: (Set<String>) -> Unit,
+    back: () -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    // Selected subjects come first. The order is fixed while this is open, so a tapped row does not jump away.
+    val ordered = remember(index) { index.activeSubjects.sortedBy { it.code !in selected } }
+    val needle = text.trim()
+    val shown = ordered.filter { it.code.contains(needle, ignoreCase = true) || it.name.contains(needle, ignoreCase = true) }
+    Column(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Subjects", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to filters") }
+            TextButton(
+                onClick = { onChange(emptySet()) },
+                enabled = selected.isNotEmpty(),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Clear subjects") }
+        }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier.fillMaxWidth().testTag("subject-search"),
+            label = { Text("Search subjects") },
+            singleLine = true,
+        )
+        if (shown.isEmpty()) EmptyText("No subjects match.")
+        LazyColumn(Modifier.weight(1f, fill = false).testTag("subject-list"), contentPadding = PaddingValues(bottom = 28.dp)) {
+            items(shown, key = { it.code }) { subject ->
+                val on = subject.code in selected
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Checkbox) {
+                        onChange(if (it) selected + subject.code else selected - subject.code)
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Checkbox(checked = on, onCheckedChange = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (subject.name == subject.code) subject.code else "${subject.code} · ${subject.name}")
+                        Text(
+                            countText(index.courseCountBySubject[subject.code] ?: 0, "course", "courses"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CourseRoute(route: String, model: AppModel, back: () -> Unit) {
     val index by model.index.collectAsState()
@@ -967,8 +1139,8 @@ private fun SectionRoute(route: String, model: AppModel, back: () -> Unit) {
 private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, highlight: String? = null, embedded: Boolean = false) {
     val index by model.index.collectAsState()
     val sections = model.sections(course.key)
-    var live by remember(course.key) { mutableStateOf<List<CourseSection>?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
+    var live by remember(course.key, index?.term?.code) { mutableStateOf<List<CourseSection>?>(null) }
+    var refreshing by remember(course.key, index?.term?.code) { mutableStateOf(false) }
     val shown = live ?: sections
     val older by model.olderNote.collectAsState()
     LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
@@ -993,8 +1165,8 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
             OutlinedButton(
                 onClick = {
                     refreshing = true
-                    model.refreshCourse(course.key) {
-                        live = it
+                    model.refreshCourse(course.key) { sections ->
+                        if (sections != null) live = sections
                         refreshing = false
                     }
                 },

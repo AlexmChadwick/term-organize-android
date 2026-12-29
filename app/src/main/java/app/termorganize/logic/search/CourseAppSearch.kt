@@ -5,19 +5,26 @@ package app.termorganize.logic.search
 
 import android.content.Context
 import androidx.appsearch.app.AppSearchSchema
+import androidx.appsearch.app.AppSearchSession
 import androidx.appsearch.app.GenericDocument
 import androidx.appsearch.app.PutDocumentsRequest
+import androidx.appsearch.app.RemoveByDocumentIdRequest
 import androidx.appsearch.app.SearchSpec
 import androidx.appsearch.app.SetSchemaRequest
 import androidx.appsearch.localstorage.LocalStorage
 import androidx.appsearch.platformstorage.PlatformStorage
 import app.termorganize.core.model.Course
-import java.util.concurrent.TimeUnit
+import app.termorganize.core.model.CourseKey
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.util.concurrent.ExecutionException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /**
  * On-device course index. In-app search still uses [SearchEngine]. This index is consulted only
  * when that search returns nothing, and it is also published to the system AppSearch service
- * when the device has one.
+ * when the device has one. [CourseIndexer] decides what to write and when a search may read it.
  */
 object CourseAppSearch {
     data class Hit(val subject: String, val number: String, val title: String) {
@@ -26,69 +33,55 @@ object CourseAppSearch {
 
     private const val DATABASE = "termorganize-courses"
     private const val SCHEMA = "Course"
-    private val lock = Any()
+    private const val PAGE = 200
 
-    @Volatile
-    private var namespace: String = "catalog"
+    private var localWriter: CourseIndexWriter? = null
+    private var systemWriter: CourseIndexWriter? = null
 
-    fun index(context: Context, termCode: String, courses: List<Course>): Boolean = synchronized(lock) {
-        if (courses.isEmpty()) return false
-        namespace = termCode
-        val documents = courses.map { course ->
-            GenericDocument.Builder<GenericDocument.Builder<*>>(termCode, "${course.subject}_${course.number}", SCHEMA)
-                .setPropertyString("code", course.code)
-                .setPropertyString("title", course.title)
-                .setPropertyString("subject", course.subject)
-                .setPropertyString("number", course.number)
-                .setPropertyString("description", course.description)
-                .build()
-        }
-        val local = runCatching { put(localSession(context), documents) }.isSuccess
-        runCatching {
-            val session = platformSession(context) ?: return@runCatching
-            put(session, documents)
-        }
-        local
+    /** Every model in the process shares the two writers, so their writes stay in order. */
+    @Synchronized
+    fun indexer(context: Context): CourseIndexer {
+        val app = context.applicationContext
+        val local = localWriter ?: CourseIndexWriter(
+            SessionStore { LocalStorage.createSearchSessionAsync(LocalStorage.SearchContext.Builder(app, DATABASE).build()) },
+            keepOtherTerms = true,
+        ).also { localWriter = it }
+        val system = if (android.os.Build.VERSION.SDK_INT < 31) null else systemWriter ?: CourseIndexWriter(
+            SessionStore { PlatformStorage.createSearchSessionAsync(PlatformStorage.SearchContext.Builder(app, DATABASE).build()) },
+            keepOtherTerms = false,
+        ).also { systemWriter = it }
+        return CourseIndexer(local, system)
     }
 
-    fun search(context: Context, query: String): List<Hit> = synchronized(lock) {
-        val text = query.trim()
-        if (text.isEmpty()) return emptyList()
-        runCatching { query(localSession(context), text) }.getOrDefault(emptyList())
-    }
+    internal fun documentId(key: CourseKey): String = "${key.subject}_${key.number}"
 
-    private fun put(session: androidx.appsearch.app.AppSearchSession, documents: List<GenericDocument>) {
-        session.setSchemaAsync(
-            SetSchemaRequest.Builder().addSchemas(schema()).setForceOverride(true).build(),
-        ).get(30, TimeUnit.SECONDS)
-        var start = 0
-        while (start < documents.size) {
-            val end = minOf(start + 200, documents.size)
-            val request = PutDocumentsRequest.Builder().addGenericDocuments(documents.subList(start, end)).build()
-            session.putAsync(request).get(60, TimeUnit.SECONDS)
-            start = end
-        }
-    }
-
-    private fun query(session: androidx.appsearch.app.AppSearchSession, text: String): List<Hit> {
-        val spec = SearchSpec.Builder()
-            .addFilterSchemas(SCHEMA)
-            .addFilterNamespaces(namespace)
-            .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
-            .setResultCountPerPage(20)
+    internal fun document(termCode: String, course: Course, subjectName: String): GenericDocument {
+        val keywords = listOf("${course.subject}${course.number}", course.subject, subjectName) +
+            course.nupaths.flatMap { listOf(it.short, it.title) }
+        return GenericDocument.Builder<GenericDocument.Builder<*>>(termCode, documentId(course.key), SCHEMA)
+            .setPropertyString("code", course.code)
+            .setPropertyString("title", course.title)
+            .setPropertyString("subject", course.subject)
+            .setPropertyString("number", course.number)
+            .setPropertyString("description", course.description)
+            .setPropertyString("keywords", *keywords.distinct().toTypedArray())
             .build()
-        val results = session.search(text, spec)
-        val page = results.nextPageAsync.get(15, TimeUnit.SECONDS)
-        results.close()
-        return page.mapNotNull { result ->
-            val document = result.genericDocument
-            val subject = document.getPropertyString("subject")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val number = document.getPropertyString("number").orEmpty()
-            Hit(subject, number, document.getPropertyString("title").orEmpty())
-        }
     }
 
-    private fun schema(): AppSearchSchema = AppSearchSchema.Builder(SCHEMA)
+    internal fun queryText(query: String, subjectCodes: Set<String>): String {
+        // AppSearch's plain tokenizer treats the ampersand in NUpath titles as punctuation.
+        val normalized = SearchText.normalize(query.replace('&', ' '))
+        return SearchText.expandAliases(normalized, subjectCodes)
+    }
+
+    internal fun schema(): AppSearchSchema = AppSearchSchema.Builder(SCHEMA)
+        .addProperty(
+            AppSearchSchema.StringPropertyConfig.Builder("keywords")
+                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_REPEATED)
+                .setIndexingType(AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_PREFIXES)
+                .setTokenizerType(AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_PLAIN)
+                .build(),
+        )
         .addProperty(
             AppSearchSchema.StringPropertyConfig.Builder("code")
                 .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
@@ -126,25 +119,79 @@ object CourseAppSearch {
         )
         .build()
 
-    private var local: androidx.appsearch.app.AppSearchSession? = null
-    private var platform: androidx.appsearch.app.AppSearchSession? = null
+    /** One AppSearch database, opened on first use. */
+    private class SessionStore(private val open: () -> ListenableFuture<AppSearchSession>) : CourseIndexStore {
+        @Volatile private var session: AppSearchSession? = null
 
-    private fun localSession(context: Context): androidx.appsearch.app.AppSearchSession {
-        local?.let { return it }
-        val created = LocalStorage.createSearchSessionAsync(
-            LocalStorage.SearchContext.Builder(context, DATABASE).build(),
-        ).get(30, TimeUnit.SECONDS)
-        local = created
-        return created
+        private suspend fun session(): AppSearchSession = session ?: open().await().also { session = it }
+
+        override suspend fun prepare() {
+            session().setSchemaAsync(
+                SetSchemaRequest.Builder().addSchemas(schema()).setForceOverride(true).build(),
+            ).await()
+        }
+
+        override suspend fun put(documents: List<GenericDocument>): Set<String> {
+            val request = PutDocumentsRequest.Builder().addGenericDocuments(documents).build()
+            return session().putAsync(request).await().failures.keys
+        }
+
+        override suspend fun documents(term: String?): List<CourseIndexStore.Id> {
+            val spec = SearchSpec.Builder().addFilterSchemas(SCHEMA).setResultCountPerPage(PAGE)
+                .addProjection(SCHEMA, emptyList())
+            if (term != null) spec.addFilterNamespaces(term)
+            return pages("", spec.build()) { document, _ -> CourseIndexStore.Id(document.namespace, document.id) }
+        }
+
+        override suspend fun remove(term: String, ids: Collection<String>) {
+            ids.chunked(PAGE).forEach { batch ->
+                session().removeAsync(RemoveByDocumentIdRequest.Builder(term).addIds(batch).build()).await()
+            }
+        }
+
+        override suspend fun search(term: String, text: String): List<CourseIndexStore.Match> {
+            val spec = SearchSpec.Builder()
+                .addFilterSchemas(SCHEMA)
+                .addFilterNamespaces(term)
+                .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
+                .setRankingStrategy(SearchSpec.RANKING_STRATEGY_RELEVANCE_SCORE)
+                .addProjection(SCHEMA, listOf("subject", "number"))
+                .setResultCountPerPage(PAGE)
+                .build()
+            return pages(text, spec) { document, score ->
+                val key = CourseKey(document.getPropertyString("subject").orEmpty(), document.getPropertyString("number").orEmpty())
+                CourseIndexStore.Match(key, score)
+            }
+        }
+
+        override fun reset() {
+            session?.close()
+            session = null
+        }
+
+        /** Reads until AppSearch returns an empty page, which is how it marks the end. */
+        private suspend fun <T> pages(text: String, spec: SearchSpec, read: (GenericDocument, Double) -> T): List<T> {
+            val found = mutableListOf<T>()
+            session().search(text, spec).use { results ->
+                while (true) {
+                    val page = results.nextPageAsync.await()
+                    if (page.isEmpty()) return found
+                    page.mapTo(found) { read(it.genericDocument, it.rankingSignal) }
+                }
+            }
+        }
     }
 
-    private fun platformSession(context: Context): androidx.appsearch.app.AppSearchSession? {
-        if (android.os.Build.VERSION.SDK_INT < 31) return null
-        platform?.let { return it }
-        val created = PlatformStorage.createSearchSessionAsync(
-            PlatformStorage.SearchContext.Builder(context, DATABASE).build(),
-        ).get(30, TimeUnit.SECONDS)
-        platform = created
-        return created
+    private suspend fun <T> ListenableFuture<T>.await(): T = suspendCancellableCoroutine { continuation ->
+        addListener({
+            try {
+                continuation.resume(get())
+            } catch (error: ExecutionException) {
+                continuation.resumeWithException(error.cause ?: error)
+            } catch (error: Throwable) {
+                continuation.resumeWithException(error)
+            }
+        }, Runnable::run)
+        continuation.invokeOnCancellation { cancel(false) }
     }
 }

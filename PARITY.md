@@ -33,7 +33,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Widgets: Up next, daily agenda | Glance `UpNextWidget`, `AgendaWidget` | Ported |
 | Deep links `termorganize://` and `neuclasssearch://` | `MainActivity.route` | Ported for search, schedule, next, course, and section |
 | Siri / App Intents | `res/xml/shortcuts.xml` | Ported as static shortcuts: Search courses, My schedule, Next class |
-| AppSearch course index | `logic/search/CourseAppSearch.kt` | Ported. Courses are indexed in AndroidX AppSearch local storage when a catalog opens, and published to platform storage when the device has it. In-app search still uses `SearchEngine`. AppSearch is consulted only when that search returns nothing. `SearchEngine` tests do not depend on the native Icing library. |
+| AppSearch course index | `logic/search/CourseAppSearch.kt` | Ported. Courses are indexed in AndroidX AppSearch local storage when a catalog opens, and published to platform storage when the device has it. In-app search still uses `SearchEngine`. AppSearch is consulted only when that search returns nothing and the query is not a course code. `logic/search/CourseIndexer.kt` writes changed courses, removes dropped ones, retries rejected documents, and answers a search only after the open catalog is fully indexed. All result pages are read. The system copy holds only the open term, as in Spotlight. `SearchEngine` tests do not depend on the native Icing library. |
 | Settings, disclaimer, license, export/import | Settings screen, Room, JSON | Ported. Dynamic color and dark mode are included. |
 | iCloud / CloudKit sync | None | Not ported. There is no CloudKit on Android. Local Room storage plus JSON export/import is the replacement. `CloudSyncTests.swift` was not ported. |
 
@@ -101,9 +101,9 @@ Not ported, or only partly covered:
 - `SchedulePreferencesTests` sentences that only an on-device Apple Intelligence model would fill. The deterministic parser covers the ported draft cases (times, bands, firmness, other languages, the block cap, and failure messages). It does not call a language model.
 - `DegreePlanMacSupportTests` and `ShellSupportTests` cases that only assert Mac window and menu structure.
 - `CatalogSupportTests` cases that only assert Apple file-presenter and LZFSE archive bytes. `CoreModelTests.catalogArchiveRoundTrip` is the same gap: the bundled catalog is gzip JSON, not an LZFSE archive.
-- `CourseAppSearch` on the JVM cannot load AndroidX AppSearch’s native Icing library. On a device the APK loads it. The unit test accepts a quiet empty result when the library is missing.
+- `CourseAppSearch` on the JVM cannot load AndroidX AppSearch’s native Icing library. On a device the APK loads it. `CourseIndexerTest` covers the indexing rules with an in-memory store. `CourseAppSearchDeviceTest` checks the real index on a device or emulator. CI compiles it but does not run it.
 
-`CourseAppSearchTest` checks that a missing Icing native library does not throw and does not invent hits. The library loads from the APK on a device; the JVM unit-test runner has no Android `liblog`.
+`CourseAppSearchTest` checks that a missing Icing native library is reported as an unavailable index, not as an empty result. The library loads from the APK on a device; the JVM unit-test runner has no Android `liblog`.
 
 Live Banner is used by Refresh this term, Refresh seats, Older terms, offering history, course-catalog lookup, and section-attribute lookup. Unit tests do not require the network. If Banner is down, those actions report the error and leave the snapshot in place.
 

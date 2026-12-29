@@ -98,7 +98,7 @@ class ControlAccessibilityTest {
                 subjects = listOf(Subject("CS", "Computer Science")),
             ),
         )
-        val filters = mutableStateOf(SearchFilters())
+        val filters = mutableStateOf(SearchFilters(subjects = setOf("CS", "MATH")))
         rule.setContent { FilterSheet(index, filters.value, { filters.value = it }, {}) }
         rule.onNodeWithText("CS").assertContentDescriptionEquals("CS, Computer Science")
         rule.onNodeWithText("MATH").assertContentDescriptionEquals("MATH")

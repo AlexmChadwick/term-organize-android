@@ -36,12 +36,14 @@ class CourseDetailsRaceTest {
     private val freshSeats = 77
     private val restrictionCalls = AtomicInteger()
     private val refreshFetched = AtomicBoolean()
+    @Volatile private var refreshGate: CompletableDeferred<Unit>? = null
     private val compose = createAndroidComposeRule<MainActivity>()
 
     private val banner = FakeBannerRule {
         object : FakeBannerClient() {
             override suspend fun refreshCourse(term: String, key: CourseKey, previous: List<CourseSection>): List<CourseSection> {
                 refreshFetched.set(true)
+                refreshGate?.await()
                 return previous.map { it.copy(seatsRemaining = freshSeats) }
             }
 
@@ -81,5 +83,46 @@ class CourseDetailsRaceTest {
         val saved = store.load(term)?.sections.orEmpty().associateBy { it.crn }
         assertEquals(freshSeats, model.index.value?.section(cpsCrn)?.seatsRemaining)
         assertEquals(freshSeats, saved[cpsCrn]?.seatsRemaining)
+    }
+
+    @Test
+    fun seatRefreshNeverLandsInATermOpenedWhileItWasRunning() {
+        val fall = "202710"
+        val shared = CourseKey("CS", "3000")
+        val model = compose.runOnIdle { ViewModelProvider(compose.activity)[AppModel::class.java] }
+        fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = 60_000) { compose.runOnIdle(condition) }
+        fun open(code: String) {
+            compose.runOnIdle { model.openTermCode(code) }
+            waitFor { model.index.value?.term?.code == code }
+        }
+        waitFor { model.index.value != null || model.error.value != null }
+        assertNull(model.status.value, model.error.value)
+
+        // Once while Banner is still answering, and once while the answer is being saved.
+        for (duringSave in listOf(false, true)) {
+            open(fall)
+            val gate = CompletableDeferred<Unit>()
+            var waiting = false
+            refreshFetched.set(false)
+            if (duringSave) {
+                refreshGate = null
+                model.beforeSeatRefreshSave = { waiting = true; gate.await() }
+            } else {
+                refreshGate = gate
+            }
+            var result: List<CourseSection>? = emptyList()
+            var done = false
+            compose.runOnIdle { model.refreshCourse(shared) { result = it; done = true } }
+            waitFor { if (duringSave) waiting else refreshFetched.get() }
+            open(term)
+            val before = model.sections(shared)
+            gate.complete(Unit)
+            waitFor { done }
+            assertNull(result)
+            assertEquals(term, model.index.value?.term?.code)
+            assertEquals(before, model.sections(shared))
+            val saved = CatalogStore(File(compose.activity.application.filesDir, "catalogs")).load(term)
+            assertEquals(0, saved?.sections.orEmpty().count { it.courseKey == shared && it.seatsRemaining == freshSeats })
+        }
     }
 }
