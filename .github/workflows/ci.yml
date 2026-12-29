@@ -22,6 +22,11 @@ jobs:
       - name: Test the dash check against local Git histories
         run: python3 tools/test-check-dashes.py
 
+      - name: Check store copy and release scripts
+        run: |
+          python3 tools/verify-release-metadata.py
+          shellcheck tools/*.sh
+
   release:
     runs-on: ubuntu-latest
     steps:
