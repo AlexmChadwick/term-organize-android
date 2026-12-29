@@ -5,6 +5,7 @@ import app.termorganize.core.banner.BannerMeetingFaculty
 import app.termorganize.core.banner.BannerSection
 import app.termorganize.core.banner.CatalogBuilder
 import app.termorganize.core.model.AppJson
+import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.Instructor
 import app.termorganize.core.model.Term
@@ -29,6 +30,7 @@ class EmailScrubPathTests {
 
     private fun catalog() = TermCatalog(
         term = Term("202710", "Fall 2026 Semester"),
+        courses = listOf(Course("CS", "3000", "Algorithms and Data")),
         sections = listOf(CourseSection("1", "CS", "3000", instructors = dirty)),
     )
 

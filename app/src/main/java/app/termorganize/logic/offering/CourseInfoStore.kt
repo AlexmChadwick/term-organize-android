@@ -14,6 +14,7 @@ import app.termorganize.logic.degree.DegreeCourseAttributes
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.RequisiteAnswer
 import app.termorganize.logic.search.CatalogIndex
+import kotlinx.coroutines.CancellationException
 
 /**
  * Catalog information for courses the open term does not list, plus equivalences derived from
@@ -40,6 +41,9 @@ class CourseInfoStore(
     private val infos = HashMap<CourseKey, CourseInfo>()
     private val notFound = HashSet<CourseKey>()
     private val failedAt = HashMap<CourseKey, Long>()
+
+    /** Expired records on show, with the time of the refresh that failed. Cleared by a definitive answer. */
+    private val staleAt = HashMap<CourseKey, Long>()
     private val loading = HashSet<CourseKey>()
     private var derived = CourseEquivalences.none
     private val attributeLookups = HashMap<CourseKey, CourseAttributeRepository.Lookup>()
@@ -52,6 +56,12 @@ class CourseInfoStore(
     fun info(key: CourseKey): CourseInfo? = infos[key]
 
     fun infosSnapshot(): Map<CourseKey, CourseInfo> = infos.toMap()
+
+    /** Milliseconds until an expired record among [keys] may be looked up again. Null when none is expired. */
+    fun staleRetryDelayMillis(keys: List<CourseKey>): Long? {
+        val latest = keys.mapNotNull { staleAt[it] }.maxOrNull() ?: return null
+        return (latest + retryDelayMillis + 1 - nowMillis()).coerceAtLeast(0)
+    }
 
     fun state(key: CourseKey): LookupState = when {
         key in infos -> LookupState.Found(infos.getValue(key))
@@ -103,9 +113,16 @@ class CourseInfoStore(
         if (wanted.isEmpty()) return
         attributesLoading += wanted
         version += 1
-        val results = repository.lookup(wanted, indexes)
+        val results: Map<CourseKey, CourseAttributeRepository.Lookup> = try {
+            repository.lookup(wanted, indexes)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyMap()
+        } finally {
+            attributesLoading -= wanted.toSet()
+        }
         for (key in wanted) {
-            attributesLoading -= key
             when (val result = results[key] ?: CourseAttributeRepository.Lookup.Failed) {
                 CourseAttributeRepository.Lookup.Failed -> {
                     attributeLookups[key] = CourseAttributeRepository.Lookup.Failed
@@ -135,9 +152,12 @@ class CourseInfoStore(
             val previous = infos[key]
             if (previous != null) {
                 if (info.sourceTerm < previous.sourceTerm) continue
-                info = info.copy(equivalents = previous.equivalents)
-                if (info == previous) continue
+                val knownText = previous.description.takeIf { previous.sourceTerm == info.sourceTerm }.orEmpty()
+                info = info.copy(equivalents = previous.equivalents, description = info.description.ifBlank { knownText })
             }
+            info = repository.withKnownDescription(info)
+            staleAt -= key
+            if (info == previous) continue
             infos[key] = info
             notFound -= key
             changed = true
@@ -153,11 +173,26 @@ class CourseInfoStore(
             key !in infos && key !in notFound && key !in loading &&
                 failedAt[key]?.let { now - it > retryDelayMillis } != false
         }
-        if (pending.isEmpty()) return
-        loading += pending
+        val stale = wanted.filter { key -> key !in loading && staleAt[key]?.let { now - it > retryDelayMillis } == true }
+        resolve(pending, indexes)
+        // An older loaded catalog must not stand in for the refresh of a newer expired record.
+        resolve(stale, emptyList())
+    }
+
+    private suspend fun resolve(keys: List<CourseKey>, indexes: List<CatalogIndex>) {
+        if (keys.isEmpty()) return
+        loading += keys
         version += 1
-        val results = repository.lookup(pending, indexes)
-        for (key in pending) if (key in loading) receive(results[key] ?: CourseInfoLookup.Failed, key)
+        val results: Map<CourseKey, CourseInfoLookup> = try {
+            repository.lookup(keys, indexes)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptyMap()
+        } finally {
+            loading -= keys.toSet()
+        }
+        for (key in keys) receive(results[key] ?: CourseInfoLookup.Failed, key)
     }
 
     fun equivalenceSuggestions(
@@ -187,19 +222,21 @@ class CourseInfoStore(
     }
 
     private fun receive(result: CourseInfoLookup, key: CourseKey) {
-        loading -= key
         when (result) {
             is CourseInfoLookup.Found -> {
                 infos[key] = result.info
                 notFound -= key
                 failedAt -= key
+                if (result.isStale) staleAt[key] = nowMillis() else staleAt -= key
                 rebuildEquivalences()
             }
             CourseInfoLookup.NotFound -> {
                 notFound += key
                 failedAt -= key
+                staleAt -= key
+                if (infos.remove(key) != null) rebuildEquivalences()
             }
-            CourseInfoLookup.Failed -> failedAt[key] = nowMillis()
+            CourseInfoLookup.Failed -> (if (key in infos) staleAt else failedAt)[key] = nowMillis()
         }
         version += 1
     }

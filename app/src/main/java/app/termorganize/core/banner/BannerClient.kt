@@ -17,6 +17,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
@@ -24,6 +25,8 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
+import io.ktor.http.formUrlEncode
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -56,42 +59,53 @@ open class BannerClient(
     }
     private val base = "https://nubanner.neu.edu/StudentRegistrationSsb/ssb/"
 
+    private fun HttpResponse.checked(): HttpResponse {
+        check(status.isSuccess()) { "Banner request failed (HTTP ${status.value})" }
+        return this
+    }
+
     open suspend fun fetchTerms(): List<Term> {
         val terms = BannerTermList.collect { page ->
-            val text = httpClient.get(base + "classSearch/getTerms?offset=$page&max=${BannerTermList.PAGE_SIZE}&searchTerm=").bodyAsText()
-            runCatching { AppJson.catalog.decodeFromString<List<BannerTerm>>(text) }.getOrDefault(emptyList())
+            val text = httpClient.get(base + "classSearch/getTerms?offset=$page&max=${BannerTermList.PAGE_SIZE}&searchTerm=").checked().bodyAsText()
+            AppJson.catalog.decodeFromString<List<BannerTerm>>(text)
         }
+        check(terms.isNotEmpty()) { "Banner returned no terms" }
         return terms.map { Term(it.code, HTMLText.decodeEntities(it.description)) }
     }
 
     open suspend fun openSession(term: String): String {
         val response: HttpResponse = httpClient.post(base + "term/search?mode=search") {
             contentType(ContentType.Application.FormUrlEncoded)
-            setBody("term=$term&studyPath=&studyPathText=&startDatepicker=&endDatepicker=")
+            setBody(
+                listOf(
+                    "term" to term, "studyPath" to "", "studyPathText" to "",
+                    "startDatepicker" to "", "endDatepicker" to "",
+                ).formUrlEncode(),
+            )
         }
-        val cookies = response.headers.getAll("Set-Cookie").orEmpty()
+        val cookies = response.checked().headers.getAll("Set-Cookie").orEmpty()
             .map { it.substringBefore(';') }
             .filter { it.contains('=') }
         if (cookies.isEmpty()) error("Banner did not start a search session")
         return cookies.joinToString("; ")
     }
 
-    open suspend fun searchSections(term: String, cookie: String, subject: String? = null, number: String? = null, offset: Int = 0, pageSize: Int = 500): List<BannerSection> {
-        val query = buildString {
-            append("txt_term=$term&pageOffset=$offset&pageMaxSize=$pageSize&sortColumn=subjectDescription&sortDirection=asc")
-            if (subject != null) append("&txt_subject=$subject")
-            if (number != null) append("&txt_courseNumber=$number")
-        }
-        val text = httpClient.get(base + "searchResults/searchResults?$query") {
-            header(HttpHeaders.Cookie, cookie)
-        }.bodyAsText()
-        return AppJson.catalog.decodeFromString<BannerSectionPage>(text).data.orEmpty()
-    }
+    open suspend fun searchSections(term: String, cookie: String, subject: String? = null, number: String? = null, offset: Int = 0, pageSize: Int = 500): List<BannerSection> =
+        searchPage(term, cookie, offset, pageSize, subject, number).data.orEmpty()
 
+    /**
+     * Live sections for one course. Banner matches the number as a prefix, so the complete answer is
+     * collected before it is filtered. No exact match for a course with [previous] sections is far more
+     * likely a Banner fault than a cancellation, so that is a failure and the caller keeps what it has.
+     */
     open suspend fun refreshCourse(term: String, key: CourseKey, previous: List<CourseSection>): List<CourseSection> {
-        val cookie = openSession(term)
-        val banner = searchSections(term, cookie, key.subject, key.number)
+        val (cookie, banner) = stableSnapshot(term) { cookie ->
+            cookie to collectSections(term, cookie, key.subject, key.number)
+        }
         val exact = banner.filter { it.subject == key.subject && it.courseNumber == key.number }
+        check(exact.isNotEmpty() || previous.isEmpty()) {
+            "Banner listed no sections for ${key.description}. The saved sections were kept."
+        }
         val taught = exact.map { section ->
             val fmt = runCatching { facultyMeetings(term, section.courseReferenceNumber, cookie) }.getOrDefault(emptyList())
             section.withFacultyMeetings(fmt)
@@ -99,10 +113,6 @@ open class BannerClient(
         return CatalogBuilder.makeSections(taught, previous.associateBy { it.crn })
     }
 
-    /**
-     * Instructors for one section. The search-results row leaves faculty empty;
-     * this is the call the Banner page makes when a row is expanded.
-     */
     /**
      * Restriction lists for each section. Requests run one after another so a course with many
      * sections does not stampede Banner. A failed section stays out of the map and remains unknown.
@@ -120,10 +130,16 @@ open class BannerClient(
         return found
     }
 
+    /**
+     * Instructors for one section. The search-results row leaves faculty empty;
+     * this is the call the Banner page makes when a row is expanded.
+     */
     open suspend fun facultyMeetings(term: String, crn: String, cookie: String): List<BannerMeetingFaculty> {
-        val text = httpClient.get(base + "searchResults/getFacultyMeetingTimes?term=$term&courseReferenceNumber=$crn") {
+        val text = httpClient.get(base + "searchResults/getFacultyMeetingTimes") {
+            parameter("term", term)
+            parameter("courseReferenceNumber", crn)
             header(HttpHeaders.Cookie, cookie)
-        }.bodyAsText()
+        }.checked().bodyAsText()
         return runCatching {
             AppJson.catalog.decodeFromString(BannerFacultyMeetingTimes.serializer(), text).fmt.orEmpty()
         }.getOrDefault(emptyList())
@@ -171,36 +187,74 @@ open class BannerClient(
     open suspend fun resetSearch(cookie: String) {
         httpClient.post(base + "classSearch/resetDataForm") {
             header(HttpHeaders.Cookie, cookie)
-        }
+        }.checked()
     }
 
     /**
-     * Every section in a term. Pages until Banner returns a short page or the reported total.
-     * A safety cap keeps a bad total from paging forever.
+     * Every section in a term. Fails unless Banner reports one total throughout and sends exactly that
+     * many distinct sections, because the result replaces the saved catalog.
      */
     open suspend fun fetchAllSections(
         term: String,
         pageSize: Int = 500,
         onProgress: (fetched: Int, total: Int) -> Unit = { _, _ -> },
-    ): List<BannerSection> {
-        val cookie = openSession(term)
-        val probe = searchPage(term, cookie, offset = 0, pageSize = 1)
-        val total = probe.totalCount
-        if (total <= 0) return emptyList()
+    ): List<BannerSection> = stableSnapshot(term) { cookie ->
+        val total = reportedTotal(searchPage(term, cookie, offset = 0, pageSize = 1))
+        check(total > 0) { "Banner returned no sections" }
         onProgress(0, total)
-        val all = ArrayList<BannerSection>(total)
-        val seen = HashSet<String>()
-        var page = 0
-        while (all.size < total && page < 80) {
-            val data = searchSections(term, cookie, offset = page * pageSize, pageSize = pageSize)
-            if (data.isEmpty()) break
-            for (section in data) if (seen.add(section.courseReferenceNumber)) all += section
-            onProgress(minOf(all.size, total), total)
-            page += 1
-            if (data.size < pageSize) break
-        }
-        return all
+        collectSections(term, cookie, pageSize = pageSize, expectedTotal = total, onProgress = onProgress)
     }
+
+    /** The section list changed or fell short while it was being read. A new session may get a stable one. */
+    private class UnstableSnapshotException(message: String) : IllegalStateException(message)
+
+    /** Runs [collect] in a new session, starting over when Banner's answer shifts part way through. */
+    private suspend fun <T> stableSnapshot(term: String, collect: suspend (cookie: String) -> T): T {
+        repeat(SNAPSHOT_ATTEMPTS - 1) {
+            try {
+                return collect(openSession(term))
+            } catch (_: UnstableSnapshotException) {
+                delay(250)
+            }
+        }
+        return collect(openSession(term))
+    }
+
+    /** Pages through one search. A safety cap keeps a bad total from paging forever. */
+    private suspend fun collectSections(
+        term: String,
+        cookie: String,
+        subject: String? = null,
+        number: String? = null,
+        pageSize: Int = 500,
+        expectedTotal: Int? = null,
+        onProgress: (fetched: Int, total: Int) -> Unit = { _, _ -> },
+    ): List<BannerSection> {
+        var total = expectedTotal
+        val sections = LinkedHashMap<String, BannerSection>()
+        var page = 0
+        do {
+            val response = searchPage(term, cookie, page * pageSize, pageSize, subject, number)
+            val reported = reportedTotal(response)
+            if (reported != (total ?: reported)) throw UnstableSnapshotException("Banner changed its section total during the download")
+            total = reported
+            val rows = response.data.orEmpty()
+            for (row in rows) {
+                check(row.courseReferenceNumber.isNotBlank() && row.subject.isNotBlank() && row.courseNumber.isNotBlank()) {
+                    "Banner returned a section without a CRN or course"
+                }
+                check(row.term.isNullOrBlank() || row.term == term) { "Banner returned sections for another term" }
+                sections.putIfAbsent(row.courseReferenceNumber, row)
+            }
+            onProgress(minOf(sections.size, reported), reported)
+            page += 1
+        } while (sections.size < reported && rows.size == pageSize && page < 80)
+        if (sections.size != total) throw UnstableSnapshotException("Banner returned an incomplete section list")
+        return sections.values.toList()
+    }
+
+    private fun reportedTotal(page: BannerSectionPage): Int =
+        checkNotNull(page.totalCount) { "Banner did not report a section total" }
 
     /**
      * Live sections for specific courses. One session, reset between courses.
@@ -241,12 +295,12 @@ open class BannerClient(
         subjects: suspend () -> BannerParsers.SubjectLookup,
     ): CourseInfo? {
         if (!catalogLists(course, term)) return null
-        val detailsHtml = postCourseForm("courseSearchResults/getCourseCatalogDetails", term, course)
-        val prerequisitesHtml = postCourseForm("courseSearchResults/getPrerequisites", term, course)
-        val corequisitesHtml = postCourseForm("courseSearchResults/getCorequisites", term, course)
-        val exclusionsHtml = postCourseForm("courseSearchResults/getCourseMutuallyExclusions", term, course)
+        val detailsHtml = postCourseForm("courseSearchResults/getCourseCatalogDetails", "catalog", term, course)
+        val prerequisitesHtml = postCourseForm("courseSearchResults/getPrerequisites", "preReqs", term, course)
+        val corequisitesHtml = postCourseForm("courseSearchResults/getCorequisites", "coReqs", term, course)
+        val exclusionsHtml = postCourseForm("courseSearchResults/getCourseMutuallyExclusions", "mexc", term, course)
         val lookup = subjects()
-        val descriptionHtml = postCourseForm("courseSearchResults/getCourseDescription", term, course)
+        val descriptionHtml = postCourseForm("courseSearchResults/getCourseDescription", "courseDescription", term, course)
         val details = BannerParsers.catalogDetails(detailsHtml)
         return CourseInfo(
             key = course,
@@ -265,9 +319,13 @@ open class BannerClient(
     }
 
     private suspend fun catalogLists(course: CourseKey, term: String): Boolean {
-        val query = "searchTerm=${course.subject}%20${course.number}&term=$term&offset=1&max=10"
-        val text = httpClient.get(base + "courseSearch/get_subjectcoursecombo?$query").bodyAsText()
-        val items = runCatching { AppJson.catalog.decodeFromString<List<BannerCodeDescription>>(text) }.getOrElse { return false }
+        val text = httpClient.get(base + "courseSearch/get_subjectcoursecombo") {
+            parameter("searchTerm", "${course.subject} ${course.number}")
+            parameter("term", term)
+            parameter("offset", 1)
+            parameter("max", 10)
+        }.checked().bodyAsText()
+        val items = AppJson.catalog.decodeFromString<List<BannerCodeDescription>>(text)
         return BannerParsers.catalogCodes(items, course)
     }
 
@@ -275,29 +333,51 @@ open class BannerClient(
         val response = httpClient.post(base + "searchResults/getRestrictions") {
             contentType(ContentType.Application.FormUrlEncoded)
             header(HttpHeaders.Cookie, cookie)
-            setBody("term=$term&courseReferenceNumber=$crn")
+            setBody(listOf("term" to term, "courseReferenceNumber" to crn).formUrlEncode())
         }
-        return response.bodyAsText()
+        return BannerParsers.requireFragment(response.checked().bodyAsText(), "restrictions")
     }
 
-    private suspend fun postCourseForm(path: String, term: String, course: CourseKey): String {
+    private suspend fun postCourseForm(path: String, label: String, term: String, course: CourseKey): String {
         val response = httpClient.post(base + path) {
             contentType(ContentType.Application.FormUrlEncoded)
-            setBody("courseNumber=${course.number}&subjectCode=${course.subject}&term=$term")
+            setBody(
+                listOf("courseNumber" to course.number, "subjectCode" to course.subject, "term" to term).formUrlEncode(),
+            )
         }
-        return response.bodyAsText()
+        return BannerParsers.requireFragment(response.checked().bodyAsText(), label)
     }
 
-    private suspend fun searchPage(term: String, cookie: String, offset: Int, pageSize: Int): BannerSectionPage {
-        val query = "txt_term=$term&pageOffset=$offset&pageMaxSize=$pageSize&sortColumn=subjectDescription&sortDirection=asc"
-        val text = httpClient.get(base + "searchResults/searchResults?$query") {
+    private suspend fun searchPage(
+        term: String,
+        cookie: String,
+        offset: Int,
+        pageSize: Int,
+        subject: String? = null,
+        number: String? = null,
+    ): BannerSectionPage {
+        val text = httpClient.get(base + "searchResults/searchResults") {
+            parameter("txt_term", term)
+            parameter("pageOffset", offset)
+            parameter("pageMaxSize", pageSize)
+            parameter("sortColumn", "subjectDescription")
+            parameter("sortDirection", "asc")
+            parameter("txt_subject", subject)
+            parameter("txt_courseNumber", number)
             header(HttpHeaders.Cookie, cookie)
-        }.bodyAsText()
-        return AppJson.catalog.decodeFromString(BannerSectionPage.serializer(), text)
+        }.checked().bodyAsText()
+        val page = AppJson.catalog.decodeFromString(BannerSectionPage.serializer(), text)
+        check(page.success != false && page.data != null) { "Banner section search failed" }
+        return page
     }
 
     private suspend fun fetchCodes(path: String, term: String, max: Int): List<BannerCodeDescription> {
-        val text = httpClient.get(base + "$path?searchTerm=&term=$term&offset=1&max=$max").bodyAsText()
+        val text = httpClient.get(base + path) {
+            parameter("searchTerm", "")
+            parameter("term", term)
+            parameter("offset", 1)
+            parameter("max", max)
+        }.checked().bodyAsText()
         return AppJson.catalog.decodeFromString(text)
     }
 
@@ -305,7 +385,9 @@ open class BannerClient(
         runCatching { httpClient.close() }
     }
 
-
+    private companion object {
+        const val SNAPSHOT_ATTEMPTS = 3
+    }
 }
 
 internal class BannerProvider(private val createClient: () -> BannerClient) {
