@@ -378,17 +378,34 @@ object DegreePlanAnalysis {
     }
 
     fun duplicateHeader(count: Int, hasUncredited: Boolean = false): String {
+        return repeatNotice(count, if (hasUncredited) "Copies with credit count. Attempts with no credit do not." else "Each copy still counts.")
+    }
+
+    private fun repeatNotice(count: Int, counting: String): String {
         val noun = if (count == 1) "1 course appears" else "$count courses appear"
-        val counting = if (hasUncredited) "Copies with credit count. Attempts with no credit do not." else "Each copy still counts."
         return "$noun more than once in this plan. $counting"
     }
 
-    /** The plan's duplicate warning, or null when nothing repeats. */
-    fun duplicateHeader(plan: DegreePlan): String? {
+    /**
+     * The plan's duplicate warning, or null when nothing repeats. Courses [offeredForZero] credit
+     * are finished work, so they are not described as attempts.
+     */
+    fun duplicateHeader(plan: DegreePlan, offeredForZero: (CourseKey) -> Boolean = { false }): String? {
         val rows = warnedRows(plan)
         val count = rows.mapNotNull { it.key }.distinct().size
-        return if (count == 0) null else duplicateHeader(count, rows.any { it.isUncreditedAttempt() })
+        if (count == 0) return null
+        val attempts = rows.any { it.isUncreditedAttempt(offeredForZero) }
+        if (attempts || rows.none(::carriesNoCredit)) return duplicateHeader(count, attempts)
+        val counting = when {
+            !rows.all(::carriesNoCredit) -> "Each copy with credit still counts."
+            count == 1 -> "This course carries no credit."
+            else -> "These courses carry no credit."
+        }
+        return repeatNotice(count, counting)
     }
+
+    /** Co-ops are left out because they are recognized without credit. */
+    private fun carriesNoCredit(course: DegreePlanCourse): Boolean = course.credits <= 0 && !course.isCoop
 
     fun addingAgain(termName: String): String =
         "Already in $termName. Adding it again keeps both copies."
@@ -420,8 +437,14 @@ object DegreePlanAnalysis {
     /**
      * Non-blocking warning for one duplicated row, or null when the row is not
      * duplicated. Covers completed-vs-completed, completed-vs-planned, and planned-vs-planned.
+     * A row for a course [offeredForZero] credit is not called an attempt.
      */
-    fun duplicateRowNote(plan: DegreePlan, course: DegreePlanCourse, termName: String? = null): String? {
+    fun duplicateRowNote(
+        plan: DegreePlan,
+        course: DegreePlanCourse,
+        termName: String? = null,
+        offeredForZero: (CourseKey) -> Boolean = { false },
+    ): String? {
         val key = course.key ?: return null
         if (course.id !in duplicatedRowIds(plan)) return null
         fun repeats(item: DegreePlanCourse): Boolean =
@@ -429,9 +452,11 @@ object DegreePlanAnalysis {
         fun holds(courses: List<DegreePlanCourse>): Boolean = courses.any(::repeats)
         val others = planRows(plan).filter(::repeats)
         val counting = when {
-            course.isUncreditedAttempt() -> "This attempt has no credit and does not count."
-            others.none { it.isUncreditedAttempt() } -> "Each copy still counts."
-            others.all { it.isUncreditedAttempt() } -> "Only this copy has credit and counts."
+            course.isUncreditedAttempt(offeredForZero) -> "This attempt has no credit and does not count."
+            carriesNoCredit(course) -> if (others.all(::carriesNoCredit)) "This course carries no credit." else "This copy carries no credit."
+            others.none(::carriesNoCredit) -> "Each copy still counts."
+            others.all { it.isUncreditedAttempt(offeredForZero) } -> "Only this copy has credit and counts."
+            others.all(::carriesNoCredit) -> "Only this copy has credit."
             else -> "Each copy with credit still counts."
         }
         if (plan.completed.any { it.id == course.id }) {

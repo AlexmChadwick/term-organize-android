@@ -365,7 +365,7 @@ class AppModel internal constructor(
     }
 
     private fun offeredForZero(key: CourseKey): Boolean =
-        _index.value?.course(key)?.isOfferedForZeroCredit == true || _courseInfo.value.offeredForZero(key)
+        _courseInfo.value.offeredForZero(key, _index.value)
 
     private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup {
         val course = _index.value?.course(key)
@@ -1076,4 +1076,7 @@ data class CourseInfoSnapshot(
     }
 
     fun offeredForZero(key: CourseKey): Boolean = infos[key]?.isOfferedForZeroCredit == true
+
+    fun offeredForZero(key: CourseKey, catalog: CatalogIndex?): Boolean =
+        catalog?.course(key)?.isOfferedForZeroCredit == true || offeredForZero(key)
 }

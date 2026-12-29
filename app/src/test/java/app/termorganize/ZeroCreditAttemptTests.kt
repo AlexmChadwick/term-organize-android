@@ -300,6 +300,33 @@ class ZeroCreditAttemptTests {
         assertNull(DegreePlanAnalysis.duplicateHeader(DegreePlan(name = "Plan", completed = listOf(row(cs3000, 0.0)))))
     }
 
+    @Test fun repeatedCoursesOfferedForZeroCreditAreNotCalledAttempts() {
+        val lab = CourseKey("CHEM", "1103")
+        val offered = { key: CourseKey -> key == lab }
+        val first = row(lab, 0.0)
+        val plan = planned(row(lab, 0.0)).copy(completed = listOf(first))
+        assertEquals("1 course appears more than once in this plan. This course carries no credit.", DegreePlanAnalysis.duplicateHeader(plan, offered))
+        assertEquals("Also planned in Spring 2027. This course carries no credit.", DegreePlanAnalysis.duplicateRowNote(plan, first, offeredForZero = offered))
+        assertEquals("Also planned in Spring 2027. This attempt has no credit and does not count.", DegreePlanAnalysis.duplicateRowNote(plan, first))
+
+        // A variable-credit course that starts at zero can have copies with and without credit.
+        val credited = row(lab, 2.0)
+        val varied = plan.copy(completed = listOf(first, credited), terms = emptyList())
+        assertEquals("1 course appears more than once in this plan. Each copy with credit still counts.", DegreePlanAnalysis.duplicateHeader(varied, offered))
+        assertEquals("Listed more than once in completed courses. This copy carries no credit.", DegreePlanAnalysis.duplicateRowNote(varied, first, offeredForZero = offered))
+        assertEquals("Listed more than once in completed courses. Only this copy has credit.", DegreePlanAnalysis.duplicateRowNote(varied, credited, offeredForZero = offered))
+
+        // A real attempt elsewhere in the plan is still explained.
+        val both = plan.copy(completed = listOf(first, row(cs3000, 0.0), row(cs3000, 4.0)))
+        assertEquals(
+            "2 courses appear more than once in this plan. Copies with credit count. Attempts with no credit do not.",
+            DegreePlanAnalysis.duplicateHeader(both, offered),
+        )
+        val coop = CourseKey("COOP", "3945")
+        val coops = DegreePlan(name = "Plan", completed = listOf(row(coop, 0.0), row(coop, 0.0)))
+        assertEquals("1 course appears more than once in this plan. Each copy still counts.", DegreePlanAnalysis.duplicateHeader(coops))
+    }
+
     @Test fun aTitleIsNeverReadAsAGrade() {
         for (title in listOf("W", "WP", "WF", "Withdrawn", "Withdrew")) {
             val row = DegreePlanFormat.parseCourseLine("CS 3000 (4.0 Hours) $title")!!

@@ -1578,7 +1578,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             "${plan.completedCredits} completed · ${plan.plannedCredits} planned · ${plan.completedCredits + plan.plannedCredits} total hours",
             style = MaterialTheme.typography.bodyLarge,
         )
-        val duplicateHeader = DegreePlanAnalysis.duplicateHeader(plan)
+        val duplicateHeader = DegreePlanAnalysis.duplicateHeader(plan) { courseInfo.offeredForZero(it, index) }
         if (duplicateHeader != null) {
             DuplicateWarningNote(
                 text = duplicateHeader,
@@ -1898,6 +1898,7 @@ private fun CourseRow(
         index = index,
         status = status,
         termName = termName,
+        offeredForZero = { courseInfo.offeredForZero(it, index) },
         onSetCredits = { model.setDegreeCredits(plan.id, course.id, it) },
         onRemove = { model.removeDegreeCourse(plan.id, course.id) },
     )
@@ -1910,10 +1911,11 @@ internal fun DegreeCourseRow(
     index: app.termorganize.logic.search.CatalogIndex? = null,
     status: DegreePlanAnalysis.PrerequisiteStatus = DegreePlanAnalysis.PrerequisiteStatus.Met,
     termName: String? = null,
+    offeredForZero: (CourseKey) -> Boolean = { false },
     onSetCredits: (Double) -> Unit = {},
     onRemove: () -> Unit = {},
 ) {
-    val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName)
+    val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName, offeredForZero)
     val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
