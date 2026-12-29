@@ -57,7 +57,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | `Logic/Schedule` generator, scoring, sampler, reasons, notices, blockers, ICS, calendar | `Schedule.kt`, `ScheduleEngine.kt`, `ScheduleScoring.kt`, `ScheduleSupport.kt`, `ScheduleExport.kt` | Ported |
 | `Logic/Schedule/ScheduleAssistant` | `logic/nl/PreferencesParser.kt` | Ported without a language model |
 | `Logic/DegreePlan` format, PDF, analysis, autofill, reordering, editing | `DegreePlan.kt`, `DegreePlanPdf.kt`, `DegreePlanReordering.kt`, `DegreePlanEditing.kt` | Ported |
-| `Logic/DegreePlan` feasibility (`DegreePlanFeasibility`, `DegreePlanFeasibilityModel`, `DegreePlanLoad`) | `DegreePlanFeasibility.kt` | Ported, except `DegreeMilestone.find` (the audit-based finish estimator) and the model class, which the degree screen’s existing offering load and `AppModel.refreshFeasibility` replace. `DegreePlanReorganization.propose` (prerequisite cascades, elective swaps, delay explanations) is not ported; Android’s `DegreePlanReordering` suggestions cover moves, swaps, and new semesters with their own ranking. |
+| `Logic/DegreePlan` feasibility (`DegreePlanFeasibility`, `DegreePlanFeasibilityModel`, `DegreePlanLoad`) | `DegreePlanFeasibility.kt` | The degree screen uses `rememberDegreeAssessment` with `AppModel.loadOffering` and `AppModel.loadFeasibility` in place of the Swift model. History belongs to the selected plan and open catalog. Each report also depends on the term list and current history. Android lacks `DegreeMilestone.find` (the audit-based finish estimator). `DegreePlanReorganization.propose` (prerequisite cascades, elective swaps, delay explanations) is not ported; Android’s `DegreePlanReordering` suggestions cover moves, swaps, and new semesters with their own ranking. |
 | `Logic/DegreeAudit`, petition questions | `AuditEngine.kt`, `DegreePetitionQuestions.kt` | Ported |
 | `Logic/DegreePlan` substitution editing, renumbering, note filters, substitute rows | `DegreePresentation.kt` | Ported |
 | `Logic/NUpath` | `NUpathMatching` inside `DegreeAudit.kt` | Ported (13 requirements, limited areas, co-op note) |
@@ -86,7 +86,7 @@ Ported assertion-by-assertion, unless a row says otherwise:
 | `SchedulePreferencesTests` weight table, filters, ranking, reasons, sampler, summary, presets, lenient JSON, draft grounding, blockers, survey context, reorder bridge | `SchedulePreferencesTests` (`ScheduleScoringTests`, `SchedulePreferencesFilterTests`, `SchedulePreferencesRankingTests`, `ScheduleReasonTests`, `SchedulePreferencesModelTests`, `ScheduleDraftTests`, `ScheduleBlockerTests`, `SchedulePreferencesContextTests`, `ScheduleReorderBridgeTests`, `SchedulePreferencesCatalogTests`) |
 | `DegreeRequirementsTests`, `DegreeNUpathTests`, `DegreeAuditMatchingTests` | `DegreeAuditTests` |
 | `DegreePlanTests` parse, format, PDF round-trip, prerequisites, autofill | `LogicTests` |
-| `DegreePlanReorganizationTests` feasibility cases | `DegreePlanFeasibilityTests` |
+| `DegreePlanReorganizationTests` feasibility cases | `DegreePlanFeasibilityTests`, with additional Android checks for loading order in `DegreeAssessmentRaceTest` |
 | `ShellSupportTests` watchlist and rooms, preferences sentence, widgets, active term | `LogicTests` |
 | `PrerequisiteDataTests` offering history, repositories, reordering, equivalences, title matcher, suggester, course-info store | `RemainingLogicTests`, `PortedSuiteTests` |
 | `DegreeSubstitutionPresentationTests` | `RemainingLogicTests` |
