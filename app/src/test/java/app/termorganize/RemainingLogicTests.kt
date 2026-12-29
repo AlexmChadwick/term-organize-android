@@ -1124,13 +1124,13 @@ class CourseAppSearchTest {
         assertEquals(AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_PREFIXES, keywords.indexingType)
     }
 
-    @Test fun anEmptyQueryAndAFailedIndexStayQuiet() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        assertTrue(CourseAppSearch.search(context, catalog, "   ").isEmpty())
-        val indexed = CourseAppSearch.index(context, catalog)
-        val hits = CourseAppSearch.search(context, catalog, "Algorithms")
-        if (indexed) assertTrue(hits.any { it.number == "3000" && it.title == "Algorithms" })
-        else assertTrue(hits.isEmpty())
+    /** The JVM has no Icing library, so this covers the failure path. [CourseIndexerTest] uses a fake store. */
+    @Test fun aFailedIndexIsReportedAsUnavailableRatherThanEmpty() = runBlocking {
+        val indexer = CourseAppSearch.indexer(ApplicationProvider.getApplicationContext<Context>())
+        indexer.begin(catalog)
+        val indexed = indexer.index(catalog)
+        assertEquals(emptyList<CourseAppSearch.Hit>(), indexer.search(catalog, "   "))
+        assertEquals(if (indexed) listOf("3000") else null, indexer.search(catalog, "Algorithms")?.map { it.number })
     }
 }
 

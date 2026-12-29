@@ -4,6 +4,7 @@
 package app.termorganize
 
 import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.DaySet
@@ -21,6 +22,8 @@ import app.termorganize.logic.search.CourseLevelFilter
 import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
 import app.termorganize.logic.search.SearchQuery
+import app.termorganize.logic.search.SearchSort
+import app.termorganize.logic.search.SearchText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -73,6 +76,42 @@ class SearchParityTest {
         assertEquals("chem organic chemistry", CourseAppSearch.queryText(" CHEM:Orgo ", subjects))
         assertEquals("formal quantitative reasoning", CourseAppSearch.queryText(NUPath.FQ.title, subjects))
         assertEquals("", CourseAppSearch.queryText(" - ", subjects))
+    }
+
+    @Test fun aListedSubjectAndNumberIsACourseCodeEvenWhenNoSuchCourseExists() {
+        val catalog = index()
+        for (text in listOf("CS 6225", "cs6225", "CS-6225", "cs")) assertTrue(text, SearchEngine.isCourseCode(text, catalog))
+        for (text in listOf("CSYE 6225", "cs 6225 cloud", "cloud")) assertFalse(text, SearchEngine.isCourseCode(text, catalog))
+        assertEquals(listOf(SearchEngine.CodeMention("cs", "6225")), SearchEngine.courseCodesIn("cloud, CS 6225", catalog))
+        assertTrue(SearchEngine.courseCodesIn("chem lab", catalog).isEmpty())
+    }
+
+    @Test fun lettersOutsideTheBasicPlaneCountAsOneCharacter() {
+        val deseret = "\uD801\uDC28"
+        assertEquals(deseret, SearchText.normalize(" \uD801\uDC00! "))
+        assertEquals("a $deseret b", SearchText.normalize("A-$deseret-B"))
+        assertEquals(1, SearchText.editDistance("abc$deseret", "abcd", 2))
+        assertEquals(1, SearchText.length(deseret))
+        assertEquals("\uD55C\uAD6D", SearchText.normalize("\uD55C\uAD6D"))
+        assertEquals("zoe", SearchText.normalize("Zo\u00EB"))
+    }
+
+    @Test fun titlesProfessorsAndSectionsSortByNumberAndAccent() {
+        val titles = listOf("Studio 10", "studio 2", "\u00C9tude", "Zoology", "Studio 1", "Event")
+        val sections = listOf("10", "2", "1").mapIndexed { i, number ->
+            CourseSection("0000$i", "ART", "1000", sectionNumber = number, instructors = listOf(Instructor("Studio $number")))
+        }
+        val catalog = CatalogIndex.build(
+            TermCatalog(
+                term = Term("202710", "Fall 2026"),
+                courses = titles.mapIndexed { i, title -> Course("ART", "${1000 + i}", title) },
+                sections = sections,
+            ),
+        )
+        val sorted = SearchEngine.search(SearchQuery(sort = SearchSort.TITLE), catalog).results.map { it.course.title }
+        assertEquals(listOf("\u00C9tude", "Event", "Studio 1", "studio 2", "Studio 10", "Zoology"), sorted)
+        assertEquals(listOf("1", "2", "10"), catalog.sections(CourseKey("ART", "1000")).map { it.sectionNumber })
+        assertEquals(listOf("Studio 1", "Studio 2", "Studio 10"), catalog.instructors.map { it.displayName })
     }
 
     @Test fun rawInstructorTokensAndExactCrnSurviveCourseFilters() {

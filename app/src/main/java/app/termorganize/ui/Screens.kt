@@ -114,7 +114,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -179,6 +181,7 @@ import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
@@ -496,7 +499,7 @@ internal fun SearchContent(
     listDetail: Boolean,
     history: List<String>,
     saveSearch: (String) -> Unit,
-    indexSearch: (CatalogIndex, String) -> List<CourseAppSearch.Hit>,
+    indexSearch: suspend (CatalogIndex, String) -> List<CourseAppSearch.Hit>?,
     detail: @Composable (Course) -> Unit,
 ) {
     var text by remember(initial) { mutableStateOf(initial) }
@@ -508,27 +511,37 @@ internal fun SearchContent(
         if (catalog == null || (query.text.isBlank() && query.filters.isEmpty)) null
         else SearchEngine.search(query, catalog)
     }
-    var indexed by remember(query, catalog) { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
+    // A code the catalog does not list is a real miss, so the index is not asked for something similar.
+    val needsIndex = catalog != null && query.text.isNotBlank() && query.filters.isEmpty &&
+        response?.isEmpty == true && !SearchEngine.isCourseCode(query.text, catalog)
+    // Kept while a seat refresh is indexed again, so the open course and selection do not disappear.
+    var indexed by remember(query, catalog?.term?.code) { mutableStateOf<List<CourseAppSearch.Hit>?>(emptyList()) }
+    var searchingIndex by remember(query, catalog) { mutableStateOf(needsIndex) }
     LaunchedEffect(query, catalog) {
-        if (catalog != null && query.text.isNotBlank() && query.filters.isEmpty && response?.isEmpty == true) {
+        if (catalog != null && needsIndex) {
+            delay(INDEX_SEARCH_DELAY_MS)
             indexed = withContext(Dispatchers.IO) { indexSearch(catalog, query.text) }
+            searchingIndex = false
         }
     }
-    val catalogRows = response?.results?.take(80).orEmpty()
-    val rows = if (catalogRows.isNotEmpty()) {
-        catalogRows.map { result ->
-            val note = catalog?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
-            val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote, note).joinToString(" · ")
-            CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
-        }
-    } else {
-        indexed.map { hit ->
-            val note = catalog?.let { CpsRestriction.courseNote(it.sections(CourseKey(hit.subject, hit.number))) }
-            val meta = listOfNotNull("From the AppSearch index", note).joinToString(" · ")
-            CourseResultRow(hit.code, hit.title, meta, hit.subject, hit.number)
+    val rows = remember(response, indexed, needsIndex, catalog) {
+        fun warning(key: CourseKey) = catalog?.let { CpsRestriction.courseNote(it.sections(key)) }
+        val results = response?.results.orEmpty()
+        if (results.isNotEmpty()) {
+            results.map { result ->
+                val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote).joinToString(" · ")
+                CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number, warning(result.course.key))
+            }
+        } else if (needsIndex) {
+            indexed.orEmpty().mapNotNull { catalog?.course(CourseKey(it.subject, it.number)) }.map { course ->
+                CourseResultRow(course.code, course.title, "From the AppSearch index", course.subject, course.number, warning(course.key))
+            }
+        } else {
+            emptyList()
         }
     }
-    var selected by remember(rows.map { it.code }) { mutableIntStateOf(0) }
+    val codes = remember(rows) { rows.map { it.code } }
+    var selected by remember(codes) { mutableIntStateOf(0) }
     val safeSelected = if (rows.isEmpty()) 0 else selected.coerceIn(0, rows.lastIndex)
     val listPane: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
@@ -567,19 +580,23 @@ internal fun SearchContent(
                         DirectMatches(response, catalog, open, onSubject = { subject = it })
                         if (rows.isNotEmpty()) {
                             Text(
-                                countText(if (catalogRows.isNotEmpty()) response.totalCount else rows.size, "course", "courses"),
+                                countText(rows.size, "course", "courses"),
                                 style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             )
-                            if (catalogRows.isEmpty()) {
+                            if (response.results.isEmpty()) {
                                 Text("From the on-device index", modifier = Modifier.padding(horizontal = 16.dp))
                             }
                         } else if (response.isEmpty) {
                             Text(
-                                "No courses match. Loosen a filter or try a shorter query.",
+                                when {
+                                    searchingIndex -> "Checking the on-device index…"
+                                    indexed == null -> "No courses match in the main search, and the on-device index isn't available right now."
+                                    else -> "No courses match. Loosen a filter or try a shorter query."
+                                },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
                     }
@@ -616,10 +633,10 @@ internal fun SearchContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(courses, key = { it.key.description }) { course ->
-                    val note = CpsRestriction.courseNote(catalog.sections(course.key))
-                    val meta = listOfNotNull(course.creditsLabel, catalog.stats(course.key).availabilityLabel, note)
+                    val meta = listOf(course.creditsLabel, catalog.stats(course.key).availabilityLabel)
                     CourseHit(
                         course.code, course.title, meta.joinToString(" · "),
+                        warning = CpsRestriction.courseNote(catalog.sections(course.key)),
                         modifier = Modifier.clickable {
                             subject = null
                             open("course/${course.subject}/${course.number}")
@@ -690,7 +707,12 @@ internal data class CourseResultRow(
     val meta: String,
     val subject: String,
     val number: String,
+    /** An enrollment restriction. It is shown in full, unlike [meta]. */
+    val warning: String? = null,
 )
+
+/** The same typing pause as Swift, so a query is not sent for every letter. */
+private const val INDEX_SEARCH_DELAY_MS = 150L
 
 /**
  * One step along the result list. Null means this key is not a result-list arrow.
@@ -757,6 +779,7 @@ internal fun CourseResultList(
                 code = row.code,
                 title = row.title,
                 meta = row.meta,
+                warning = row.warning,
                 highlighted = highlighted,
                 modifier = Modifier
                     .focusRequester(requester)
@@ -799,6 +822,7 @@ private fun CourseHit(
     code: String,
     title: String,
     meta: String,
+    warning: String? = null,
     highlighted: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -812,6 +836,9 @@ private fun CourseHit(
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (meta.isNotBlank()) {
                 Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (warning != null) {
+                Text(warning, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             }
         }
     }

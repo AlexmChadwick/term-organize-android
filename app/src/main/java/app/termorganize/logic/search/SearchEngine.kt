@@ -322,6 +322,38 @@ object SearchEngine {
         return SearchResponse(sort(scored, query.sort), crn, instructors, subjects)
     }
 
+    /** True when the whole query is a listed subject with an optional number, such as "CS 6225" or "cs6225". */
+    fun isCourseCode(query: String, index: CatalogIndex): Boolean =
+        parseCourseCode(SearchText.normalize(query), index.subjectsByCode) != null
+
+    /** A subject and number written inside a longer query. */
+    data class CodeMention(val subject: String, val number: String) {
+        /** The course itself, or one whose text names it. Prefix matching alone would let CSYE 6225 answer "CS 6225". */
+        fun isIn(course: Course): Boolean {
+            if (course.subject.equals(subject, ignoreCase = true) && course.number.startsWith(number, ignoreCase = true)) return true
+            val words = SearchText.words("${course.title} ${course.description}")
+            return words.indices.any { i ->
+                words[i] == subject + number || (words[i] == subject && words.getOrNull(i + 1)?.startsWith(number) == true)
+            }
+        }
+    }
+
+    fun courseCodesIn(query: String, index: CatalogIndex): List<CodeMention> {
+        val words = SearchText.words(query)
+        fun listed(subject: String) = subject.uppercase(Locale.US) in index.subjectsByCode
+        return words.indices.mapNotNull { i ->
+            val word = words[i]
+            val next = words.getOrNull(i + 1)
+            val letters = word.takeWhile { it.isLetter() }
+            when {
+                letters.isEmpty() || !listed(letters) -> null
+                letters.length < word.length -> CodeMention(letters, word.drop(letters.length))
+                next != null && next.length in 3..4 && next.first().isDigit() -> CodeMention(letters, next)
+                else -> null
+            }
+        }
+    }
+
     private fun parseCourseCode(normalized: String, subjects: Map<String, app.termorganize.core.model.Subject>): Pair<String, String>? {
         val compact = normalized.replace(" ", "")
         val letters = compact.takeWhile { it.isLetter() }

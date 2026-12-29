@@ -127,6 +127,8 @@ class AppModel internal constructor(
         bundledCatalog(code)
     }
     private val offeringDirectory = File(app.filesDir, "course-info")
+    private val courseIndex = CourseAppSearch.indexer(app)
+    private var courseIndexing: Job? = null
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
     private val _status = MutableStateFlow("Loading the catalog…")
@@ -191,6 +193,7 @@ class AppModel internal constructor(
             }
         }
         val adopted = CatalogIndex.build(catalog)
+        courseIndex.begin(adopted)
         _index.value = adopted
         _status.value = ""
         _syncLabel.value = ""
@@ -198,8 +201,9 @@ class AppModel internal constructor(
             _availableTerms.value = (listOf(catalog.term) + _availableTerms.value).distinctBy { it.code }
         }
         publishWidget()
-        viewModelScope.launch(Dispatchers.IO) {
-            CourseAppSearch.index(getApplication(), adopted)
+        courseIndexing?.cancel()
+        courseIndexing = viewModelScope.launch(Dispatchers.IO) {
+            courseIndex.index(adopted)
         }
     }
 
@@ -375,8 +379,8 @@ class AppModel internal constructor(
         }
     }
 
-    fun courseIndexHits(catalog: CatalogIndex, query: String): List<CourseAppSearch.Hit> =
-        CourseAppSearch.search(getApplication(), catalog, query)
+    suspend fun courseIndexHits(catalog: CatalogIndex, query: String): List<CourseAppSearch.Hit>? =
+        courseIndex.search(catalog, query)
 
     private fun bundledCatalog(code: String): TermCatalog? = synchronized(bundledCache) {
         bundledCache[code]?.let { return@synchronized it }
