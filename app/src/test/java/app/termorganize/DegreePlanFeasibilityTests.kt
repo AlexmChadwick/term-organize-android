@@ -175,6 +175,15 @@ class DegreePlanFeasibilityTests {
         assertTrue(first.coursesToMove.isEmpty())
         // The second term starts with an exhausted budget, so even the clash is unproven.
         assertTrue(report.terms.last().problems.isEmpty())
+
+        // Running out of section checks must not suppress independent offering warnings.
+        val missing = DegreePlanFeasibility.TermSections(emptyMap())
+        val both = plan(listOf(repeated, next))
+        val warnings = DegreePlanFeasibility.assess(
+            both, OfferingHistory.empty, { if (it == repeated) sections else missing }, now, searchLimit = 100,
+        )
+        assertEquals("2 semesters can’t be taken as planned", warnings.warningLine(null, both, now))
+        assertEquals(next.courses.map { it.id }, warnings.terms.last().coursesToMove)
     }
 
     @Test fun anUnfinishedRemovalSearchCannotJustifyMovingACourse() {
