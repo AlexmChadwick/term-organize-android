@@ -170,7 +170,7 @@ object DegreePlanFeasibility {
             for (section in ordered[index]) {
                 if (chosen.all { !it.conflicts(section) }) {
                     val found = search(index + 1, chosen + section)
-                    if (found != null) return found
+                    if (found != false) return found
                 }
             }
             return false

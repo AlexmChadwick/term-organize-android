@@ -109,6 +109,21 @@ class DegreePlanFeasibilityTests {
         assertEquals(listOf(plan.terms[0].courses[0].id), springReport?.coursesToMove)
     }
 
+    @Test fun aWorkingSectionPreventsAClashInEitherOrder() {
+        val term = semester(PlanSeason.SPRING, 2027, listOf("CS 3000", "MATH 2331"))
+        val monday = section("1", "CS", "3000", listOf(1), 10.0, 11.0)
+        val tuesday = section("2", "CS", "3000", listOf(2), 10.0, 11.0)
+        val math = section("3", "MATH", "2331", listOf(1), 10.0, 11.0)
+        for (choices in listOf(listOf(monday, tuesday), listOf(tuesday, monday))) {
+            val sections = DegreePlanFeasibility.TermSections(
+                mapOf(key("CS 3000") to choices, key("MATH 2331") to listOf(math, math.copy(crn = "4"))),
+            )
+            val report = DegreePlanFeasibility.assess(plan(listOf(term)), history(emptyMap()), { sections }, now)
+            assertTrue(report.terms.single().problems.isEmpty())
+            assertTrue(report.terms.single().coursesToMove.isEmpty())
+        }
+    }
+
     @Test fun sectionsOnDifferentDaysAreFeasible() {
         val plan = plan(listOf(semester(PlanSeason.SPRING, 2027, listOf("CS 3000", "MATH 2331"))))
         val sections = DegreePlanFeasibility.TermSections(
