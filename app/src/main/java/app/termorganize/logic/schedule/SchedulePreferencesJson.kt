@@ -102,6 +102,52 @@ object SchedulePreferencesSerializer : KSerializer<SchedulePreferences> {
         )
     }
 
+    /** Fields [decode] maps to null, so a JSON null keeps them instead of resetting them to a default. */
+    private val nullableFields = setOf(
+        "earliestStart", "latestEnd", "maxClassesPerDay", "maxMinutesPerDay", "lunch", "campus", "creditTarget",
+    )
+
+    /** True when [decode] keeps every known value in [element]. Unknown fields are ignored. */
+    fun isReadable(element: JsonElement): Boolean {
+        val obj = element as? JsonObject ?: return false
+        return obj.all { (key, value) -> (value is JsonNull && key in nullableFields) || isReadable(key, value) }
+    }
+
+    private fun isReadable(key: String, value: JsonElement): Boolean = when (key) {
+        "timeOfDay" -> value is JsonObject && value.all { (band, preference) ->
+            TimeBand.fromWire(band) != null && enum(preference, TimePreference::fromWire) != null
+        }
+        "earliestStart", "latestEnd" -> value.hasInts("minutes") && value.hasStrength()
+        "daysOff", "maxClassesPerDay", "maxMinutesPerDay", "minimumBreakMinutes" -> value.strictIntOrNull() != null
+        "daysOffStrength", "minimumBreakStrength", "formatStrength", "campusStrength" ->
+            enum(value, PreferenceStrength::fromWire) != null
+        "dayLayout" -> enum(value, DayLayout::fromWire) != null
+        "gaps" -> enum(value, GapPreference::fromWire) != null
+        "breaks" -> enum(value, BreakPreference::fromWire) != null
+        "format" -> enum(value, FormatPreference::fromWire) != null
+        "seats" -> enum(value, SeatPolicy::fromWire) != null
+        "lunch" -> value.hasInts("start", "end", "minutes")
+        "blockedTimes" -> value is JsonArray && value.all { row ->
+            row.hasInts("days", "start", "end") && row.hasStrength() &&
+                row.optional("id") { it.stringOrNull() != null } &&
+                row.optional("label") { it.stringOrNull() != null } &&
+                row.optional("isEnabled") { it.strictBoolOrNull() != null }
+        }
+        "campus" -> value.stringOrNull() != null
+        "preferredInstructors", "avoidedInstructors" -> value is JsonArray && value.all { it.stringOrNull() != null }
+        "creditTarget" -> value.hasInts("lower", "upper")
+        else -> true
+    }
+
+    private fun JsonElement.hasInts(vararg keys: String): Boolean =
+        this is JsonObject && keys.all { this[it].strictIntOrNull() != null }
+
+    private fun JsonElement.hasStrength(): Boolean =
+        optional("strength") { enum(it, PreferenceStrength::fromWire) != null }
+
+    private fun JsonElement.optional(key: String, readable: (JsonElement) -> Boolean): Boolean =
+        this is JsonObject && (this[key]?.let(readable) ?: true)
+
     private fun limit(value: TimeLimit) = buildJsonObject {
         put("minutes", value.minutes)
         put("strength", value.strength.wire())
@@ -172,6 +218,11 @@ object SchedulePreferencesSerializer : KSerializer<SchedulePreferences> {
 private fun JsonElement?.intOrNull(): Int? = (this as? JsonPrimitive)?.contentOrNull()?.toIntOrNull()
 private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 private fun JsonElement?.boolOrNull(): Boolean? = (this as? JsonPrimitive)?.contentOrNull()?.toBooleanStrictOrNull()
+// Strict validation refuses strings that the forgiving decoder would coerce to a number or boolean.
+private fun JsonElement?.strictIntOrNull(): Int? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.contentOrNull()?.toIntOrNull()
+private fun JsonElement?.strictBoolOrNull(): Boolean? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.contentOrNull()?.toBooleanStrictOrNull()
 private fun JsonPrimitive.contentOrNull(): String? = if (this is JsonNull) null else content
 
 private fun TimeBand.wire(): String = when (this) {

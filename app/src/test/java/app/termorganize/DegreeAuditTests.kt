@@ -643,7 +643,12 @@ class DegreeAuditTests {
         encoded["degreePlans"] = JsonArray(plans)
         encoded["searchHistory"] = JsonArray(listOf(JsonPrimitive("cs 3000"), JsonPrimitive(42), JsonPrimitive("orgo")))
         val decoded = UserJson.decodeElement(JsonObject(encoded))
-        assertEquals(listOf("Second"), decoded.degreePlans.map { it.name })
+        // A collection that is not an array no longer drops the whole plan; its readable rows survive.
+        assertEquals(listOf("Plan", "Second"), decoded.degreePlans.map { it.name })
+        val recovered = decoded.degreePlans.first()
+        assertEquals(emptyList<DegreePlanCourse>(), recovered.completed)
+        assertEquals(listOf(PlanSeason.SPRING), recovered.terms.map { it.season })
+        assertEquals(4, recovered.terms.single().courses.size)
         assertEquals(listOf("cs 3000", "orgo"), decoded.searchHistory)
     }
 
