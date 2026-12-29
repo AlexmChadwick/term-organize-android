@@ -1547,12 +1547,17 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var equivB by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
     val offering by model.offering.collectAsState()
+    val feasibility by model.feasibility.collectAsState()
     val context = LocalContext.current
     val courseInfo by model.courseInfo.collectAsState()
     LaunchedEffect(plan?.id, plan?.updatedAt, index?.term?.code) {
         val current = plan ?: return@LaunchedEffect
         model.refreshOffering(current)
         model.refreshCourseInfo(current)
+    }
+    LaunchedEffect(plan?.id, plan?.updatedAt, offering, index?.term?.code) {
+        val current = plan ?: return@LaunchedEffect
+        model.refreshFeasibility(current)
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
@@ -1585,6 +1590,10 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        val feasibilityWarning = feasibility?.warningLine(null, plan)
+        if (feasibilityWarning != null) {
+            Text(feasibilityWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
         ChipFlow {
             if (!plan.isPrimary) TextButton(onClick = { model.setPrimaryDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make primary") }
             TextButton(onClick = { model.duplicateDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
@@ -1596,6 +1605,9 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         Text("Planned", style = MaterialTheme.typography.titleMedium)
         plan.terms.forEach { term ->
             Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold)
+            feasibility?.report(term.id)?.problems?.forEach { problem ->
+                Text(problem.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             term.courses.forEach { course ->
                 CourseRow(plan, course, model, index, courseInfo, termIndex = plan.terms.indexOf(term))
                 val line = model.offeringLine(course.key, term.season)
