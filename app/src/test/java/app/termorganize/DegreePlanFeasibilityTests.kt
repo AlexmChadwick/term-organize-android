@@ -124,6 +124,42 @@ class DegreePlanFeasibilityTests {
         }
     }
 
+    @Test fun aLargeOverlappingTermUsesOneBudgetAcrossCandidatesAndSemesters() {
+        val repeated = semester(PlanSeason.SPRING, 2027, List(26) { "CS 3000" })
+        val next = semester(PlanSeason.FALL, 2027, listOf("CS 3000", "CS 3000"))
+        val monday = section("1", "CS", "3000", listOf(1), 10.0, 11.0)
+        val sections = DegreePlanFeasibility.TermSections(mapOf(key("CS 3000") to listOf(monday)))
+        val report = DegreePlanFeasibility.assess(
+            plan(listOf(repeated, next)), OfferingHistory.empty, { sections }, now, searchLimit = 100,
+        )
+
+        val first = report.terms.first()
+        assertEquals(DegreePlanFeasibility.Kind.TimeClash, first.problems.single().kind)
+        assertEquals("No conflict-free schedule", first.problems.single().text)
+        assertTrue(first.coursesToMove.isEmpty())
+        // The second term starts with an exhausted budget, so even the clash is unproven.
+        assertTrue(report.terms.last().problems.isEmpty())
+    }
+
+    @Test fun anUnfinishedRemovalSearchCannotJustifyMovingACourse() {
+        val term = semester(PlanSeason.SPRING, 2027, listOf("CS 3000", "CS 3001", "CS 3002", "CS 3003"))
+        val sections = DegreePlanFeasibility.TermSections(
+            term.courses.mapIndexed { index, course ->
+                val key = requireNotNull(course.key)
+                key to listOf(section(index.toString(), key.subject, key.number, listOf(1 + index / 2), 10.0, 11.0))
+            }.toMap(),
+        )
+        fun assess(limit: Int) = DegreePlanFeasibility.assess(
+            plan(listOf(term)), OfferingHistory.empty, { sections }, now, searchLimit = limit,
+        ).terms.single()
+
+        // The Monday pair proves a clash. Dropping the first course still leaves a Tuesday clash.
+        val unfinished = assess(5)
+        assertEquals("No conflict-free schedule", unfinished.problems.single().text)
+        assertTrue(unfinished.coursesToMove.isEmpty())
+        assertEquals(listOf(term.courses[0].id, term.courses[2].id), assess(100).coursesToMove)
+    }
+
     @Test fun sectionsOnDifferentDaysAreFeasible() {
         val plan = plan(listOf(semester(PlanSeason.SPRING, 2027, listOf("CS 3000", "MATH 2331"))))
         val sections = DegreePlanFeasibility.TermSections(

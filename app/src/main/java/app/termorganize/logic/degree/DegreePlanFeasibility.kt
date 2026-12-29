@@ -67,8 +67,9 @@ object DegreePlanFeasibility {
         val name: String,
         val problems: List<Problem>,
         /**
-         * Courses that have to leave for the semester to work: not offered, the smallest set
-         * whose removal removes a time clash, or the classes that put a co-op term over its load.
+         * Courses that have to leave for the semester to work: not offered, a proven minimum
+         * set to resolve a time clash (if found within budget), or the classes that put a
+         * co-op term over its load.
          */
         val coursesToMove: List<String>,
     ) {
@@ -133,12 +134,14 @@ object DegreePlanFeasibility {
         history: OfferingHistory,
         sections: (DegreePlanTerm) -> TermSections?,
         now: Instant = Instant.now(),
+        searchLimit: Int = 100_000,
     ): Report {
+        val search = SectionSearch(searchLimit)
         val sorted = plan.sorted()
         val terms = ArrayList<TermReport>()
         for (term in sorted.terms) {
             if (term.degreePlanHasEnded(now) || term.courses.isEmpty()) continue
-            terms += report(forTerm = term, history = history, sections = sections(term))
+            terms += report(forTerm = term, history = history, sections = sections(term), search = search)
         }
         return Report(terms)
     }
@@ -155,32 +158,69 @@ object DegreePlanFeasibility {
         return TermSections(byCourse)
     }
 
-    /**
-     * Whether some choice of one section per course has no overlapping weekly meetings.
-     * Courses are ordered so the ones with fewer sections are chosen first. If the space is
-     * too large to finish, the answer is true: a clash is only reported when it has been shown.
-     */
-    fun hasConflictFreeCombination(groups: List<List<CourseSection>>, nodeLimit: Int = 100_000): Boolean {
-        val ordered = groups.sortedBy { it.size }
-        var nodes = 0
-        fun search(index: Int, chosen: List<CourseSection>): Boolean? {
-            if (index == ordered.size) return true
-            nodes += 1
-            if (nodes > nodeLimit) return null
-            for (section in ordered[index]) {
-                if (chosen.all { !it.conflicts(section) }) {
-                    val found = search(index + 1, chosen + section)
-                    if (found != false) return found
+    /** True unless a clash is proven. Use the three outcomes below to verify a move. */
+    fun hasConflictFreeCombination(groups: List<List<CourseSection>>, nodeLimit: Int = 100_000): Boolean =
+        SectionSearch(nodeLimit).check(groups) != Outcome.CLASH
+
+    private enum class Outcome { FITS, CLASH, UNKNOWN }
+
+    /** One budget for every semester, including removal candidates and overlap explanations. */
+    private class SectionSearch(private var remaining: Int) {
+        private fun spend(): Boolean {
+            if (remaining <= 0) return false
+            remaining--
+            return true
+        }
+
+        fun check(groups: List<List<CourseSection>>): Outcome {
+            val ordered = groups.sortedBy { it.size }
+            val chosen = ArrayList<CourseSection>()
+            fun search(): Outcome {
+                if (chosen.size == ordered.size) return Outcome.FITS
+                choice@ for (section in ordered[chosen.size]) {
+                    if (!spend()) return Outcome.UNKNOWN
+                    for (previous in chosen) {
+                        if (!spend()) return Outcome.UNKNOWN
+                        if (previous.conflicts(section)) continue@choice
+                    }
+                    chosen.add(section)
+                    val result = search()
+                    chosen.removeAt(chosen.lastIndex)
+                    if (result != Outcome.CLASH) return result
+                }
+                return Outcome.CLASH
+            }
+            return search()
+        }
+
+        /** Visit one set of row indices at a time, smallest first, breaking ties in plan order. */
+        fun smallestBlockingSet(groups: List<List<CourseSection>>): List<Int> {
+            for (size in 1 until groups.size) {
+                val removed = IntArray(size) { it }
+                while (true) {
+                    if (!spend()) return emptyList()
+                    val kept = groups.filterIndexed { index, _ -> index !in removed }
+                    when (check(kept)) {
+                        Outcome.FITS -> return removed.toList()
+                        Outcome.UNKNOWN -> return emptyList()
+                        Outcome.CLASH -> Unit
+                    }
+                    // Advance the rightmost index that can move, then reset its suffix.
+                    val pivot = removed.indices.lastOrNull { removed[it] < groups.size - size + it } ?: break
+                    removed[pivot]++
+                    for (i in pivot + 1 until size) removed[i] = removed[i - 1] + 1
                 }
             }
-            return false
+            return emptyList()
         }
-        return search(0, emptyList()) ?: true
     }
 
-    // One semester.
-
-    private fun report(forTerm: DegreePlanTerm, history: OfferingHistory, sections: TermSections?): TermReport {
+    private fun report(
+        forTerm: DegreePlanTerm,
+        history: OfferingHistory,
+        sections: TermSections?,
+        search: SectionSearch,
+    ): TermReport {
         val problems = ArrayList<Problem>()
         val toMove = ArrayList<String>()
         val offered = ArrayList<Pair<String, CourseKey>>()
@@ -219,17 +259,17 @@ object DegreePlanFeasibility {
 
         if (sections != null && offered.size >= 2) {
             val groups = offered.map { sections.byCourse[it.second] ?: emptyList() }
-            if (!hasConflictFreeCombination(groups)) {
-                val blocking = smallestBlockingSet(offered, sections)
-                val keys = blocking.mapNotNull { id -> offered.firstOrNull { it.first == id }?.second }
+            if (search.check(groups) == Outcome.CLASH) {
+                val blocking = search.smallestBlockingSet(groups)
+                val keys = blocking.map { offered[it].second }
                 problems += Problem(
                     id = "clash-${forTerm.id}",
                     courseID = null,
                     course = null,
                     kind = Kind.TimeClash,
-                    text = clashText(blocking = keys, offered = offered, sections = sections),
+                    text = clashText(keys, offered, sections, search),
                 )
-                for (id in blocking) if (id !in toMove) toMove += id
+                for (index in blocking) toMove += offered[index].first
             }
         }
 
@@ -243,36 +283,6 @@ object DegreePlanFeasibility {
     }
 
     /**
-     * The smallest set of courses whose removal leaves a conflict-free combination, trying
-     * the courses in plan order so the choice is stable. Falls back to every offered course.
-     */
-    private fun smallestBlockingSet(offered: List<Pair<String, CourseKey>>, sections: TermSections): List<String> {
-        val ids = offered.map { it.first }
-        for (size in 1 until ids.size) {
-            for (combo in combinations(ids, size)) {
-                val keep = offered.filter { it.first !in combo }
-                val groups = keep.map { sections.byCourse[it.second] ?: emptyList() }
-                if (hasConflictFreeCombination(groups)) return combo
-            }
-        }
-        return ids
-    }
-
-    private fun <T> combinations(items: List<T>, size: Int): List<List<T>> {
-        if (size <= 0) return listOf(emptyList())
-        if (items.size < size) return emptyList()
-        if (size == 1) return items.map { listOf(it) }
-        val result = ArrayList<List<T>>()
-        for ((index, item) in items.withIndex()) {
-            if (items.size - index < size) break
-            for (rest in combinations(items.subList(index + 1, items.size), size - 1)) {
-                result += listOf(item) + rest
-            }
-        }
-        return result
-    }
-
-    /**
      * Names the course that has to move and the one it cannot sit beside. The blocking set is
      * the smallest set to remove, so a pair of courses that overlap in every section is a set
      * of one: the partner is the course that stays, not the second member of that set.
@@ -281,28 +291,24 @@ object DegreePlanFeasibility {
         blocking: List<CourseKey>,
         offered: List<Pair<String, CourseKey>>,
         sections: TermSections,
+        search: SectionSearch,
     ): String {
+        fun sectionsConflict(a: CourseKey, b: CourseKey): Boolean =
+            search.check(listOf(sections.byCourse.getValue(a), sections.byCourse.getValue(b))) == Outcome.CLASH
+
         if (blocking.size == 1) {
             val course = blocking.first()
-            val partners = offered.map { it.second }.filter { it != course && sectionsConflict(it, course, sections) }
+            val partners = offered.map { it.second }.filter { it != course && sectionsConflict(it, course) }
             val line = overlapLine(course.description, partners.map { it.description })
             if (line != null) return line
         }
         val names = blocking.map { it.description }
         val last = names.lastOrNull() ?: return "No conflict-free schedule"
         if (names.size == 1) return "No conflict-free schedule for $last"
-        if (names.size == 2 && sectionsConflict(blocking[0], blocking[1], sections)) {
+        if (names.size == 2 && sectionsConflict(blocking[0], blocking[1])) {
             return "No conflict-free schedule: ${names[0]} overlaps ${names[1]}"
         }
         return "No conflict-free schedule for ${names.dropLast(1).joinToString(", ")} and $last"
-    }
-
-    /** True when no section of one course can be taken with any section of the other. */
-    private fun sectionsConflict(a: CourseKey, b: CourseKey, sections: TermSections): Boolean {
-        val left = sections.byCourse[a] ?: emptyList()
-        val right = sections.byCourse[b] ?: emptyList()
-        if (left.isEmpty() || right.isEmpty()) return false
-        return left.all { section -> right.all { section.conflicts(it) } }
     }
 
     private fun overlapLine(course: String, partners: List<String>): String? = when (partners.size) {
