@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -153,6 +154,7 @@ import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -247,6 +249,30 @@ private fun DetailPage(title: String, back: () -> Unit, content: @Composable Col
 private fun countText(count: Int, singular: String, plural: String): String =
     if (count == 1) "1 $singular" else "$count $plural"
 
+@Composable
+private fun ConfirmImportDialog(current: UserData, backup: UserData, onReplace: () -> Unit, onCancel: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Replace your data?") },
+        text = {
+            Text(
+                "Backup: ${backupContents(backup)}.\n\nOn this device: ${backupContents(current)}.\n\n" +
+                    "The backup also replaces your settings and search history. You can't undo this.",
+                Modifier.verticalScroll(rememberScrollState()),
+            )
+        },
+        confirmButton = { TextButton(onClick = onReplace) { Text("Replace") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
+private fun backupContents(data: UserData): String = listOf(
+    countText(data.plans.size, "schedule", "schedules"),
+    countText(data.degreePlans.size, "degree plan", "degree plans"),
+    countText(data.saved.size, "saved course", "saved courses"),
+    countText(data.watchlist.size, "seat alert", "seat alerts"),
+).joinToString(", ")
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TermOrganizeRoot(
@@ -259,6 +285,7 @@ fun TermOrganizeRoot(
     val index by model.index.collectAsState()
     val status by model.status.collectAsState()
     val error by model.error.collectAsState()
+    val pendingImport by model.pendingImport.collectAsState()
     val nav = remember { RouteState(startRoute ?: "home") }
     val route = nav.route
     val backRoute = nav.backRoute
@@ -279,6 +306,7 @@ fun TermOrganizeRoot(
         model.clearError()
     }
     TermOrganizeTheme(dynamic = user.preferences.dynamicColor, dark = dark) {
+        pendingImport?.let { ConfirmImportDialog(user, it, model::confirmImport, model::cancelImport) }
         val tab = when {
             isDetail(route) && backRoute != null -> Tab.Schedule
             route.startsWith("search") || isDetail(route) -> Tab.Search

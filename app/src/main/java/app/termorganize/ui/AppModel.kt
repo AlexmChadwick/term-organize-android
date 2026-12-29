@@ -38,8 +38,10 @@ import app.termorganize.core.model.TermMenu
 import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
 import app.termorganize.data.UserBackup
+import app.termorganize.data.UserRecovery
 import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
+import app.termorganize.data.replaceIfUnchanged
 import app.termorganize.logic.degree.CatalogProgram
 import app.termorganize.logic.degree.CatalogYear
 import app.termorganize.logic.degree.CourseEquivalence
@@ -106,7 +108,9 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -115,6 +119,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.zip.GZIPInputStream
 
 class AppModel internal constructor(
@@ -125,6 +130,25 @@ class AppModel internal constructor(
 
     private val bundledCache = HashMap<String, TermCatalog>()
     private val dao = AppDatabase.create(app).userDao()
+
+    /** Held while loading or writing the saved document. The properties below belong to the main thread. */
+    private val writes = Mutex()
+
+    /** The stored text that [_user] is built on. */
+    private var stored: String? = null
+
+    /** Edits shown in [_user] but not saved yet. They run again when the stored document changes underneath. */
+    private val unsaved = ArrayList<(UserData) -> UserData>()
+
+    /** Edits made after an import was confirmed and before it finished. They apply to the imported data. */
+    private var editsSinceConfirm: ArrayList<(UserData) -> UserData>? = null
+
+    /** A stored document that was not read in full and has no recovery copy yet. */
+    private var damaged: String? = null
+    private val _pendingImport = MutableStateFlow<UserData?>(null)
+
+    /** A readable backup waiting for the student to confirm the replacement. */
+    val pendingImport: StateFlow<UserData?> = _pendingImport
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
@@ -168,12 +192,7 @@ class AppModel internal constructor(
     init {
         viewModelScope.launch {
             try {
-                val stored = withContext(Dispatchers.IO) { dao.get() }
-                if (stored != null) {
-                    val data = withContext(Dispatchers.IO) { UserJson.recoverStored(stored.json) }
-                    if (data != null) _user.value = data
-                    else report("Saved data could not be read. You can import a backup in Settings.")
-                }
+                writes.withLock { loadStored() }
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -188,13 +207,7 @@ class AppModel internal constructor(
     }
 
     private fun adopt(catalog: TermCatalog) {
-        val clamped = CreditSync.clampSaved(_user.value, catalog)
-        if (clamped !== _user.value) {
-            _user.value = clamped
-            viewModelScope.launch(Dispatchers.IO) {
-                dao.upsert(UserRow(json = UserJson.encode(clamped)))
-            }
-        }
+        if (CreditSync.clampSaved(_user.value, catalog) !== _user.value) update { CreditSync.clampSaved(it, catalog) }
         _index.value = CatalogIndex.build(catalog)
         _status.value = ""
         _syncLabel.value = ""
@@ -407,12 +420,65 @@ class AppModel internal constructor(
     private fun currentTermCode(): String =
         _index.value?.term?.code ?: catalogs.defaultTermCode() ?: CatalogStore.bundledTermCodes.max()
 
+    /** Shows the edit at once and saves it in order. Call on the main thread. [block] may run again on newer data. */
     fun update(block: (UserData) -> UserData) {
-        val next = block(_user.value)
-        _user.value = next
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.upsert(UserRow(json = UserJson.encode(next)))
+        _user.value = block(_user.value)
+        unsaved += block
+        editsSinceConfirm?.add(block)
+        viewModelScope.launch {
+            withContext(NonCancellable) { writes.withLock { saveEditsOrReport() } }
         }
+    }
+
+    private suspend fun saveEditsOrReport() {
+        try {
+            saveEdits()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            report("Could not save your changes. Check that your device has free storage, then try again.")
+        }
+    }
+
+    private suspend fun saveEdits() {
+        while (unsaved.isNotEmpty()) {
+            val count = unsaved.size
+            val data = _user.value
+            keepDamagedOriginal()
+            val json = withContext(Dispatchers.IO) { UserJson.encode(data) }
+            if (dao.replaceIfUnchanged(stored, json)) {
+                stored = json
+                unsaved.subList(0, count).clear()
+            } else {
+                // The seat worker or another window saved first.
+                loadStored()
+            }
+        }
+    }
+
+    private suspend fun loadStored() {
+        val json = withContext(Dispatchers.IO) { dao.get()?.json }
+        val recovered = json?.let { withContext(Dispatchers.IO) { UserJson.recoverStored(it) } }
+        if (json != null && recovered?.complete != true) {
+            damaged = json
+            val problem = if (recovered == null) "Saved data could not be read." else "Some saved data could not be read."
+            val next = try {
+                keepDamagedOriginal()
+                "The original was kept on this device. You can import a backup in Settings."
+            } catch (_: IOException) {
+                "Changes will not be saved until there is storage to keep the original."
+            }
+            report("$problem $next")
+        }
+        stored = json
+        _user.value = unsaved.fold(recovered?.data ?: UserData()) { data, edit -> edit(data) }
+    }
+
+    /** Must succeed before anything overwrites a document that was not read in full. */
+    private suspend fun keepDamagedOriginal() {
+        val json = damaged ?: return
+        withContext(Dispatchers.IO) { UserRecovery.keep(getApplication(), json) }
+        damaged = null
     }
 
     fun search(text: String, filters: SearchFilters = SearchFilters()) =
@@ -980,13 +1046,14 @@ class AppModel internal constructor(
 
     fun exportUser(): Uri = writeShare("term-organize-data.json", UserBackup.encode(_user.value).toByteArray(), "application/json")
 
+    /** Reads a backup and offers it in [pendingImport]. Nothing changes until [confirmImport]. */
     fun importUser(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val decoded = try {
                 getApplication<Application>().contentResolver.openInputStream(uri)?.use {
                     UserBackup.decodeForImport(it.readBytes().decodeToString(throwOnInvalidSequence = true))
                 }
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
                 null
             } catch (_: SecurityException) {
                 null
@@ -995,16 +1062,51 @@ class AppModel internal constructor(
                 report("Could not read this backup. Your data was not changed.")
                 return@launch
             }
-            dao.upsert(UserRow(json = UserJson.encode(decoded)))
-            withContext(Dispatchers.Main) {
-                _user.value = decoded
-                publishWidget()
-            }
+            _pendingImport.value = decoded
         }
     }
 
+    fun cancelImport() { _pendingImport.value = null }
+
+    fun confirmImport() {
+        val replacement = _pendingImport.value ?: return
+        _pendingImport.value = null
+        val later = ArrayList<(UserData) -> UserData>()
+        editsSinceConfirm = later
+        viewModelScope.launch {
+            withContext(NonCancellable) { writes.withLock { replaceUser(replacement, later) } }
+        }
+    }
+
+    private suspend fun replaceUser(replacement: UserData, later: List<(UserData) -> UserData>) {
+        try {
+            keepDamagedOriginal()
+            val json = withContext(Dispatchers.IO) { UserJson.encode(replacement) }
+            dao.upsert(UserRow(json = json))
+            stored = json
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            report("Could not save this backup. Your data was not changed. Check that your device has free storage, then try again.")
+            return
+        } finally {
+            if (editsSinceConfirm === later) editsSinceConfirm = null
+        }
+        // Earlier edits belonged to the replaced data. Later ones may already be saved there, so save them again.
+        unsaved.clear()
+        unsaved += later
+        _user.value = unsaved.fold(replacement) { data, edit -> edit(data) }
+        publishWidget()
+        saveEditsOrReport()
+    }
+
     fun publishWidget() {
-        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
+        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() }
+        if (plan == null) {
+            WidgetFiles.save(getApplication(), null)
+            updateWidgets()
+            return
+        }
         val index = _index.value ?: return
         val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
             section.weeklyMeetings.flatMap { meeting ->
@@ -1028,6 +1130,10 @@ class AppModel internal constructor(
         }
         val data = WidgetScheduleData(System.currentTimeMillis(), plan.termCode, index.term.name, plan.name, meetings = meetings)
         WidgetFiles.save(getApplication(), data)
+        updateWidgets()
+    }
+
+    private fun updateWidgets() {
         viewModelScope.launch {
             UpNextWidget().updateAll(getApplication())
             AgendaWidget().updateAll(getApplication())

@@ -9,10 +9,12 @@ import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.Term
 import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.SchedulePreferences
+import app.termorganize.logic.schedule.SchedulePreferencesSerializer
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -412,22 +414,42 @@ data class UserData(
     val degreePlans: List<DegreePlan> = emptyList(),
 )
 
+/** [complete] is false when part of the document was unreadable, so saving [data] over it would lose that part. */
+data class RecoveredUser(val data: UserData, val complete: Boolean)
+
 object UserJson {
     fun encode(data: UserData): String = AppJson.user.encodeToString(UserData.serializer(), data)
     fun decode(text: String): UserData = decodeElement(AppJson.user.parseToJsonElement(text))
 
-    fun recoverStored(text: String): UserData? = try {
-        val root = AppJson.user.parseToJsonElement(text) as? JsonObject
-        root?.let(::decodeElement)
+    fun recoverStored(text: String): RecoveredUser? = try {
+        (AppJson.user.parseToJsonElement(text) as? JsonObject)?.let { root ->
+            decodeStrict(root)?.let { RecoveredUser(it, complete = true) }
+                ?: RecoveredUser(decodeElement(root), complete = false)
+        }
     } catch (_: IllegalArgumentException) {
         null
+    }
+
+    /** Null when any known field or row is unreadable. Unknown fields are still ignored. */
+    fun decodeStrict(root: JsonObject): UserData? {
+        val data = try {
+            AppJson.user.decodeFromJsonElement(UserData.serializer(), root)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        // The schedule preferences serializer replaces damaged values with defaults instead of failing.
+        val readable = root.array("plans").orEmpty().all { plan ->
+            val preferences = (plan as? JsonObject)?.get("preferences")
+            preferences == null || preferences is JsonNull || SchedulePreferencesSerializer.isReadable(preferences)
+        }
+        return if (readable) data.copy(version = maxOf(data.version, UserData().version)) else null
     }
 
     fun decodeElement(element: JsonElement): UserData {
         val obj = element.jsonObject
         return UserData(
             version = maxOf(obj.int("version") ?: 1, 2),
-            preferences = decodePreferences(obj.obj("preferences")),
+            preferences = decodePreferences(obj["preferences"]),
             saved = obj.decodeEach("saved", SavedCourse.serializer()),
             recents = obj.decodeEach("recents", RecentCourse.serializer()),
             plans = obj.decodeEach("plans", SchedulePlan.serializer()),
@@ -440,8 +462,10 @@ object UserJson {
         )
     }
 
-    private fun decodePreferences(obj: JsonObject?): AppPreferences {
-        if (obj == null) return AppPreferences()
+    private fun decodePreferences(element: JsonElement?): AppPreferences {
+        if (element == null) return AppPreferences()
+        // An unreadable choice about background requests must not turn them on.
+        val obj = element as? JsonObject ?: return AppPreferences(backgroundRefreshEnabled = false)
         val serializer = AppPreferences.serializer()
         return try {
             AppJson.user.decodeFromJsonElement(serializer, obj)
@@ -451,12 +475,13 @@ object UserJson {
                 val field = JsonObject(mapOf(key to value))
                 runCatching { AppJson.user.decodeFromJsonElement(serializer, field) }.isSuccess
             }
-            AppJson.user.decodeFromJsonElement(serializer, JsonObject(readable))
+            val decoded = AppJson.user.decodeFromJsonElement(serializer, JsonObject(readable))
+            val refresh = "backgroundRefreshEnabled"
+            if (refresh in obj && refresh !in readable) decoded.copy(backgroundRefreshEnabled = false) else decoded
         }
     }
 
     private fun JsonObject.int(key: String) = (this[key] as? JsonPrimitive)?.content?.toIntOrNull()
-    private fun JsonObject.obj(key: String) = this[key] as? JsonObject
     private fun JsonObject.array(key: String) = this[key] as? JsonArray
 }
 

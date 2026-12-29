@@ -8,20 +8,29 @@ import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.DaySet
 import app.termorganize.data.UserBackup
 import app.termorganize.logic.degree.*
-import app.termorganize.logic.schedule.ScheduleFilters
-import app.termorganize.logic.schedule.SchedulePreferences
-import app.termorganize.logic.schedule.TimeBand
-import app.termorganize.logic.schedule.TimePreference
+import app.termorganize.logic.schedule.*
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class UserBackupTests {
     private val key = CourseKey("TEST", "1001")
     private val term = "202710"
     private val timestamp = 1_800_000_000_123L
+
+    /** A complete export with some sections replaced by raw JSON. */
+    private fun export(vararg sections: Pair<String, String>): String {
+        val root = AppJson.user.parseToJsonElement(UserBackup.encode(UserData())).jsonObject
+        return JsonObject(root + sections.associate { (name, json) -> name to AppJson.user.parseToJsonElement(json) }).toString()
+    }
+
+    private fun exportWithPreferences(json: String) =
+        export("plans" to """[{"id":"p","name":"Plan","termCode":"202710","preferences":$json}]""")
 
     private fun roundTrip(data: UserData) {
         val text = UserBackup.encode(data)
@@ -119,7 +128,7 @@ class UserBackupTests {
              "watchlist":[{"crn":"123"}],"searchHistory":["x",4,null,{},false,"y"],
              "degreePlans":[null,{"name":"Good","courseEquivalences":"broken"}]}
         """.trimIndent())
-        assertEquals(AppPreferences(), data.preferences)
+        assertEquals(AppPreferences(backgroundRefreshEnabled = false), data.preferences)
         assertEquals(listOf(SavedCourse(key, term, 7)), data.saved)
         assertEquals(emptyList<RecentCourse>(), data.recents)
         assertEquals(listOf("First", "Last"), data.plans.map { it.name })
@@ -170,7 +179,9 @@ class UserBackupTests {
             ]}]}
         """.trimIndent()
         assertNull(UserBackup.decodeForImport(text))
-        val data = requireNotNull(UserJson.recoverStored(text))
+        val recovered = requireNotNull(UserJson.recoverStored(text))
+        assertFalse(recovered.complete)
+        val data = recovered.data
         val terms = data.degreePlans.single().terms
         assertEquals(listOf("fall", "spring"), terms.map { it.id })
         assertEquals(listOf(
@@ -187,26 +198,101 @@ class UserBackupTests {
         }
     }
 
-    @Test fun unrelatedOrDamagedObjectsCannotReplaceExistingData() {
+    @Test fun filesWithoutTheWholeExportStructureCannotReplaceData() {
         for (text in listOf(
-            "{}", """{"version":2}""", """{"other":"data"}""", """{"preferences":{"unknown":true}}""",
-            """{"plans":[]}""", """{"plans":{}}""", """{"saved":[{}]}""",
-            """{"plans":[{"name":"Good","termCode":"202710"},{}]}""",
-            """{"preferences":false,"searchHistory":["keep"]}""",
-            """{"searchHistory":["good",false]}""",
-            """{"degreePlans":[{"name":"Plan","terms":[{"season":"FUTURE","year":2027}]}]}""",
-            """{"degreePlans":[{"name":"Plan","substitutions":[{"ruleID":"r","ruleTitle":"Rule","change":{"type":"future"}}]}]}""",
+            "{}", """{"version":2}""", """{"other":"data"}""",
+            """{"application":"reader","searchHistory":["books"]}""",
+            """{"version":2,"searchHistory":["books"]}""",
+            """{"version":1,"plans":[{"name":"Good","termCode":"202710"}]}""",
+            """{"preferences":{"showWeekends":true}}""",
         )) {
             assertNull(text, UserBackup.decodeForImport(text))
         }
+        val whole = AppJson.user.parseToJsonElement(export("searchHistory" to """["books"]""")).jsonObject
+        assertNotNull(UserBackup.decodeForImport(whole.toString()))
+        for (section in whole.keys) {
+            assertNull(section, UserBackup.decodeForImport(JsonObject(whole - section).toString()))
+        }
+    }
+
+    @Test fun completeExportsWithDamagedRecordsCannotReplaceData() {
+        for ((section, json) in listOf(
+            "version" to "\"new\"", "preferences" to "false", "preferences" to "null", "plans" to "{}", "saved" to "[{}]",
+            "plans" to """[{"name":"Good","termCode":"202710"},{}]""",
+            "searchHistory" to """["good",false]""",
+            "degreePlans" to """[{"name":"Plan","terms":[{"season":"FUTURE","year":2027}]}]""",
+            "degreePlans" to """[{"name":"Plan","substitutions":[{"ruleID":"r","ruleTitle":"Rule","change":{"type":"future"}}]}]""",
+        )) {
+            assertNull("$section $json", UserBackup.decodeForImport(export(section to json)))
+        }
+    }
+
+    @Test fun importRejectsScheduleConstraintsThatRecoveryWouldDrop() {
+        val block = """"days":4,"start":540,"end":600"""
+        for (json in listOf(
+            "false", "[]", """{"blockedTimes":[false]}""", """{"blockedTimes":{}}""",
+            """{"blockedTimes":[{$block},{"days":4,"start":"nine","end":600}]}""", """{"blockedTimes":[{"days":4,"start":540}]}""",
+            """{"blockedTimes":[{$block,"strength":"future"}]}""", """{"blockedTimes":[{$block,"isEnabled":3}]}""",
+            """{"blockedTimes":[{$block,"label":7}]}""", """{"timeOfDay":{"morning":"future"}}""", """{"timeOfDay":{"dawn":"avoid"}}""",
+            """{"earliestStart":{}}""", """{"latestEnd":{"minutes":900,"strength":1}}""", """{"daysOff":"Friday"}""",
+            """{"maxClassesPerDay":true}""", """{"dayLayout":"future"}""", """{"gaps":1}""", """{"breaks":"future"}""",
+            """{"lunch":{"start":690}}""", """{"format":"future"}""", """{"seats":"future"}""", """{"campus":4}""",
+            """{"campusStrength":"future"}""", """{"avoidedInstructors":["A",1]}""", """{"creditTarget":{"lower":12}}""",
+        )) {
+            val text = exportWithPreferences(json)
+            assertNull(json, UserBackup.decodeForImport(text))
+            // The same damage on the device still opens, but is known to be partial.
+            val recovered = requireNotNull(UserJson.recoverStored(text))
+            assertFalse(json, recovered.complete)
+            assertEquals("Plan", recovered.data.plans.single().name)
+        }
+    }
+
+    @Test fun importKeepsEveryScheduleConstraintAndIgnoresAddedFields() {
+        val preferences = SchedulePreferences(
+            timeOfDay = mapOf(TimeBand.NIGHT to TimePreference.AVOID),
+            earliestStart = TimeLimit(540), latestEnd = TimeLimit(1020, PreferenceStrength.PREFERRED),
+            dayLayout = DayLayout.FEWER_DAYS, maxClassesPerDay = 3, maxMinutesPerDay = 300,
+            gaps = GapPreference.COMPACT, breaks = BreakPreference.AT_LEAST, lunch = LunchBreak(),
+            blockedTimes = listOf(BlockedTime("b", "Work", DaySet(4), 540, 600, PreferenceStrength.PREFERRED, false)),
+            format = FormatPreference.IN_PERSON, campus = "Boston", seats = SeatPolicy.WAITLIST_OK,
+            preferredInstructors = listOf("A"), avoidedInstructors = listOf("B"), creditTarget = CreditTarget(12, 16),
+        )
+        val encoded = SchedulePreferencesSerializer.encode(preferences)
+        val added = JsonObject(encoded + ("newField" to JsonObject(emptyMap())))
+        val data = requireNotNull(UserBackup.decodeForImport(exportWithPreferences(added.toString())))
+        assertEquals(preferences, data.plans.single().preferences)
+        // The first release wrote enum names.
+        val legacy = exportWithPreferences("""{"seats":"OPEN_ONLY","timeOfDay":{"MORNING":"AVOID"},"campus":null}""")
+        assertEquals(
+            SchedulePreferences(timeOfDay = mapOf(TimeBand.MORNING to TimePreference.AVOID), seats = SeatPolicy.OPEN_ONLY),
+            requireNotNull(UserBackup.decodeForImport(legacy)).plans.single().preferences,
+        )
     }
 
     @Test fun importsUpgradeLegacyVersionsAndReadAdditiveFutureFields() {
-        val old = UserBackup.decodeForImport("""{"version":1,"searchHistory":["x"]}""")
+        val old = UserBackup.decodeForImport(export("version" to "1", "searchHistory" to """["x"]"""))
         assertEquals(UserData(searchHistory = listOf("x")), old)
-        val future = UserBackup.decodeForImport("""
-            {"version":42,"newSection":true,"preferences":{"showWeekends":true,"newField":7}}
-        """.trimIndent())
+        val future = UserBackup.decodeForImport(
+            export("version" to "42", "newSection" to "true", "preferences" to """{"showWeekends":true,"newField":7}"""),
+        )
         assertEquals(UserData(version = 42, preferences = AppPreferences(showWeekends = true)), future)
+    }
+
+    @Test fun recoveryReportsWhetherAnythingWasLost() {
+        for (text in listOf(
+            UserBackup.encode(UserData()), """{"searchHistory":["x"]}""",
+            """{"future":1,"plans":[{"name":"Old","termCode":"202710"}]}""",
+        )) assertTrue(text, requireNotNull(UserJson.recoverStored(text)).complete)
+        for (text in listOf("""{"plans":[false]}""", """{"plans":{}}""", """{"preferences":false}""")) {
+            assertFalse(text, requireNotNull(UserJson.recoverStored(text)).complete)
+        }
+    }
+
+    @Test fun unreadableRefreshChoiceStaysOff() {
+        for (json in listOf("false", "[]", """{"backgroundRefreshEnabled":"bad","showWeekends":true}""")) {
+            assertFalse(json, UserJson.decode("""{"preferences":$json}""").preferences.backgroundRefreshEnabled)
+        }
+        assertTrue(UserJson.decode("{}").preferences.backgroundRefreshEnabled)
     }
 }
