@@ -249,7 +249,7 @@ class UserBackupStorageTest {
     @Test fun importKeepsADamagedRowWrittenByAnotherWindow() {
         val model = startWith(row(current))
         assertNull(model.error.value)
-        val damaged = UserRow(json = """{"plans":[" "")
+        val damaged = UserRow(json = """{"plans":[""")
         runBlocking(Dispatchers.IO) { database.userDao().upsert(damaged) }
         offer(model, replacement)
         compose.runOnIdle { model.confirmImport() }
