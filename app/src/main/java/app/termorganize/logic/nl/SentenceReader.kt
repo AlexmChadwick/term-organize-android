@@ -426,7 +426,7 @@ internal class SentenceReader(description: String) {
                 .replace(NUMBER_WORD) { (NUMBERS.indexOf(it.value) + 1).toString() }
                 .replace(Regex("""\ba couple(?: of)?(?= (?:class|hour))"""), "2")
                 .replace(Regex("""(\d)\s*([ap])\.?\s?m\b\.?"""), "$1$2m")
-                .replace(Regex("""\b([01]\d|2[0-4])([0-5]\d)\s*(?:hours|hrs|h)\b"""), "$1:$2")
+                .replace(Regex("""\b((?:[01]\d|2[0-4])[0-5]\d)\s*(?:hours|hrs|h)\b"""), "$1")
                 .replace(Regex("""\s*o'?clock\b"""), "")
             s = s.replace(Regex("""\b(\d{1,2})(:\d{2})?(am|pm)? (?:in the (morning|afternoon|evening)|at (night))\b""")) {
                 val (hour, minute, meridiem, part) = it.destructured
@@ -467,7 +467,9 @@ internal class SentenceReader(description: String) {
                 else -> digits to "00"
             }
             val value = hour.toIntOrNull() ?: return null
-            return Clock(value, minute, meridiem, meridiem.isEmpty() && (hour.length > 1 && hour.startsWith("0") || value !in 1..12))
+            val fourDigits = digits.length == 4 && ':' !in digits
+            val is24Hour = meridiem.isEmpty() && (fourDigits || hour.startsWith("0") || value !in 1..12)
+            return Clock(value, minute, meridiem, is24Hour)
         }
 
         private fun Clock.with(meridiem: String) = at(if (meridiem == "pm") hour % 12 + 12 else hour % 12)

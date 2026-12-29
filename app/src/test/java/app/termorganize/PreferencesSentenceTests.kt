@@ -245,6 +245,15 @@ class PreferencesSentenceTests {
 
     // Clock times
 
+    @Test fun fourDigitMorningCutoffsStayInTheMorning() {
+        assertLimits("Nothing after 1000 hours", null, 10 * 60)
+        assertLimits("Nothing after 1100 hours", null, 11 * 60)
+        assertLimits("Nothing after 1030", null, 10 * 60 + 30)
+        assertLimits("Done by 1145hrs", null, 11 * 60 + 45)
+        assertLimits("Done by 10", null, 22 * 60)
+        assertLimits("Done by 1030pm", null, 22 * 60 + 30)
+    }
+
     @Test fun twentyFourHourTimesAreReadAsWritten() {
         assertLimits("done by 17:30", null, 17 * 60 + 30)
         assertLimits("no classes before 0900", 9 * 60, null)
