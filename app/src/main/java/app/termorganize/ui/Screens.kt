@@ -1313,14 +1313,18 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }
         }
         Text("Export", style = MaterialTheme.typography.titleMedium)
-        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+            val granted = grants[Manifest.permission.READ_CALENDAR] == true && grants[Manifest.permission.WRITE_CALENDAR] == true
             model.report(if (granted) model.insertCalendar(plan) else "Calendar permission is required to add every meeting.")
         }
         ChipFlow {
             OutlinedButton(onClick = { share(context, model.exportIcs(plan), "text/calendar") }) { Text(".ics") }
             OutlinedButton(onClick = {
-                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
-                if (granted) model.report(model.insertCalendar(plan)) else calendarPermission.launch(Manifest.permission.WRITE_CALENDAR)
+                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+                if (granted) model.report(model.insertCalendar(plan)) else calendarPermission.launch(
+                    arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
+                )
             }) { Text("Android Calendar") }
             OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
@@ -1958,7 +1962,7 @@ private fun MoreScreen(route: String, model: AppModel, onImportJson: () -> Unit,
             MoreRow("Free rooms", "Rooms that are open right now") { open("more/rooms") }
             MoreRow("Professors", "Who is teaching this term") { open("more/professors") }
             MoreRow("Seat alerts", "Watch a CRN and get notified") { open("more/watch") }
-            MoreRow("Settings and legal", "Theme, backups, and the license") { open("more/settings") }
+            MoreRow("Settings and legal", "Theme, backups, privacy and licenses") { open("more/settings") }
         }
     }
 }

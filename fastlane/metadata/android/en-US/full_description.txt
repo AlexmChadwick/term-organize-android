@@ -2,7 +2,7 @@ Term Organize is an unofficial course planner. It is not affiliated with Northea
 
 Look up a course by number, title, instructor or CRN. Filter sections by campus, meeting time, credits or open seats. See which prerequisites are listed and whether a waitlist has formed.
 
-Build a week that fits around your other commitments. Pin a section, block out time and compare schedules without overlapping classes. See the week on a grid, share a calendar file or check the next class on your home screen.
+Build a week that fits around your other commitments. Generate and compare schedules without overlapping classes. See the week on a grid, share a calendar file or check the next class on your home screen.
 
 Plan beyond one term. Import a View Plan PDF, edit a semester and compare your courses with published program requirements. Check for repeated courses and missing prerequisites before meeting with an advisor.
 

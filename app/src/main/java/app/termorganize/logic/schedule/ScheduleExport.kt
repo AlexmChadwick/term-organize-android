@@ -150,13 +150,19 @@ fun ScheduleExporter.contentValues(event: ScheduleExportEvent, calendarId: Long)
     return values
 }
 
-/** Inserts every meeting. Recurring events use DURATION, not DTEND, which Calendar requires. */
+/** Inserts every meeting. Reading the calendar list needs READ_CALENDAR and adding events needs WRITE_CALENDAR. Recurring events use DURATION, not DTEND, which Calendar requires. */
 fun ScheduleExporter.insertAll(context: Context, events: List<ScheduleExportEvent>): ScheduleCalendarOutcome {
     if (events.isEmpty()) return ScheduleCalendarOutcome.NothingToAdd
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
+    ) {
         return ScheduleCalendarOutcome.Denied
     }
-    val calendarId = primaryCalendarId(context) ?: return ScheduleCalendarOutcome.Failed("No calendar is available for new events.")
+    val calendarId = try {
+        primaryCalendarId(context)
+    } catch (_: SecurityException) {
+        return ScheduleCalendarOutcome.Denied
+    } ?: return ScheduleCalendarOutcome.Failed("No calendar is available for new events.")
     var added = 0
     try {
         for (event in events) {

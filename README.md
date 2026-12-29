@@ -82,15 +82,15 @@ From `app/build.gradle.kts` and `build.gradle.kts`:
 
 GitHub Actions (`.github/workflows/ci.yml`) uses Temurin 17 and installs `platforms;android-36` and `build-tools;36.0.0`.
 
-The examples use the shared Linux builder's native build lock. Set the paths to the installed JDK and SDK. On a standalone machine you can call the wrapper directly.
+Set the paths to the installed JDK and SDK. On the shared Linux builder, wrap native commands in `flock /workspace/.native-build.lock` as `docs/RELEASE_CHECKLIST.md` does.
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 export ANDROID_HOME="$HOME/Android/Sdk"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
-flock /workspace/.native-build.lock ./gradlew test  # JUnit + Robolectric
-flock /workspace/.native-build.lock ./gradlew :app:lint :app:lintRelease
-flock /workspace/.native-build.lock ./gradlew assemble
+./gradlew test  # JUnit + Robolectric
+./gradlew :app:lint :app:lintRelease
+./gradlew assemble
 ```
 
 `./gradlew test` runs the debug unit-test variant. Release unit tests are not registered: Compose hosts need `ui-test-manifest`, and that dependency stays on `debugImplementation` so the test activity is not in the release APK (`app/build.gradle.kts`). `:app:testDebugUnitTest` runs the same suite.
@@ -119,7 +119,7 @@ Unit tests read the bundled catalogs because the test source set includes `src/m
 `app/src/androidTest` has one instrumented test (`AppInstrumentedTest.kt`). It needs a device:
 
 ```bash
-flock /workspace/.native-build.lock ./gradlew :app:connectedDebugAndroidTest
+./gradlew :app:connectedDebugAndroidTest
 ```
 
 ## License
