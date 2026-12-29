@@ -392,7 +392,7 @@ class AppModel internal constructor(
         val own = snapshot.indexForSemester(semester)
         val searchIndex = own ?: snapshot.reference
         val text = query.trim()
-        val found = if (text.isEmpty) null else snapshot.searchForAdding(SearchQuery(text = text), semester)
+        val found = if (text.isEmpty()) null else snapshot.searchForAdding(SearchQuery(text = text), semester)
         val code = searchIndex?.term?.code
         val user = _user.value
         val savedKeys = if (code == null) emptyList() else user.saved
