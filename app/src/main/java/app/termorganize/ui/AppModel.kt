@@ -320,15 +320,11 @@ class AppModel internal constructor(
      * history otherwise. Android has no finish milestone yet, so the header line names
      * upcoming semesters that can't be taken as planned.
      */
-    fun refreshFeasibility(plan: DegreePlan) {
-        val keys = plan.terms.flatMap { it.courses }.mapNotNull { it.key }.distinct()
+    fun refreshFeasibility(plan: DegreePlan, open: CatalogIndex?, terms: List<Term>) {
         viewModelScope.launch {
             val report = withContext(Dispatchers.IO) {
-                val open = _index.value
                 DegreePlanFeasibility.assess(plan, _offering.value, { term ->
-                    val code = term.degreePlanBannerCode
-                    val catalog = if (open != null && open.term.code == code) open.catalog else catalogs.load(code)
-                    DegreePlanFeasibility.sectionMap(catalog, keys)
+                    DegreePlanFeasibility.sectionsFor(term, terms, open?.catalog, catalogs::load)
                 })
             }
             _feasibility.value = report

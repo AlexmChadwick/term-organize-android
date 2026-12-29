@@ -5,6 +5,7 @@ package app.termorganize.logic.degree
 
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.logic.offering.OfferingHistory
 import java.time.Instant
@@ -146,10 +147,22 @@ object DegreePlanFeasibility {
         return Report(terms)
     }
 
-    /**
-     * The loaded catalog's sections for [keys], or null when that term's catalog isn’t on the
-     * device. A key with no sections maps to an empty list.
-     */
+    /** Choose the posted session before checking which catalogs are on the device. */
+    internal fun sectionsFor(
+        semester: DegreePlanTerm,
+        terms: List<Term>,
+        open: TermCatalog?,
+        load: (String) -> TermCatalog?,
+    ): TermSections? {
+        val matches = terms.filter { it.college == Term.College.NEU && semester.matches(it) }
+        val exact = matches.firstOrNull { PlanSeason.fromTerm(it.season) == semester.season }
+        // Keep the generated code for offline plans with no matching term listing.
+        val code = (exact ?: matches.firstOrNull())?.code ?: semester.degreePlanBannerCode
+        val catalog = open?.takeIf { it.term.code == code } ?: load(code)
+        return sectionMap(catalog, semester.courses.mapNotNull { it.key })
+    }
+
+    /** A missing catalog is unknown. A missing course in a loaded catalog has no sections. */
     fun sectionMap(catalog: TermCatalog?, keys: List<CourseKey>): TermSections? {
         if (catalog == null) return null
         val grouped = catalog.sections.groupBy { it.courseKey }

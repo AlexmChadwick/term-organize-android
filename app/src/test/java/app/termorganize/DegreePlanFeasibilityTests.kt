@@ -7,6 +7,8 @@ import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.Meeting
+import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
 import app.termorganize.logic.degree.DegreeMilestone
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanCourse
@@ -77,6 +79,40 @@ class DegreePlanFeasibilityTests {
         assertEquals(DegreePlanFeasibility.Kind.NotOffered(DegreePlanFeasibility.OfferingBasis.CATALOG), problem?.kind)
         assertTrue(problem?.isPrediction == false)
         assertEquals("CS 3386 isn\u2019t offered in Spring 2027", problem?.text)
+    }
+
+    @Test fun summerAUsesTheOpenCombinedSummerWhenItIsTheOnlyMatch() {
+        val summer = semester(PlanSeason.SUMMER_A, 2027, listOf("CS 3000", "MATH 2331"))
+        val combined = TermCatalog(
+            term = Term("202750", "Summer 2027"),
+            sections = listOf(
+                section("1", "CS", "3000", listOf(1), 10.0, 11.0),
+                section("2", "MATH", "2331", listOf(1), 10.0, 11.0),
+            ),
+        )
+        val posted = listOf(Term("202744", "CPS"), Term("202640", "Summer 1 2026"), combined.term)
+        val report = DegreePlanFeasibility.assess(
+            plan(listOf(summer)), OfferingHistory.empty,
+            sections = { term ->
+                DegreePlanFeasibility.sectionsFor(term, posted, combined) { error("Already open") }
+            },
+            now = now,
+        )
+        assertEquals(DegreePlanFeasibility.Kind.TimeClash, report.terms.single().problems.single().kind)
+    }
+
+    @Test fun anExactPostedSummerSessionTakesPrecedenceEvenWhenItIsNotSaved() {
+        val summer = semester(PlanSeason.SUMMER_A, 2027, listOf("CS 3000"))
+        val combined = TermCatalog(term = Term("202750", "Summer 2027"))
+        val exact = Term("202740", "Summer 1 2027")
+        val posted = listOf(combined.term, exact)
+        val lecture = section("1", "CS", "3000", listOf(1), 10.0, 11.0)
+        val saved = DegreePlanFeasibility.sectionsFor(summer, posted, combined) { code ->
+            assertEquals(exact.code, code)
+            TermCatalog(term = exact, sections = listOf(lecture))
+        }
+        assertEquals(listOf(lecture), saved?.byCourse?.get(key("CS 3000")))
+        assertNull(DegreePlanFeasibility.sectionsFor(summer, posted, combined) { null })
     }
 
     @Test fun overlappingSectionsMakeTheTermInfeasible() {

@@ -1548,6 +1548,9 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
     val offering by model.offering.collectAsState()
     val feasibility by model.feasibility.collectAsState()
+    val postedTerms by model.otherTerms.collectAsState()
+    val availableTerms by model.availableTerms.collectAsState()
+    val terms = postedTerms.ifEmpty { availableTerms }
     val context = LocalContext.current
     val courseInfo by model.courseInfo.collectAsState()
     LaunchedEffect(plan?.id, plan?.updatedAt, index?.term?.code) {
@@ -1555,9 +1558,9 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         model.refreshOffering(current)
         model.refreshCourseInfo(current)
     }
-    LaunchedEffect(plan?.id, plan?.updatedAt, offering, index?.term?.code) {
+    LaunchedEffect(plan, offering, index, terms) {
         val current = plan ?: return@LaunchedEffect
-        model.refreshFeasibility(current)
+        model.refreshFeasibility(current, index, terms)
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
