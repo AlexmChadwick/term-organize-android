@@ -56,7 +56,6 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -855,11 +854,13 @@ internal fun FilterSheet(
     close: () -> Unit,
 ) {
     var choosingSubjects by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
     if (choosingSubjects) {
         SubjectPicker(index, filters.subjects, { onChange(filters.copy(subjects = it)) }, { choosingSubjects = false })
+        return
     }
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 28.dp),
+        Modifier.fillMaxWidth().verticalScroll(scroll).navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Filters", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
@@ -883,7 +884,7 @@ internal fun FilterSheet(
         }
         Text("Subjects", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            // The selected ones stay in view. The dialog lists every subject.
+            // The selected ones stay in view. The picker lists every subject.
             index.activeSubjects.filter { it.code in filters.subjects }.forEach { subject ->
                 FilterChip(
                     selected = true,
@@ -1038,59 +1039,63 @@ internal fun FilterSheet(
 private fun spokenSubject(subject: Subject): String =
     if (subject.name.isBlank() || subject.name == subject.code) subject.code else "${subject.code}, ${subject.name}"
 
-/** Every subject taught this term, searchable by code or name. Selected subjects come first. */
+/** Every subject taught this term, searchable by code or name. It takes the place of the filters inside the sheet. */
 @Composable
 private fun SubjectPicker(
     index: CatalogIndex,
     selected: Set<String>,
     onChange: (Set<String>) -> Unit,
-    close: () -> Unit,
+    back: () -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
-    // Fixed while the dialog is open, so a row does not jump away when it is tapped.
+    // Selected subjects come first. The order is fixed while this is open, so a tapped row does not jump away.
     val ordered = remember(index) { index.activeSubjects.sortedBy { it.code !in selected } }
     val needle = text.trim()
     val shown = ordered.filter { it.code.contains(needle, ignoreCase = true) || it.name.contains(needle, ignoreCase = true) }
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text("Subjects") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth().testTag("subject-search"),
-                    label = { Text("Search subjects") },
-                    singleLine = true,
-                )
-                if (shown.isEmpty()) EmptyText("No subjects match.")
-                LazyColumn(Modifier.weight(1f, fill = false).testTag("subject-list")) {
-                    items(shown, key = { it.code }) { subject ->
-                        val on = subject.code in selected
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Checkbox) {
-                                onChange(if (it) selected + subject.code else selected - subject.code)
-                            },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Checkbox(checked = on, onCheckedChange = null)
-                            Column(Modifier.weight(1f)) {
-                                Text(if (subject.name == subject.code) subject.code else "${subject.code} · ${subject.name}")
-                                Text(
-                                    countText(index.courseCountBySubject[subject.code] ?: 0, "course", "courses"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+    Column(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Subjects", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = back, modifier = Modifier.heightIn(min = 48.dp)) { Text("Back to filters") }
+            TextButton(
+                onClick = { onChange(emptySet()) },
+                enabled = selected.isNotEmpty(),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Clear subjects") }
+        }
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier.fillMaxWidth().testTag("subject-search"),
+            label = { Text("Search subjects") },
+            singleLine = true,
+        )
+        if (shown.isEmpty()) EmptyText("No subjects match.")
+        LazyColumn(Modifier.weight(1f, fill = false).testTag("subject-list"), contentPadding = PaddingValues(bottom = 28.dp)) {
+            items(shown, key = { it.code }) { subject ->
+                val on = subject.code in selected
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = on, role = Role.Checkbox) {
+                        onChange(if (it) selected + subject.code else selected - subject.code)
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Checkbox(checked = on, onCheckedChange = null)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (subject.name == subject.code) subject.code else "${subject.code} · ${subject.name}")
+                        Text(
+                            countText(index.courseCountBySubject[subject.code] ?: 0, "course", "courses"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = close) { Text("Done") } },
-        dismissButton = { TextButton(onClick = { onChange(emptySet()) }, enabled = selected.isNotEmpty()) { Text("Clear") } },
-    )
+        }
+    }
 }
 
 @Composable

@@ -49,9 +49,11 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w411dp-h840dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SearchScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -123,7 +125,7 @@ class SearchScreenTest {
         compose.onNodeWithTag("search-result-1").performClick()
         compose.onNodeWithText("Detail CS 3500").assertIsDisplayed()
         compose.runOnIdle { current = catalog(courses, listOf(CourseSection("01234", "CS", "3500", seatsRemaining = 1))) }
-        compose.waitUntil(10_000) { searches == 2 }
+        compose.waitUntil(10_000) { compose.runOnIdle { searches == 2 } }
         compose.onNodeWithText("Detail CS 3500").assertIsDisplayed()
         again.complete(Unit)
         compose.waitForIdle()
@@ -169,7 +171,7 @@ class SearchScreenTest {
         compose.onNodeWithTag("subject-search").performTextInput("sbn NAME")
         compose.onNodeWithText("SBN · SBN name").performClick()
         compose.runOnIdle { assertEquals(setOf("SBN"), filters.subjects) }
-        compose.onAllNodes(hasText("Done"))[1].performClick()
+        compose.onNodeWithText("Back to filters").performClick()
         compose.onNodeWithTag("subject-search").assertDoesNotExist()
         compose.onNodeWithContentDescription("SBN, SBN name").performScrollTo().performClick()
         compose.runOnIdle { assertTrue(filters.subjects.isEmpty()) }
