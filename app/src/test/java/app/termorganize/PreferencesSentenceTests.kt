@@ -162,7 +162,7 @@ class PreferencesSentenceTests {
     @Test fun aDayThatIsOnlyMentionedIsNotADayOff() {
         assertUntouched(
             "I'm free on Fridays", "I prefer classes on Mondays", "only classes on Mondays and Wednesdays", "I don't have a car on Fridays",
-            "no more than 2 classes on Fridays", "I don't work Fridays", "I sat down",
+            "no more than 2 classes on Fridays", "I sat down",
         )
     }
 
@@ -187,6 +187,29 @@ class PreferencesSentenceTests {
         assertLimits("On Fridays nothing before 10 or after 4, but done by 6", null, 18 * 60)
         assertLimits("Nothing before 9. Nothing before 10 or after 4 on Fridays", 9 * 60, null)
         assertLimits("On weekdays nothing before 10 or after 4", 10 * 60, 16 * 60)
+    }
+
+    @Test fun allDayWorkRequiresTheDayEvenWithoutAnExplicitRequestForTimeOff() {
+        val work = parse("I work Fridays")
+        assertEquals(DaySet.FRIDAY, work.daysOff)
+        assertEquals(PreferenceStrength.REQUIRED, work.daysOffStrength)
+        assertTrue(work.blockedTimes.isEmpty())
+    }
+
+    @Test fun denyingWorkLeavesDaysOffAlone() {
+        assertUntouched("I don't work Fridays")
+        val wish = parse("I don't work Fridays, I'd like Mondays off")
+        assertEquals(DaySet.MONDAY, wish.daysOff)
+        assertEquals(PreferenceStrength.PREFERRED, wish.daysOffStrength)
+    }
+
+    @Test fun timedWorkBlocksOnlyTheShift() {
+        val work = parse("I work Fridays 1-3")
+        assertTrue(work.daysOff.isEmpty)
+        assertEquals(listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60), work.blockedTimes.single().facts())
+        val wish = parse("I work Fridays 1-3, I'd like Mondays off")
+        assertEquals(DaySet.MONDAY, wish.daysOff)
+        assertEquals(PreferenceStrength.PREFERRED, wish.daysOffStrength)
     }
 
     @Test fun workMakesADayOffRequired() {

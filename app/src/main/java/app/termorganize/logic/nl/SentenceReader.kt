@@ -26,12 +26,14 @@ internal class SentenceReader(description: String) {
         readPersonas(preferred, avoided)
         readBands(preferred, avoided)
         val layout = readLayout()
+        val (daysOff, hasAllDayWork) = readDaysOff()
         return SchedulePreferencesDraft(
             preferredTimes = preferred.toList(),
             avoidedTimes = avoided.toList(),
             earliestStart = earliest,
             latestEnd = latest,
-            daysOff = readDaysOff(),
+            daysOff = daysOff,
+            hasAllDayWork = hasAllDayWork,
             layout = layout,
             maxClassesPerDay = maxClasses,
             maxHoursPerDay = maxHours,
@@ -309,8 +311,9 @@ internal class SentenceReader(description: String) {
 
     // Days off
 
-    private fun readDaysOff(): List<DraftWeekday> {
+    private fun readDaysOff(): Pair<List<DraftWeekday>, Boolean> {
         val result = linkedSetOf<DraftWeekday>()
+        var hasAllDayWork = false
         for (match in DAY_LIST.findAll(text)) {
             val start = match.range.first
             val end = match.range.last + 1
@@ -321,6 +324,7 @@ internal class SentenceReader(description: String) {
             if (days.containsAll(WORK_WEEK)) continue
             val polarity = polarityBefore(lead)
             val off = OFF_AFTER.find(rest)
+            val work = WORK_BEFORE.containsMatchIn(lead) && polarity != Polarity.UNWANTED
             val wanted = when {
                 off != null && OFF_NOT_NEEDED.containsMatchIn(rest.substring(off.range.last + 1)) -> false
                 off != null -> when (polarity) {
@@ -331,16 +335,17 @@ internal class SentenceReader(description: String) {
                 BUSY_BEFORE.containsMatchIn(lead) -> true
                 FREE_PERSON.containsMatchIn(lead) -> false
                 OFF_BEFORE.containsMatchIn(lead) -> polarity != Polarity.UNWANTED && polarity != Polarity.INDIFFERENT
-                WORK_BEFORE.containsMatchIn(lead) -> polarity != Polarity.UNWANTED
+                work -> true
                 EXCEPT.containsMatchIn(lead) -> polarity == Polarity.UNWANTED
                 else -> NO_CLASSES_BEFORE.containsMatchIn(lead) && polarity == Polarity.UNWANTED
             }
             if (!wanted) continue
             if (off == null && days.size > 1 && polarityAfter(after(end)) in setOf(Polarity.INDIFFERENT, Polarity.WANTED)) days = days.dropLast(1)
+            if (work) hasAllDayWork = true
             result += days
         }
         if (LONG_WEEKEND.findAll(text).any { isWished(it) }) result += DraftWeekday.FRIDAY
-        return result.toList()
+        return result.toList() to hasAllDayWork
     }
 
     // Single choices

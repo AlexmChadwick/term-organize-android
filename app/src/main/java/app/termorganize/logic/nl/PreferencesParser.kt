@@ -52,6 +52,8 @@ data class SchedulePreferencesDraft(
     val blockedTimes: List<DraftBlockedTime> = emptyList(),
     val format: DraftFormat? = null,
     val seats: DraftSeats? = null,
+    // Evidence from the weekday match after timed shifts have been removed.
+    internal val hasAllDayWork: Boolean = false,
 ) {
     val isEmpty: Boolean
         get() = preferredTimes.isEmpty() && avoidedTimes.isEmpty() && earliestStart == null && latestEnd == null &&
@@ -148,7 +150,7 @@ data class SchedulePreferencesDraft(
         val offClauses = clauses.filter { has(Cues.weekday, it) && has(Cues.off, it) }
         return copy.copy(
             timeLimitsAreFlexible = limitClauses.isNotEmpty() && limitClauses.all { has(Cues.soft, it) && !has(Cues.firm, it) },
-            daysOffAreRequired = offClauses.any { has(Cues.firm, it) || has(Cues.noClassesOn, it) },
+            daysOffAreRequired = hasAllDayWork || offClauses.any { has(Cues.firm, it) || has(Cues.noClassesOn, it) },
         )
     }
 
