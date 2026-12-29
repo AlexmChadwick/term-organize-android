@@ -50,13 +50,15 @@ internal class SentenceReader(description: String) {
     private enum class Polarity { WANTED, UNWANTED, INDIFFERENT, UNSTATED }
 
     private fun before(start: Int, floor: Int = 0): String {
-        val from = BOUNDARY.findAll(text.substring(0, start)).lastOrNull()?.range?.last?.plus(1) ?: 0
-        return text.substring(maxOf(from, floor), start)
+        val context = text.substring(floor, start)
+        val boundary = BOUNDARY.findAll(context).lastOrNull() ?: return context
+        return context.substring(boundary.range.last + 1)
     }
 
     private fun after(end: Int, ceiling: Int = text.length): String {
-        val to = BOUNDARY.find(text, end)?.range?.first ?: text.length
-        return text.substring(end, maxOf(end, minOf(to, ceiling)))
+        val context = text.substring(end, ceiling)
+        val boundary = BOUNDARY.find(context) ?: return context
+        return context.substring(0, boundary.range.first)
     }
 
     private fun blank(start: Int, end: Int) {
@@ -244,16 +246,20 @@ internal class SentenceReader(description: String) {
 
     // Daily limits
 
-    private class Cap(val start: Int, val end: Int, val count: Int?, val isHours: Boolean, val daily: Boolean)
+    private class Cap(val count: Int?, val isHours: Boolean, val daily: Boolean, val connectedToPrevious: Boolean)
 
     private fun readDailyCaps(): Pair<Int?, Int?> {
+        val matches = COUNT.findAll(text).toList()
         val caps = mutableListOf<Cap>()
-        for (match in COUNT.findAll(text)) {
+        // Bound each search by the adjacent counts so long lists never rescan the prefix or suffix.
+        for ((index, match) in matches.withIndex()) {
             val start = match.range.first
             val end = match.range.last + 1
-            val previous = caps.lastOrNull()?.takeIf { CAP_CONNECTOR.matches(text.substring(it.end, start)) }
-            val lead = before(start, caps.lastOrNull()?.end ?: 0)
-            val clause = text.substring(end, SENTENCE_PART.find(text, end)?.range?.first ?: text.length)
+            val previousEnd = matches.getOrNull(index - 1)?.range?.last?.plus(1) ?: 0
+            val nextStart = matches.getOrNull(index + 1)?.range?.first ?: text.length
+            val previous = caps.lastOrNull()?.takeIf { CAP_CONNECTOR.matches(text.substring(previousEnd, start)) }
+            val lead = before(start, previousEnd)
+            val clause = after(end, nextStart)
             val isHours = match.groupValues[2].startsWith("h")
             val number = match.groupValues[1].toIntOrNull()
             val atMost = AT_MOST.containsMatchIn(lead) || CAP_AFTER.containsMatchIn(match.value + clause) || (previous?.count != null && lead.isBlank())
@@ -262,13 +268,19 @@ internal class SentenceReader(description: String) {
                 (!atMost && !fewerThan && polarityBefore(lead) in setOf(Polarity.UNWANTED, Polarity.INDIFFERENT)) ||
                 (isHours && (OTHER_HOURS.containsMatchIn(clause) || !(atMost || fewerThan || OF_CLASS.containsMatchIn(clause))))
             val count = number?.takeUnless { refused }?.let { if (fewerThan && !isHours) it - 1 else it }
-            caps += Cap(start, end, count, isHours, PER_DAY.containsMatchIn(clause) || PER_DAY.containsMatchIn(lead))
+            caps += Cap(count, isHours, PER_DAY.containsMatchIn(clause) || PER_DAY.containsMatchIn(lead), previous != null)
         }
-        // In "3 classes and 5 hours a day" the day belongs to both numbers.
-        fun daily(index: Int): Boolean = caps[index].daily ||
-            (index < caps.lastIndex && CAP_CONNECTOR.matches(text.substring(caps[index].end, caps[index + 1].start)) && daily(index + 1))
-        val usable = caps.filterIndexed { index, cap -> cap.count != null && daily(index) }
-        return usable.firstOrNull { !it.isHours }?.count to usable.firstOrNull { it.isHours }?.count
+        // Carry "a day" back through a list once. The first usable count of each kind wins.
+        var carryDaily = false
+        var classes: Int? = null
+        var hours: Int? = null
+        for (cap in caps.asReversed()) {
+            val daily = cap.daily || carryDaily
+            carryDaily = daily && cap.connectedToPrevious
+            if (!daily || cap.count == null) continue
+            if (cap.isHours) hours = cap.count else classes = cap.count
+        }
+        return classes to hours
     }
 
     // Parts of the day
@@ -550,7 +562,6 @@ internal class SentenceReader(description: String) {
         // Polarity cues
 
         private val BOUNDARY = Regex("""[,;.!?()\n]| (?:but|and|so|because|since|while|although|though|yet|plus|then|unless) """)
-        private val SENTENCE_PART = Regex("""[,;.!?()\n]| (?:but|so|because|since|while|although|though|yet|plus|then|unless) """)
         private val CONJUNCTION = Regex("""\b(?:and|or|nor)\b|[&/]""")
         private val PLAIN_COMMA = Regex("""(?: [a-z]+)?\s*,\s*""")
         private val VERB_START = Regex("""^\s*(?:take|have|do|go|attend|get|sit)\b""")

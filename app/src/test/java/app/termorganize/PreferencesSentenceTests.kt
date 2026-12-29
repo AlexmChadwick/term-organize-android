@@ -345,6 +345,22 @@ class PreferencesSentenceTests {
 
     // Daily limits and credits
 
+    @Test fun longCountListsNeedADailyQualifier() {
+        val chain = "3 classes and ".repeat(10_000)
+        val unqualified = PreferencesParser.interpret(chain + "2 classes")
+        assertNull(unqualified.maxClassesPerDay)
+        assertNull(unqualified.maxHoursPerDay)
+        val qualified = parse(chain + "2 classes and 5 hours a day")
+        assertEquals(3, qualified.maxClassesPerDay)
+        assertEquals(5 * 60, qualified.maxMinutesPerDay)
+    }
+
+    @Test fun dailyQualifiersOnlyReachConnectedCounts() {
+        assertCaps("3 classes and I'd like 2 classes per day", 2, null)
+        assertCaps("3 classes and I work 5 hours a day", null, null)
+        assertCaps("3 classes, 2 classes and 5 hours a day", 3, 5)
+    }
+
     @Test fun classAndHourLimitsNeedACapAndADay() {
         assertCaps("I don\u2019t want more than three classes a day", 3, null)
         assertCaps("no more than five hours of class each day", null, 5)
