@@ -440,10 +440,11 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
                 }
             }
         }
-        if (index != null) {
+        val loadedIndex = index
+        if (loadedIndex != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Stat(index.courses.size.toString(), "courses", Modifier.weight(1f))
-                Stat(index.catalog.sections.size.toString(), "sections", Modifier.weight(1f))
+                Stat(loadedIndex.courses.size.toString(), "courses", Modifier.weight(1f))
+                Stat(loadedIndex.catalog.sections.size.toString(), "sections", Modifier.weight(1f))
                 Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
             }
         }
