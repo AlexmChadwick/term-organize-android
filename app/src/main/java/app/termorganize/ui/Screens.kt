@@ -1979,7 +1979,9 @@ private fun RoomsScreen(model: AppModel, open: (String) -> Unit) {
     var minutes by remember { mutableStateOf(30) }
     var query by remember { mutableStateOf("") }
     val moment = remember { RoomAvailability.Moment.now() }
-    val rooms = index?.buildings?.flatMap { it.rooms }.orEmpty().filter { query.isBlank() || it.label.contains(query, true) || it.buildingName.contains(query, true) }
+    val rooms = remember(index, query) {
+        index?.buildings?.flatMap { it.rooms }.orEmpty().filter { query.isBlank() || it.label.contains(query, true) || it.buildingName.contains(query, true) }
+    }
     val free = remember(rooms, minutes) { RoomAvailability.freeRooms(rooms, moment, minutes) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2028,7 +2030,11 @@ private fun RoomsScreen(model: AppModel, open: (String) -> Unit) {
 
 @Composable
 private fun RoomRoute(id: String, model: AppModel, back: () -> Unit) {
-    val room = model.index.collectAsState().value?.buildings?.flatMap { it.rooms }?.firstOrNull { it.id == id }
+    val index by model.index.collectAsState()
+    val room = remember(index, id) { index?.buildings?.flatMap { it.rooms }?.firstOrNull { it.id == id } }
+    val bookings = remember(room) {
+        room?.bookings.orEmpty().sortedWith(compareBy<app.termorganize.logic.search.RoomSchedule.Booking> { it.days.rawValue }.thenBy { it.start })
+    }
     DetailPage(room?.label ?: "Room", back) {
         if (room == null) {
             EmptyText("Room not found.")
@@ -2037,7 +2043,7 @@ private fun RoomRoute(id: String, model: AppModel, back: () -> Unit) {
         Text(room.buildingName, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Booked this term", style = MaterialTheme.typography.titleMedium)
         if (room.bookings.isEmpty()) EmptyText("Nothing is booked in the bundled catalog.")
-        room.bookings.sortedWith(compareBy<app.termorganize.logic.search.RoomSchedule.Booking> { it.days.rawValue }.thenBy { it.start }).forEach { booking ->
+        bookings.forEach { booking ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -2055,7 +2061,7 @@ private fun RoomRoute(id: String, model: AppModel, back: () -> Unit) {
 private fun ProfessorsScreen(model: AppModel, open: (String) -> Unit) {
     val index by model.index.collectAsState()
     var query by remember { mutableStateOf("") }
-    val people = index?.instructors.orEmpty().filter { query.isBlank() || it.displayName.contains(query, true) }
+    val people = remember(index, query) { index?.instructors.orEmpty().filter { query.isBlank() || it.displayName.contains(query, true) } }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Professors", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
