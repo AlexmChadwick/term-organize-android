@@ -36,8 +36,12 @@ data class WatchlistAlert(
                 "$spots open in $sectionName (CRN $crn). Join soon!"
             }
         }
-    val identifier: String get() = "watch-${kind.name.lowercase()}-${termCode}-$crn"
+    val identifier: String get() = identifier(kind, termCode, crn)
     val url: String get() = "termorganize://section/$termCode/$crn"
+
+    companion object {
+        fun identifier(kind: Kind, termCode: String, crn: String) = "watch-${kind.name.lowercase()}-$termCode-$crn"
+    }
 }
 
 /** A new watch, seeded with open seats so a queued section alerts only once seats truly open. */
@@ -65,23 +69,31 @@ object WatchlistComparison {
         val checkedTermCodes: Set<String>,
     )
 
-    fun compare(items: List<WatchItem>, live: Map<String, Map<CourseKey, List<CourseSection>>>, now: Long): Outcome {
+    fun compare(
+        items: List<WatchItem>,
+        live: Map<String, Map<CourseKey, List<CourseSection>>>,
+        now: Long,
+        // Banner requests on Android cover one course at a time, not the whole term.
+        partialTerms: Boolean = false,
+    ): Outcome {
         val updated = items.toMutableList()
         val alerts = mutableListOf<WatchlistAlert>()
         val missing = mutableSetOf<String>()
         for (index in updated.indices) {
             val item = updated[index]
             val termSections = live[item.termCode] ?: continue
+            if (partialTerms && item.courseKey !in termSections) continue
             val section = termSections[item.courseKey].orEmpty().firstOrNull { it.crn == item.crn }
             if (section == null) {
                 missing += item.id
-                updated[index] = item.copy(lastCheckedAt = now)
+                updated[index] = item.copy(lastCheckedAt = now, isMissing = true)
                 continue
             }
             val seatsOpened = item.lastSeatsRemaining <= 0 && section.isOpen
             val waitlistOpened = item.notifyOnWaitlist && !seatsOpened && !section.isOpen &&
                 item.lastWaitlistRemaining <= 0 && section.waitlistRemaining > 0
             var next = item.copy(
+                isMissing = false,
                 lastSeatsRemaining = section.openSeats,
                 lastWaitlistRemaining = section.waitlistRemaining,
                 seatCapacity = section.seatCapacity,
@@ -110,7 +122,7 @@ enum class WatchlistStatus {
     OPEN, WAITLIST, FULL, MISSING;
 
     companion object {
-        fun of(item: WatchItem, isMissing: Boolean): WatchlistStatus = when {
+        fun of(item: WatchItem, isMissing: Boolean = item.isMissing): WatchlistStatus = when {
             isMissing -> MISSING
             item.lastSeatsRemaining > 0 -> OPEN
             item.lastWaitlistRemaining > 0 -> WAITLIST

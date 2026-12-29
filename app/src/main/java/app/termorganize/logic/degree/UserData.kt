@@ -92,6 +92,7 @@ data class WatchItem(
     val lastCheckedAt: Long? = null,
     val notifyOnWaitlist: Boolean = false,
     val lastNotifiedAt: Long? = null,
+    val isMissing: Boolean = false,
 ) {
     val id: String get() = "$termCode|$crn"
 }

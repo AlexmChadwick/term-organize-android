@@ -217,7 +217,7 @@ object SettingsFormat {
 
 object LegalText {
     const val LICENSE_URL = "https://www.gnu.org/licenses/agpl-3.0.html"
-    const val SOURCE_CODE_URL = "https://github.com/AlexmChadwick/Northeastern-Term-Organize"
+    const val SOURCE_CODE_URL = "https://github.com/AlexmChadwick/term-organize-android"
     const val SEARCHNEU_URL = "https://github.com/sandboxnu/searchneu"
     const val PLATFORM_NAME = "Android"
     val SEARCH_NEU_SUMMARY =

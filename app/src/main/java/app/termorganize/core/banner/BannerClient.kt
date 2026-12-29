@@ -24,6 +24,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -69,6 +70,7 @@ open class BannerClient(
             contentType(ContentType.Application.FormUrlEncoded)
             setBody("term=$term&studyPath=&studyPathText=&startDatepicker=&endDatepicker=")
         }
+        check(response.status.isSuccess()) { "Banner session failed (HTTP ${response.status.value})" }
         val cookies = response.headers.getAll("Set-Cookie").orEmpty()
             .map { it.substringBefore(';') }
             .filter { it.contains('=') }
@@ -82,10 +84,17 @@ open class BannerClient(
             if (subject != null) append("&txt_subject=$subject")
             if (number != null) append("&txt_courseNumber=$number")
         }
-        val text = httpClient.get(base + "searchResults/searchResults?$query") {
+        val response = httpClient.get(base + "searchResults/searchResults?$query") {
             header(HttpHeaders.Cookie, cookie)
-        }.bodyAsText()
-        return AppJson.catalog.decodeFromString<BannerSectionPage>(text).data.orEmpty()
+        }
+        check(response.status.isSuccess()) { "Banner section search failed (HTTP ${response.status.value})" }
+        val page = AppJson.catalog.decodeFromString<BannerSectionPage>(response.bodyAsText())
+        // Only a successful search can establish that a watched CRN disappeared.
+        check(page.success != false && page.data != null) { "Banner section search failed" }
+        check(page.data.size >= minOf(pageSize, page.totalCount - offset)) { "Incomplete Banner section page" }
+        // CRNs repeat across terms, so sections from another term must not pass for this one.
+        check(page.data.all { it.term.isNullOrBlank() || it.term == term }) { "Banner returned sections from another term" }
+        return page.data
     }
 
     open suspend fun refreshCourse(term: String, key: CourseKey, previous: List<CourseSection>): List<CourseSection> {

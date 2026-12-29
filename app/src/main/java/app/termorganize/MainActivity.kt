@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.ui.AppModel
@@ -22,6 +23,7 @@ class MainActivity : ComponentActivity() {
         ViewModelProvider.AndroidViewModelFactory(application)
     }
     private val pending = mutableStateOf<String?>(null)
+    private val linkCount = mutableIntStateOf(0)
     private val openPdf = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importUri(uri)
     }
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
             TermOrganizeRoot(
                 model = model,
                 startRoute = pending.value,
+                linkCount = linkCount.intValue,
                 onImportPdf = { openPdf.launch(arrayOf("application/pdf", "text/plain")) },
                 onImportJson = { openJson.launch(arrayOf("application/json", "text/plain")) },
             )
@@ -47,6 +50,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pending.value = route(intent)
+        linkCount.intValue++
         if (intent.type == "application/pdf" && intent.data != null) model.importUri(intent.data!!)
     }
 
@@ -64,7 +68,7 @@ class MainActivity : ComponentActivity() {
             "schedule" -> "schedule"
             "next" -> "home"
             "course" -> if (parts.size >= 3) "course/${parts[1]}/${parts[2]}" else if (parts.size >= 2) "course/${parts[0]}/${parts[1]}" else "search"
-            "section" -> if (parts.size >= 2) "section/${parts[1]}" else if (parts.isNotEmpty()) "section/${parts[0]}" else "search"
+            "section" -> if (parts.size >= 2) "section/${parts[1]}/${parts[0]}" else if (parts.isNotEmpty()) "section/${parts[0]}" else "search"
             else -> when {
                 parts.firstOrNull() == "course" && parts.size >= 4 -> "course/${parts[2]}/${parts[3]}"
                 parts.firstOrNull() == "section" && parts.size >= 2 -> "section/${parts.last()}"

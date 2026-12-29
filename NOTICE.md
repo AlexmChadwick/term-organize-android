@@ -140,7 +140,7 @@ source licenses**, with a link to the Apache License 2.0.
 | OkHttp | Square, Inc. | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 
 Settings also offers the corresponding source, as AGPL-3.0 section 13 requires, at
-<https://github.com/AlexmChadwick/Northeastern-Term-Organize> (`LegalText.SOURCE_CODE_URL`).
+<https://github.com/AlexmChadwick/term-organize-android> (`LegalText.SOURCE_CODE_URL`).
 SearchNEU’s source is credited there as well:
 <https://github.com/sandboxnu/searchneu>.
 
