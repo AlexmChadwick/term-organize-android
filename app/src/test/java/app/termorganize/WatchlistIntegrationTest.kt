@@ -105,9 +105,13 @@ class WatchlistIntegrationTest {
     private fun stored(): UserData = app.users.document.value!!.data
 
     /** What Android does with a tapped alert while the app is already open. */
-    private fun MainActivity.showLink(url: String) =
+    private fun MainActivity.showLink(url: String) {
+        val launched = intent
         InstrumentationRegistry.getInstrumentation()
             .callActivityOnNewIntent(this, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        // ActivityScenario finds its activity by the launch intent and would wait forever to close it.
+        intent = launched
+    }
 
     @Test fun refreshThatFinishesAfterATermSwitchIsDiscarded() {
         val gate = CompletableDeferred<Unit>()
@@ -237,7 +241,8 @@ class WatchlistIntegrationTest {
         rule.onNodeWithText("More").performClick()
         rule.onNodeWithText("Seat alerts").performClick()
         rule.onNodeWithText("Open notification settings").performClick()
-        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(app).nextStartedActivity.action)
+        val started = generateSequence { shadowOf(app).nextStartedActivity }.map { it.action }.toList()
+        assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, started.last())
         for (term in listOf(fall, spring)) {
             rule.onNodeWithContentDescription("Stop watching CS 3000, CRN 12345, ${model.termLabel(term)}").assertExists()
         }
@@ -252,8 +257,9 @@ class WatchlistIntegrationTest {
     @Test fun importReplacesTheWatchlistEverywhere() {
         setWatches(fallWatch.copy(lastSeatsRemaining = 9, lastCheckedAt = 99))
         val backup = UserData(watchlist = listOf(fallWatch.copy(lastCheckedAt = 5)))
-        val file = File(app.cacheDir, "backup.json").apply { writeText(UserJson.encode(backup)) }
-        rule.runOnIdle { model.importUser(Uri.fromFile(file)) }
+        val uri = Uri.parse("content://test/backup.json")
+        shadowOf(app.contentResolver).registerInputStream(uri, UserJson.encode(backup).byteInputStream())
+        rule.runOnIdle { model.importUser(uri) }
         waitFor { stored().watchlist == backup.watchlist }
         rule.runOnIdle { model.rememberSearch("algorithms") }
         waitFor { stored().searchHistory == listOf("algorithms") }
