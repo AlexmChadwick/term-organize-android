@@ -198,7 +198,10 @@ class CatalogIndex(
             val sectionsByCRN = HashMap<String, CourseSection>(catalog.sections.size)
             val campusCounts = mutableMapOf<String, Int>()
             val typeCounts = mutableMapOf<String, Int>()
-            val rooms = mutableMapOf<String, RoomSchedule>()
+            class RoomDraft(val code: String, val name: String, val room: String) {
+                val bookings = mutableListOf<RoomSchedule.Booking>()
+            }
+            val roomDrafts = mutableMapOf<String, RoomDraft>()
             val buildingNames = mutableMapOf<String, Pair<String, String?>>()
             for (s in catalog.sections) {
                 sectionsByCourse.getOrPut(s.courseKey) { mutableListOf() }.add(s)
@@ -212,13 +215,12 @@ class CatalogIndex(
                     val end = m.end ?: continue
                     if (m.isOnline) continue
                     val id = "$code|$room"
-                    val existing = rooms[id] ?: RoomSchedule(code, m.building ?: code, room, emptyList())
-                    rooms[id] = existing.copy(
-                        bookings = existing.bookings + RoomSchedule.Booking(s.crn, s.courseKey, m.days, start, end, m.startDate, m.endDate),
-                    )
+                    val draft = roomDrafts.getOrPut(id) { RoomDraft(code, m.building ?: code, room) }
+                    draft.bookings += RoomSchedule.Booking(s.crn, s.courseKey, m.days, start, end, m.startDate, m.endDate)
                     if (code !in buildingNames) buildingNames[code] = (m.building ?: code) to m.campusCode
                 }
             }
+            val rooms = roomDrafts.values.map { RoomSchedule(it.code, it.name, it.room, it.bookings) }
             val sortedSections = sectionsByCourse.mapValues { (_, list) -> sortedSections(list) }
             val stats = sortedSections.mapValues { (_, list) -> makeStats(list) }
             val subjectsByCode = catalog.subjects.associateBy { it.code }
@@ -227,7 +229,7 @@ class CatalogIndex(
             val active = courseCount.keys.sorted().map { code -> subjectsByCode[code] ?: Subject(code, code) }
             val (instructors, byName) = makeInstructorDirectory(catalog.sections)
             val buildingRooms = mutableMapOf<String, MutableList<RoomSchedule>>()
-            for (room in rooms.values) buildingRooms.getOrPut(room.buildingCode) { mutableListOf() }.add(room)
+            for (room in rooms) buildingRooms.getOrPut(room.buildingCode) { mutableListOf() }.add(room)
             val buildings = buildingRooms.map { (code, list) ->
                 BuildingSummary(
                     code,
@@ -249,13 +251,13 @@ class CatalogIndex(
         }
 
         fun makeInstructorDirectory(sections: List<CourseSection>): Pair<List<InstructorSummary>, Map<String, InstructorSummary>> {
-            data class Entry(var display: String, var email: String?, val crns: MutableList<String>, val keys: MutableList<CourseKey>)
+            data class Entry(var display: String, var email: String?, val crns: MutableList<String>, val keys: MutableSet<CourseKey>)
             val entries = LinkedHashMap<String, Entry>()
             for (s in sections) {
                 for (i in s.instructors ?: emptyList()) {
-                    val entry = entries.getOrPut(i.name) { Entry(i.displayName, i.email, mutableListOf(), mutableListOf()) }
+                    val entry = entries.getOrPut(i.name) { Entry(i.displayName, i.email, mutableListOf(), mutableSetOf()) }
                     entry.crns += s.crn
-                    if (s.courseKey !in entry.keys) entry.keys += s.courseKey
+                    entry.keys += s.courseKey
                     if (entry.email == null) entry.email = i.email
                 }
             }
