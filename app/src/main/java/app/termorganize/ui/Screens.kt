@@ -170,6 +170,7 @@ import app.termorganize.logic.schedule.SchedulePreset
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchFilters
+import app.termorganize.logic.search.SearchResponse
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
@@ -470,6 +471,14 @@ internal fun SectionSeatsText(section: CourseSection) {
     )
 }
 
+/** The last finished search and the inputs it answered, so a keystroke never blocks composition. */
+private data class SettledSearch(
+    val text: String,
+    val filters: SearchFilters,
+    val index: CatalogIndex?,
+    val response: SearchResponse?,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Unit, listDetail: Boolean = false) {
@@ -478,24 +487,37 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
     var text by remember(initial) { mutableStateOf(initial) }
     var filters by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
-    val response = remember(text, filters, index) { model.search(text, filters) }
+    var settled by remember { mutableStateOf<SettledSearch?>(null) }
+    LaunchedEffect(text, filters, index) {
+        val current = index
+        val found = if (current == null) null else withContext(Dispatchers.Default) { model.search(text, filters) }
+        settled = SettledSearch(text, filters, current, found)
+    }
+    val pending = index != null &&
+        (settled == null || settled.text != text || settled.filters != filters || settled.index !== index)
+    val response = settled?.response
     var indexed by remember { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
-    LaunchedEffect(text, filters, response?.results?.size, index?.term?.code) {
-        val missed = text.isNotBlank() && filters.isEmpty && response != null && response.results.isEmpty() && response.crnMatch == null
+    LaunchedEffect(text, filters, settled) {
+        val current = settled
+        val missed = !pending && current != null && current.text == text && current.filters == filters &&
+            text.isNotBlank() && filters.isEmpty && current.response != null &&
+            current.response.results.isEmpty() && current.response.crnMatch == null
         indexed = if (!missed) emptyList() else withContext(Dispatchers.IO) { model.courseIndexHits(text) }
     }
     val browsing = response == null || (text.isBlank() && filters.isEmpty)
-    val catalogRows = response?.results?.take(80).orEmpty()
-    val rows = if (catalogRows.isNotEmpty()) {
-        catalogRows.map { result ->
-            val note = index?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
-            val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote, note).joinToString(" · ")
-            CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
+    val catalogRows = remember(response) { response?.results?.take(80).orEmpty() }
+    val rows = remember(catalogRows, indexed, index) {
+        if (catalogRows.isNotEmpty()) {
+            catalogRows.map { result ->
+                val note = index?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
+                val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote, note).joinToString(" · ")
+                CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
+            }
+        } else {
+            indexed.map { CourseResultRow(it.code, it.title, "From the AppSearch index", it.subject, it.number) }
         }
-    } else {
-        indexed.map { CourseResultRow(it.code, it.title, "From the AppSearch index", it.subject, it.number) }
     }
-    var selected by remember(rows.map { it.code }) { mutableIntStateOf(0) }
+    var selected by remember(rows) { mutableIntStateOf(0) }
     val safeSelected = if (rows.isEmpty()) 0 else selected.coerceIn(0, rows.lastIndex)
     val listPane: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
@@ -523,6 +545,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                     }
                 }
                 else -> Column(Modifier.weight(1f).fillMaxWidth()) {
+                    if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val crn = response.crnMatch
                     if (crn != null) {
                         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { open("section/${crn.crn}") }) {
@@ -554,7 +577,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
-                    if (rows.isEmpty()) {
+                    if (rows.isEmpty() && !pending) {
                         Text(
                             "No courses match. Loosen a filter or try a shorter query.",
                             style = MaterialTheme.typography.bodyLarge,
