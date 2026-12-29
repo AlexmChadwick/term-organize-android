@@ -1087,6 +1087,15 @@ class AppModel internal constructor(
     private suspend fun replaceUser(replacement: UserData, later: List<(UserData) -> UserData>) {
         try {
             keepDamagedOriginal()
+            // Another window may have saved an unreadable document since the last load; keep it before replacing.
+            val current = withContext(Dispatchers.IO) { dao.get()?.json }
+            if (current != null && current != stored) {
+                val recovered = withContext(Dispatchers.IO) { UserJson.recoverStored(current) }
+                if (recovered?.complete != true) {
+                    damaged = current
+                    keepDamagedOriginal()
+                }
+            }
             val json = withContext(Dispatchers.IO) { UserJson.encode(replacement) }
             dao.upsert(UserRow(json = json))
             stored = json
@@ -1107,36 +1116,40 @@ class AppModel internal constructor(
     }
 
     fun publishWidget() {
-        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() }
-        if (plan == null) {
-            WidgetFiles.save(getApplication(), null)
-            updateWidgets()
-            return
-        }
-        val index = _index.value ?: return
-        val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
-            section.weeklyMeetings.flatMap { meeting ->
-                meeting.days.indices.map { day ->
-                    WidgetMeeting(
-                        "${section.crn}-$day-${meeting.start}",
-                        section.crn,
-                        section.courseKey.description,
-                        section.title,
-                        meeting.locationLabel,
-                        section.classType,
-                        day,
-                        meeting.start ?: 0,
-                        meeting.end ?: 0,
-                        plan.courses.firstOrNull { it.key == section.courseKey }?.colorIndex ?: 0,
-                        meeting.startDate,
-                        meeting.endDate,
-                    )
+        try {
+            val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() }
+            if (plan == null) {
+                WidgetFiles.save(getApplication(), null)
+                updateWidgets()
+                return
+            }
+            val index = _index.value ?: return
+            val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
+                section.weeklyMeetings.flatMap { meeting ->
+                    meeting.days.indices.map { day ->
+                        WidgetMeeting(
+                            "${section.crn}-$day-${meeting.start}",
+                            section.crn,
+                            section.courseKey.description,
+                            section.title,
+                            meeting.locationLabel,
+                            section.classType,
+                            day,
+                            meeting.start ?: 0,
+                            meeting.end ?: 0,
+                            plan.courses.firstOrNull { it.key == section.courseKey }?.colorIndex ?: 0,
+                            meeting.startDate,
+                            meeting.endDate,
+                        )
+                    }
                 }
             }
+            val data = WidgetScheduleData(System.currentTimeMillis(), plan.termCode, index.term.name, plan.name, meetings = meetings)
+            WidgetFiles.save(getApplication(), data)
+            updateWidgets()
+        } catch (_: IOException) {
+            report("Could not update the home screen widgets. Your saved data is unchanged.")
         }
-        val data = WidgetScheduleData(System.currentTimeMillis(), plan.termCode, index.term.name, plan.name, meetings = meetings)
-        WidgetFiles.save(getApplication(), data)
-        updateWidgets()
     }
 
     private fun updateWidgets() {

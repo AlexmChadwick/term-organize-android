@@ -525,8 +525,8 @@ private inline fun <T> JsonObject.decodeEach(key: String, decode: (JsonElement) 
     }
 }
 
-private fun JsonObject.withoutArrays(vararg keys: String) =
-    JsonObject(filterNot { (key, value) -> key in keys && value is JsonArray })
+private fun JsonObject.withoutKeys(vararg keys: String) =
+    JsonObject(filterNot { (key, _) -> key in keys })
 
 fun DegreePlan.Companion.decodeLenient(element: JsonElement): DegreePlan {
     try {
@@ -535,11 +535,11 @@ fun DegreePlan.Companion.decodeLenient(element: JsonElement): DegreePlan {
         // New seasons and substitution types can be unreadable on an older installation.
         // Retry arrays row by row, keeping validation of the plan itself.
         val obj = element.jsonObject
-        val fields = JsonObject(obj - "courseEquivalences").withoutArrays("terms", "substitutions", "completed")
+        val fields = obj.withoutKeys("courseEquivalences", "terms", "substitutions", "completed")
         return AppJson.user.decodeFromJsonElement(serializer(), fields).copy(
             terms = obj.decodeEach("terms") { row ->
                 val term = row.jsonObject
-                AppJson.user.decodeFromJsonElement(DegreePlanTerm.serializer(), term.withoutArrays("courses")).copy(
+                AppJson.user.decodeFromJsonElement(DegreePlanTerm.serializer(), term.withoutKeys("courses")).copy(
                     courses = term.decodeEach("courses", DegreePlanCourse.serializer()),
                 )
             },

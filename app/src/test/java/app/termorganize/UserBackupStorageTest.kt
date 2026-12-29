@@ -20,6 +20,7 @@ import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.AppPreferences
 import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.RecentCourse
 import app.termorganize.logic.degree.SavedCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.UserData
@@ -243,5 +244,47 @@ class UserBackupStorageTest {
         }
         waitFor { model.error.value != null }
         assertEquals(original, storedRow())
+    }
+
+    @Test fun importKeepsADamagedRowWrittenByAnotherWindow() {
+        val model = startWith(row(current))
+        assertNull(model.error.value)
+        val damaged = UserRow(json = """{"plans":[" "")
+        runBlocking(Dispatchers.IO) { database.userDao().upsert(damaged) }
+        offer(model, replacement)
+        compose.runOnIdle { model.confirmImport() }
+        waitFor { storedRow() == row(replacement) }
+        assertEquals(listOf(damaged.json), recoveryCopies())
+        assertNull(model.error.value)
+    }
+
+    @Test fun widgetWriteFailureAfterImportIsReportedAndDataIsSaved() {
+        val scheduled = replacement.copy(
+            plans = listOf(SchedulePlan(id = "p", name = "Fall", termCode = "202710", isPrimary = true, selectedCRNs = listOf("00123"), createdAt = 1, updatedAt = 1)),
+        )
+        val model = startWith(row(current))
+        // A directory with the widget file's name makes every widget write fail with an IOException.
+        File(compose.activity.filesDir, "widget-schedule.json").mkdir()
+        offer(model, scheduled)
+        compose.runOnIdle { model.confirmImport() }
+        waitFor { model.error.value != null }
+        assertEquals(row(scheduled), storedRow())
+        assertEquals(scheduled, model.user.value)
+        compose.runOnIdle {
+            model.clearError()
+            model.rememberSearch("after")
+        }
+        waitFor { UserBackup.decode(storedRow()!!.json).searchHistory == listOf("after") }
+    }
+
+    @Test fun importDialogNamesRecentCourses() {
+        val model = startWith(row(current)) {
+            TermOrganizeRoot(it, startRoute = null, onImportPdf = {}, onImportJson = {})
+        }
+        val withRecents = replacement.copy(recents = listOf(RecentCourse(CourseKey("TEST", "1001"), "202710", 1)))
+        offer(model, withRecents)
+        compose.onNodeWithText("1 recent course", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        assertEquals(row(current), storedRow())
     }
 }

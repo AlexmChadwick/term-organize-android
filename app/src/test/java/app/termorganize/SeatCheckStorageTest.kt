@@ -70,10 +70,12 @@ class SeatCheckStorageTest {
         val json = UserBackup.encode(watched)
         val preferences = Regex(""""preferences": \{[^}]*\}""")
         val season = """"degreePlans": [{"name":"Plan","terms":[{"season":"FUTURE","year":2027}]}]"""
+        val nullConstraint = """"plans": [{"name":"P","termCode":"202710","preferences":{"blockedTimes":null}}]"""
         for (damaged in listOf(
             json.replace(preferences, """"preferences": false"""),
             json.replace(""""backgroundRefreshEnabled": true""", """"backgroundRefreshEnabled": "bad""""),
             json.replace(""""degreePlans": []""", season),
+            json.replace(""""plans": []""", nullConstraint),
         )) {
             assertNotEquals(json, damaged)
             assertEquals(ListenableWorker.Result.success(), check(damaged))

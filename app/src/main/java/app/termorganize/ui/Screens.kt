@@ -270,6 +270,7 @@ private fun backupContents(data: UserData): String = listOf(
     countText(data.plans.size, "schedule", "schedules"),
     countText(data.degreePlans.size, "degree plan", "degree plans"),
     countText(data.saved.size, "saved course", "saved courses"),
+    countText(data.recents.size, "recent course", "recent courses"),
     countText(data.watchlist.size, "seat alert", "seat alerts"),
 ).joinToString(", ")
 

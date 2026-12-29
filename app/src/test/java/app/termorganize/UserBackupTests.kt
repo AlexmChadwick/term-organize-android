@@ -191,6 +191,21 @@ class UserBackupTests {
         roundTrip(data)
     }
 
+    @Test fun nonArrayDegreeCollectionsKeepThePlanAndTermDuringRecovery() {
+        val text = export("degreePlans" to """[{"name":"Plan","id":"p","terms":[{"season":"FALL","year":2026,"courses":{}}],"completed":false,"substitutions":"bad","courseEquivalences":7}]""")
+        assertNull(UserBackup.decodeForImport(text))
+        val recovered = requireNotNull(UserJson.recoverStored(text))
+        assertFalse(recovered.complete)
+        val plan = recovered.data.degreePlans.single()
+        assertEquals("p", plan.id)
+        assertEquals(PlanSeason.FALL, plan.terms.single().season)
+        assertTrue(plan.terms.single().courses.isEmpty())
+        assertTrue(plan.completed.isEmpty())
+        assertTrue(plan.substitutions.isEmpty())
+        assertTrue(plan.courseEquivalences.isEmpty())
+        roundTrip(recovered.data)
+    }
+
     @Test fun unreadableDocumentsNeverProduceReplacementData() {
         for (text in listOf("", " ", "null", "[]", "true", "42", "\"text\"", "{", """{"plans":[""", "{} trailing")) {
             assertNull(text, UserJson.recoverStored(text))
@@ -238,6 +253,10 @@ class UserBackupTests {
             """{"maxClassesPerDay":true}""", """{"dayLayout":"future"}""", """{"gaps":1}""", """{"breaks":"future"}""",
             """{"lunch":{"start":690}}""", """{"format":"future"}""", """{"seats":"future"}""", """{"campus":4}""",
             """{"campusStrength":"future"}""", """{"avoidedInstructors":["A",1]}""", """{"creditTarget":{"lower":12}}""",
+            """{"daysOff":"4"}""", """{"maxClassesPerDay":"3"}""", """{"minimumBreakMinutes":"15"}""",
+            """{"blockedTimes":[{$block,"isEnabled":"true"}]}""",
+            """{"earliestStart":{"minutes":"540","strength":"required"}}""",
+            """{"lunch":{"start":"690","end":840,"minutes":"30"}}""", """{"creditTarget":{"lower":"12","upper":"16"}}""",
         )) {
             val text = exportWithPreferences(json)
             assertNull(json, UserBackup.decodeForImport(text))
@@ -245,6 +264,23 @@ class UserBackupTests {
             val recovered = requireNotNull(UserJson.recoverStored(text))
             assertFalse(json, recovered.complete)
             assertEquals("Plan", recovered.data.plans.single().name)
+        }
+    }
+
+    @Test fun importRejectsNullForNonNullableSchedulePreferences() {
+        for (key in listOf(
+            "timeOfDay", "daysOff", "daysOffStrength", "dayLayout", "gaps", "breaks",
+            "minimumBreakMinutes", "minimumBreakStrength", "blockedTimes", "format", "formatStrength",
+            "campusStrength", "seats", "preferredInstructors", "avoidedInstructors",
+        )) {
+            val text = exportWithPreferences("""{"$key":null}""")
+            assertNull(key, UserBackup.decodeForImport(text))
+            assertFalse(key, requireNotNull(UserJson.recoverStored(text)).complete)
+        }
+        for (key in listOf("earliestStart", "latestEnd", "maxClassesPerDay", "maxMinutesPerDay", "lunch", "campus", "creditTarget")) {
+            val text = exportWithPreferences("""{"$key":null}""")
+            assertNotNull(key, UserBackup.decodeForImport(text))
+            assertTrue(key, requireNotNull(UserJson.recoverStored(text)).complete)
         }
     }
 
