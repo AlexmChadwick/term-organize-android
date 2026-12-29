@@ -3,6 +3,9 @@
 
 package app.termorganize
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -16,6 +19,7 @@ import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseKey
 import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.DegreePlanAnalysis
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanCourse
@@ -118,6 +122,17 @@ class DuplicateRowAppModelTest {
         fun button() = rule.onNode(hasText("Completed") and hasClickAction())
         add("-1")
         button().performScrollTo().assertIsNotEnabled()
+        val hint = DegreePlanAnalysis.draftCreditsHint(listed)!!
+        rule.onNodeWithText(hint).assertExists()
+        for (unusable in listOf("${listed.maxCredits.toInt() + 1}", "${listed.minCredits.toInt()}.5")) {
+            add(unusable)
+            rule.onNodeWithText("Hours").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Error))
+            button().performScrollTo().assertIsNotEnabled()
+        }
+        add("")
+        rule.onNodeWithText("Hours").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Error))
+        rule.onNodeWithText(hint).assertExists()
+        button().performScrollTo().assertIsEnabled()
         add("0")
         button().performScrollTo().assertIsEnabled().performClick()
         rule.waitForIdle()

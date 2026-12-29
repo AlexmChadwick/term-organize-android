@@ -36,6 +36,18 @@ object VariableCredits {
     fun keepingZero(value: Double, low: Double, high: Double): Double =
         if (value == 0.0) 0.0 else clamp(value, low, high)
 
+    /** The choices in words, such as "0, or 1 to 4 whole hours". */
+    fun choices(low: Double, high: Double): String {
+        val least = clamp(low, low, high)
+        val most = clamp(high, low, high)
+        val range = when {
+            most > least -> "${CreditFormatter.number(least)} to ${CreditFormatter.number(most)} whole hours"
+            least == 1.0 -> "1 hour"
+            else -> "${CreditFormatter.number(least)} hours"
+        }
+        return if (least > 0) "0, or $range" else range
+    }
+
     fun label(chosen: Double, low: Double, high: Double): String =
         "Credits: ${CreditFormatter.number(chosen)} (${CreditFormatter.number(low)} to ${CreditFormatter.number(high)})"
 

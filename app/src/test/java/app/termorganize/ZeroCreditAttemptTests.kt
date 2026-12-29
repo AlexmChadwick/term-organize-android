@@ -69,11 +69,24 @@ class ZeroCreditAttemptTests {
         assertEquals(1.0, DegreePlanAnalysis.draftCredits(null, fixed.copy(minCredits = 1.0, maxCredits = 1.0))!!, 0.0)
         assertEquals(2.0, DegreePlanAnalysis.draftCredits(" 2 ", variable)!!, 0.0)
         assertNull("blank is not zero", DegreePlanAnalysis.draftCredits(" ", null))
-        for (bad in listOf("-1", "NaN", "Infinity", "four")) assertNull(bad, DegreePlanAnalysis.draftCredits(bad, variable))
+        for (bad in listOf("-1", "NaN", "Infinity", "four", "9", "0.5", "2.5")) assertNull(bad, DegreePlanAnalysis.draftCredits(bad, variable))
+        assertEquals("only variable credit has a range", 2.5, DegreePlanAnalysis.draftCredits("2.5", null)!!, 0.0)
+    }
+
+    @Test fun theHoursHintNamesTheChoicesTheFormAccepts() {
+        fun hint(low: Double, high: Double, usual: Double? = null) =
+            DegreePlanAnalysis.draftCreditsHint(variable.copy(minCredits = low, maxCredits = high, creditHours = usual))
+        assertEquals("0, or 1 to 4 whole hours. Blank uses 4.", hint(1.0, 4.0, 4.0))
+        assertEquals("0 to 4 whole hours. Blank uses 0.", hint(0.0, 4.0))
+        assertEquals("0, or 1 hour. Blank uses 1.", hint(0.5, 1.0))
+        assertEquals("Blank uses 4.", hint(4.0, 4.0))
+        assertEquals("Enter hours as a number, zero or more. Blank uses 4.", DegreePlanAnalysis.draftCreditsHint(fixed, unusable = true))
+        assertEquals("Enter hours as a number, zero or more.", DegreePlanAnalysis.draftCreditsHint(null, unusable = true))
+        assertNull(DegreePlanAnalysis.draftCreditsHint(null))
     }
 
     @Test fun enteredHoursSurviveSavingRefreshAndAudit() {
-        for ((text, expected) in listOf("0" to 0.0, "" to 4.0, "2" to 2.0, "9" to 4.0)) {
+        for ((text, expected) in listOf("0" to 0.0, "" to 4.0, "2" to 2.0, "4" to 4.0)) {
             val hours = DegreePlanAnalysis.draftCredits(text, variable)!!
             val row = DegreePlanAnalysis.courseFromDraft("CS 3000", "", hours, variable)
             assertEquals(text, expected, row.credits, 0.0)

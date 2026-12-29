@@ -6,6 +6,7 @@ package app.termorganize.logic.degree
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseEquivalences
 import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.VariableCredits
@@ -491,7 +492,8 @@ object DegreePlanAnalysis {
     /**
      * Hours for the add form. Null [text] means the field was never edited, so it starts at the
      * course's own hours, or 4 for a course the catalog does not list. Blank also uses the course's
-     * hours. Zero is a real answer. Returns null when the text is not a usable number of hours.
+     * hours. Zero is a real answer. Returns null when the text is not a usable number of hours, or
+     * is a value a variable-credit course does not offer, so the form never saves a different one.
      */
     fun draftCredits(text: String?, listed: Course?): Double? {
         val usual = listed?.let { VariableCredits.seed(it, it.minCredits).credits }
@@ -499,7 +501,19 @@ object DegreePlanAnalysis {
         if (text.isBlank()) return usual
         val hours = text.trim().toDoubleOrNull() ?: return null
         if (!hours.isFinite() || hours < 0) return null
-        return if (hours == 0.0) 0.0 else hours
+        if (hours == 0.0) return 0.0
+        return hours.takeIf { VariableCredits.seedChosen(listed, it).credits == it }
+    }
+
+    /** Text under the Hours field: the choices for a variable-credit course, what blank saves, or how to fix the entry. */
+    fun draftCreditsHint(listed: Course?, unusable: Boolean = false): String? {
+        val accepted = when {
+            listed != null && listed.isVariableCredit -> "${VariableCredits.choices(listed.minCredits, listed.maxCredits)}."
+            unusable -> "Enter hours as a number, zero or more."
+            else -> null
+        }
+        val blank = listed?.let { "Blank uses ${CreditFormatter.number(VariableCredits.seed(it, it.minCredits).credits)}." }
+        return listOfNotNull(accepted, blank).joinToString(" ").ifEmpty { null }
     }
 
     /**

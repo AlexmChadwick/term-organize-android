@@ -1617,14 +1617,13 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         val parsedKey = CourseKey.parse(code)
         val listedCourse = parsedKey?.let { index?.course(it) }
         val enteredCredits = DegreePlanAnalysis.draftCredits(credits, listedCourse)
+        val hoursHint = DegreePlanAnalysis.draftCreditsHint(listedCourse, unusable = enteredCredits == null)
         OutlinedTextField(
             credits ?: enteredCredits?.let(CreditFormatter::number).orEmpty(),
             { credits = it },
             label = { Text("Hours") },
             isError = enteredCredits == null,
-            supportingText = if (enteredCredits == null) {
-                { Text("Enter hours as a number, zero or more.") }
-            } else null,
+            supportingText = hoursHint?.let { { Text(it) } },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
