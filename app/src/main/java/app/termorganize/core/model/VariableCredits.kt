@@ -36,6 +36,16 @@ object VariableCredits {
     fun keepingZero(value: Double, low: Double, high: Double): Double =
         if (value == 0.0) 0.0 else clamp(value, low, high)
 
+    /** One credit fewer. Below the minimum the only step is to zero, when [allowsZero] is set. */
+    fun stepDown(chosen: Double, low: Double, high: Double, allowsZero: Boolean = false): Double {
+        val next = clamp(chosen - 1.0, low, high)
+        return if (next < chosen) next else if (allowsZero) 0.0 else chosen
+    }
+
+    /** One credit more. Zero steps to the minimum. */
+    fun stepUp(chosen: Double, low: Double, high: Double): Double =
+        maxOf(chosen, clamp(chosen + 1.0, low, high))
+
     /** The choices in words, such as "0, or 1 to 4 whole hours". */
     fun choices(low: Double, high: Double): String {
         val least = clamp(low, low, high)

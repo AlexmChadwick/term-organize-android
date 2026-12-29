@@ -1843,12 +1843,21 @@ private fun RemoveCourseButton(courseLabel: String, onRemove: () -> Unit) {
 }
 
 @Composable
-internal fun CreditStepper(courseLabel: String, chosen: Double, low: Double, high: Double, onChange: (Double) -> Unit) {
+internal fun CreditStepper(
+    courseLabel: String,
+    chosen: Double,
+    low: Double,
+    high: Double,
+    allowsZero: Boolean = false,
+    onChange: (Double) -> Unit,
+) {
+    val fewer = VariableCredits.stepDown(chosen, low, high, allowsZero)
+    val more = VariableCredits.stepUp(chosen, low, high)
     val creditState = Modifier.semantics { stateDescription = CreditFormatter.label(chosen, chosen) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         FilledTonalIconButton(
-            onClick = { onChange(VariableCredits.clamp(chosen - 1.0, low, high)) },
-            enabled = chosen > low + 1e-6,
+            onClick = { onChange(fewer) },
+            enabled = fewer < chosen,
             modifier = creditState,
         ) {
             Icon(Icons.Filled.Remove, contentDescription = "Fewer credits for $courseLabel")
@@ -1860,8 +1869,8 @@ internal fun CreditStepper(courseLabel: String, chosen: Double, low: Double, hig
             modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp).testTag("credit-stepper"),
         )
         FilledTonalIconButton(
-            onClick = { onChange(VariableCredits.clamp(chosen + 1.0, low, high)) },
-            enabled = chosen < high - 1e-6,
+            onClick = { onChange(more) },
+            enabled = more > chosen,
             modifier = creditState,
         ) {
             Icon(Icons.Filled.Add, contentDescription = "More credits for $courseLabel")
@@ -1933,7 +1942,7 @@ internal fun DegreeCourseRow(
                 val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
                 val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
                 if (low != null && high != null && VariableCredits.isVariable(low, high)) {
-                    CreditStepper(courseLabel, course.credits, low, high, onSetCredits)
+                    CreditStepper(courseLabel, course.credits, low, high, allowsZero = true, onChange = onSetCredits)
                 } else {
                     Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

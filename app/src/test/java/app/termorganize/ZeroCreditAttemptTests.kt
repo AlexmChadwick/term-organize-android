@@ -9,6 +9,7 @@ import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
+import app.termorganize.core.model.VariableCredits
 import app.termorganize.logic.degree.CatalogProgram
 import app.termorganize.logic.degree.CatalogYear
 import app.termorganize.logic.degree.CourseDegreePlanStanding
@@ -83,6 +84,16 @@ class ZeroCreditAttemptTests {
         assertEquals("Enter hours as a number, zero or more. Blank uses 4.", DegreePlanAnalysis.draftCreditsHint(fixed, unusable = true))
         assertEquals("Enter hours as a number, zero or more.", DegreePlanAnalysis.draftCreditsHint(null, unusable = true))
         assertNull(DegreePlanAnalysis.draftCreditsHint(null))
+    }
+
+    @Test fun creditStepsReachZeroOnlyWhereItIsAllowed() {
+        assertEquals(0.0, VariableCredits.stepDown(1.0, 1.0, 4.0, allowsZero = true), 0.0)
+        assertEquals(1.0, VariableCredits.stepDown(1.0, 1.0, 4.0), 0.0)
+        assertEquals(2.0, VariableCredits.stepDown(3.0, 2.0, 4.0, allowsZero = true), 0.0)
+        assertEquals(0.0, VariableCredits.stepDown(2.0, 2.0, 4.0, allowsZero = true), 0.0)
+        assertEquals(0.0, VariableCredits.stepDown(0.0, 1.0, 4.0, allowsZero = true), 0.0)
+        assertEquals(2.0, VariableCredits.stepUp(0.0, 2.0, 4.0), 0.0)
+        assertEquals(4.0, VariableCredits.stepUp(4.0, 1.0, 4.0), 0.0)
     }
 
     @Test fun enteredHoursSurviveSavingRefreshAndAudit() {
