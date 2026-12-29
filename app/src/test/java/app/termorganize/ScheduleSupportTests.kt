@@ -207,10 +207,18 @@ class ScheduleSupportTests {
 
     @Test fun blockAccessibilityLabelNamesCourseDayTimeRoomAndConflict() {
         val event = block("a", 1, 600, 660)
-        assertEquals("CS 3000, Monday 10:00 \u2013 11:00 AM, Online", CalendarLayout.accessibilityLabel(event))
+        assertEquals("CS 3000, Monday 10:00 AM to 11:00 AM, Online", CalendarLayout.accessibilityLabel(event))
         assertEquals(
-            "CS 3000, Monday 10:00 \u2013 11:00 AM, Online, conflicts with another class",
+            "CS 3000, Monday 10:00 AM to 11:00 AM, Online, conflicts with another class",
             CalendarLayout.accessibilityLabel(event.copy(isConflict = true)),
+        )
+        assertEquals(
+            "CS 3000, Monday 11:45 AM to 12:15 PM, WVH 210",
+            CalendarLayout.accessibilityLabel(event.copy(start = 705, end = 735, subtitle = "WVH 210")),
+        )
+        assertEquals(
+            "CS 3000, Monday 11:30 PM to 12:00 AM, conflicts with another class",
+            CalendarLayout.accessibilityLabel(event.copy(start = 1410, end = 1440, subtitle = "", isConflict = true)),
         )
     }
 
