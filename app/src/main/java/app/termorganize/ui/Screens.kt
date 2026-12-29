@@ -44,6 +44,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.material.icons.Icons
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -122,6 +125,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -140,6 +144,7 @@ import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.NUPath
 import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.TimeOfDay
+import app.termorganize.logic.degree.AddCourseSearch
 import app.termorganize.logic.degree.CourseNumberLimit
 import app.termorganize.logic.degree.DegreeAudit
 import app.termorganize.logic.degree.DegreePetitionQuestions
@@ -153,6 +158,8 @@ import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.missingPrerequisite
+import app.termorganize.logic.degree.planNote
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -174,6 +181,7 @@ import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
@@ -1546,6 +1554,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var equivA by remember { mutableStateOf("") }
     var equivB by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
+    var addingToTermId by remember { mutableStateOf<String?>(null) }
     val offering by model.offering.collectAsState()
     val context = LocalContext.current
     val courseInfo by model.courseInfo.collectAsState()
@@ -1595,7 +1604,13 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         plan.completed.forEach { course -> CourseRow(plan, course, model, index, courseInfo, completed = true) }
         Text("Planned", style = MaterialTheme.typography.titleMedium)
         plan.terms.forEach { term ->
-            Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = { addingToTermId = term.id },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("add-course-button"),
+                ) { Text("Add course") }
+            }
             term.courses.forEach { course ->
                 CourseRow(plan, course, model, index, courseInfo, termIndex = plan.terms.indexOf(term))
                 val line = model.offeringLine(course.key, term.season)
@@ -1754,6 +1769,174 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 }) { Text("Waive ${rule.displayLabel}") }
             }
         }
+    }
+    val addingTerm = plan?.terms?.firstOrNull { it.id == addingToTermId }
+    if (plan != null && addingTerm != null) {
+        AddCourseDialog(model, plan, addingTerm, onDismiss = { addingToTermId = null })
+    }
+}
+
+/**
+ * "Add course" for one semester: searches the semester's own catalog when it is on the device,
+ * else every loaded catalog merged, and offers add by code when nothing matches. The dialog
+ * stays open so several courses can be added in a row. Ported from Swift's
+ * `DegreePlanAddCourseSheet`.
+ */
+@Composable
+private fun AddCourseDialog(model: AppModel, plan: DegreePlan, term: DegreePlanTerm, onDismiss: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var state by remember { mutableStateOf(AddCourseSearchState(hasCatalogs = true)) }
+    var searching by remember { mutableStateOf(true) }
+    val courseInfo by model.courseInfo.collectAsState()
+
+    LaunchedEffect(query, term.id, plan.id, plan.updatedAt) {
+        searching = true
+        delay(180)
+        val next = withContext(Dispatchers.IO) { model.addCourseSearchState(query, term) }
+        state = next
+        searching = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add course to ${term.name}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Course code or title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("add-course-field"),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        val key = AddCourseSearch.codeKey(query)
+                        if (!searching && state.results.isEmpty() && key != null) {
+                            model.addCourseByCode(plan.id, term.id, key)
+                        }
+                    }),
+                )
+                if (!state.hasCatalogs) {
+                    Text(
+                        "No course data on this device. Open a term's catalog on the home screen, then add courses here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                } else {
+                    if (state.isMerged) {
+                        Text(
+                            "${term.name} is not on this device, so this searches every catalog on this device. Its courses may differ once it is.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
+                    val text = query.trim()
+                    when {
+                        text.isEmpty() -> AddCourseSuggestions(model, plan, term, state, courseInfo)
+                        state.results.isNotEmpty() -> {
+                            state.results.take(100).forEach { result ->
+                                AddCourseResultRow(model, plan, term, result.course, courseInfo)
+                            }
+                            if (state.results.size > 100) {
+                                Text(
+                                    "Showing the first 100 of ${state.results.size} results. Keep typing to narrow them down.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        searching -> Text(
+                            "Searching…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        else -> {
+                            val key = AddCourseSearch.codeKey(text)
+                            if (key != null) {
+                                Text(
+                                    "${key.description} is not in the catalogs on this device. You can still add it to ${term.name} by its code.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                                Button(
+                                    onClick = { model.addCourseByCode(plan.id, term.id, key) },
+                                    modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("add-by-code"),
+                                ) { Text("Add ${key.description}") }
+                            } else {
+                                Text(
+                                    "No courses match \"$text\".",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.padding(top = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+        },
+    )
+}
+
+/** Saved and recently viewed courses while the search field is empty. */
+@Composable
+private fun AddCourseSuggestions(
+    model: AppModel,
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    state: AddCourseSearchState,
+    courseInfo: CourseInfoSnapshot,
+) {
+    if (state.saved.isEmpty() && state.recent.isEmpty()) {
+        Text(
+            "Find a course. Search by code, like CS 3000, or by title. Saved and recently viewed courses show up here.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        return
+    }
+    if (state.saved.isNotEmpty()) {
+        Text("Saved", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        state.saved.forEach { course -> AddCourseResultRow(model, plan, term, course, courseInfo) }
+    }
+    if (state.recent.isNotEmpty()) {
+        Text("Recently viewed", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        state.recent.forEach { course -> AddCourseResultRow(model, plan, term, course, courseInfo) }
+    }
+}
+
+/** One tappable search result. Adding keeps the dialog open, so a second copy can be added. */
+@Composable
+private fun AddCourseResultRow(model: AppModel, plan: DegreePlan, term: DegreePlanTerm, course: Course, courseInfo: CourseInfoSnapshot) {
+    val missing = missingPrerequisite(course, plan, term, courseInfo.equivalences)
+    val note = planNote(course, plan, term)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable { model.addCourseToSemester(plan.id, term.id, course) }
+            .padding(vertical = 8.dp)
+            .testTag("add-course-result"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(course.key.description, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(course.creditsLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (course.title.isNotBlank()) {
+            Text(course.title, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (missing is DegreePlanAnalysis.PrerequisiteStatus.Missing) {
+            Text("Needs ${missing.text}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        if (note != null) {
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("Add", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
     }
 }
 
