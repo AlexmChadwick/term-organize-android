@@ -169,13 +169,24 @@ class PreferencesSentenceTests {
     @Test fun aWishAboutPartOfOneDayDoesNotReachTheWholeWeek() {
         assertUntouched(
             "no Friday afternoons", "no classes on Friday afternoons", "no evening classes on Fridays", "nothing on Fridays after 3",
-            "nothing after 3 on Fridays", "nothing before 10 or after 4 on Fridays", "no classes on Fridays except in the morning",
+            "nothing after 3 on Fridays", "no classes on Fridays except in the morning",
         )
         assertLimits("nothing before 10 on weekdays", 600, null)
         assertLimits("no classes before 10 Monday through Friday", 600, null)
         val both = "nothing after 4 Mondays and Fridays off"
         assertLimits(both, null, 16 * 60)
         assertDaysOff(both, DaySet.MONDAY, DaySet.FRIDAY)
+    }
+
+    @Test fun aWeekdayAppliesToAllConnectedLimitsInEitherDirection() {
+        assertUntouched(
+            "On Fridays nothing before 10 or after 4",
+            "Nothing before 10 on Fridays or after 4",
+            "Nothing before 10 or after 4 on Fridays",
+        )
+        assertLimits("On Fridays nothing before 10 or after 4, but done by 6", null, 18 * 60)
+        assertLimits("Nothing before 9. Nothing before 10 or after 4 on Fridays", 9 * 60, null)
+        assertLimits("On weekdays nothing before 10 or after 4", 10 * 60, 16 * 60)
     }
 
     @Test fun workMakesADayOffRequired() {

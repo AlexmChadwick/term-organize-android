@@ -197,7 +197,9 @@ internal class SentenceReader(description: String) {
     private var earliest: String? = null
     private var latest: String? = null
 
-    private class Limit(val start: Int, val end: Int, val clock: String, val isStart: Boolean?, val unwanted: Boolean, val chained: Boolean, var oneDay: Boolean)
+    // Connected limits share both negation and weekday scope, even when the day comes last.
+    private class LimitGroup(val unwanted: Boolean, var daySpecific: Boolean = false)
+    private class Limit(val start: Int, val end: Int, val clock: String, val isStart: Boolean?, val group: LimitGroup)
 
     private fun readLimits() {
         val limits = mutableListOf<Limit>()
@@ -208,7 +210,8 @@ internal class SentenceReader(description: String) {
             val lead = before(start, limits.lastOrNull()?.end ?: 0)
             val polarity = polarityBefore(lead)
             val commitment = COMMITMENT.containsMatchIn(lead)
-            val unwanted = previous?.unwanted ?: (polarity == Polarity.UNWANTED || commitment)
+            val group = previous?.group ?: LimitGroup(polarity == Polarity.UNWANTED || commitment)
+            val unwanted = group.unwanted
             val starts = STARTS.containsMatchIn(lead)
             val ends = ENDS.containsMatchIn(lead)
             val isStart: Boolean? = when {
@@ -225,16 +228,14 @@ internal class SentenceReader(description: String) {
             val days = weekdays(match.groupValues[3]) + if (DAY_FREE.containsMatchIn(lead)) emptyList() else weekdays(lead)
             // A limit for one day can't be told from a limit for the whole week in the draft, so it is left out.
             val oneDay = days.isNotEmpty() && !days.containsAll(WORK_WEEK)
-            if (oneDay && previous != null) {
-                // "Nothing before 10 or after 4 on Fridays" is about Fridays throughout.
-                limits.indices.reversed().takeWhile { it == limits.lastIndex || limits[it + 1].chained }.forEach { limits[it].oneDay = true }
-            }
+            if (oneDay) group.daySpecific = true
             val from = if (oneDay) start - lead.length else start
-            limits += Limit(from, end, match.groupValues[2], isStart, unwanted, previous != null, oneDay)
+            limits += Limit(from, end, match.groupValues[2], isStart, group)
         }
         for (limit in limits) {
-            if (!limit.oneDay && limit.isStart == true && earliest == null) earliest = clock(limit.clock, 1..5)
-            if (!limit.oneDay && limit.isStart == false && latest == null) latest = clock(limit.clock, 1..11)
+            if (limit.group.daySpecific) continue
+            if (limit.isStart == true && earliest == null) earliest = clock(limit.clock, 1..5)
+            if (limit.isStart == false && latest == null) latest = clock(limit.clock, 1..11)
         }
         limits.forEach { blank(it.start, it.end) }
     }
