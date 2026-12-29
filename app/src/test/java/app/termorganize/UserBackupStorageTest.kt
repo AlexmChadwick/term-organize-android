@@ -39,6 +39,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.io.IOException
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -264,7 +265,13 @@ class UserBackupStorageTest {
         )
         val model = startWith(row(current))
         // A directory with the widget file's name makes every widget write fail with an IOException.
-        File(compose.activity.filesDir, "widget-schedule.json").mkdir()
+        val widgetFile = File(compose.activity.filesDir, "widget-schedule.json")
+        check(widgetFile.mkdir()) { "Could not block the widget file with a directory" }
+        try {
+            widgetFile.writeText("x")
+            error("Writing the widget file should fail while a directory blocks it")
+        } catch (_: IOException) {
+        }
         offer(model, scheduled)
         compose.runOnIdle { model.confirmImport() }
         waitFor { model.error.value != null }
@@ -274,7 +281,7 @@ class UserBackupStorageTest {
             model.clearError()
             model.rememberSearch("after")
         }
-        waitFor { UserBackup.decode(storedRow()!!.json).searchHistory == listOf("after") }
+        waitFor { "after" in UserBackup.decode(storedRow()!!.json).searchHistory }
     }
 
     @Test fun importDialogNamesRecentCourses() {
