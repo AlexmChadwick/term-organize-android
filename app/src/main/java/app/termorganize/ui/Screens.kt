@@ -440,10 +440,12 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Stat(index?.courses?.size?.toString() ?: "—", "courses", Modifier.weight(1f))
-            Stat(index?.catalog?.sections?.size?.toString() ?: "—", "sections", Modifier.weight(1f))
-            Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
+        if (index != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Stat(index.courses.size.toString(), "courses", Modifier.weight(1f))
+                Stat(index.catalog.sections.size.toString(), "sections", Modifier.weight(1f))
+                Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
+            }
         }
         Button(onClick = { open("search") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Search the catalog") }
         OutlinedButton(onClick = { open("schedule") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open the schedule builder") }
@@ -1175,7 +1177,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             others.keys.sortedDescending().forEach { code ->
                 val count = others.getValue(code).size
                 val schedules = if (count == 1) "1 schedule" else "$count schedules"
-                TextButton(onClick = { model.openTermCode(code) }) { Text("${model.termLabel(code)} · $schedules") }
+                TextButton(onClick = { model.openTermCode(code) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("${model.termLabel(code)} · $schedules") }
             }
         }
         if (plan == null) {
@@ -1200,7 +1202,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             notice.fix?.let { fix ->
                 TextButton(
                     onClick = { model.forgetSections(plan.id, fix.removeSections) },
-                    modifier = Modifier.semantics {
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
                         contentDescription = "Remove ${fix.removeSections.joinToString { "CRN $it" }}"
                     },
                 ) { Text(notice.fixTitle ?: "Remove") }
@@ -1244,7 +1246,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     Text(suggestion.detail, style = MaterialTheme.typography.bodySmall)
                     Text(suggestion.courses.joinToString { it.description })
                     if (suggestion.unavailable.isNotEmpty()) Text("Not offered: ${suggestion.unavailable.joinToString { it.description }}", color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = { model.applyAutofill(plan.id, suggestion) }) { Text("Add these courses") }
+                    TextButton(onClick = { model.applyAutofill(plan.id, suggestion) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Add these courses") }
                 }
             }
         }
@@ -1278,7 +1280,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 }
                 val moves = analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
                 moves.forEach { option ->
-                    TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
+                    TextButton(onClick = { model.applyReorder(option); ui.clear() }, modifier = Modifier.heightIn(min = 48.dp)) { Text(option.title) }
                     if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
                 }
                 result.diagnostics.suggestions.forEach { Text("• $it") }
@@ -1317,13 +1319,13 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             model.report(if (granted) model.insertCalendar(plan) else "Calendar permission is required to add every meeting.")
         }
         ChipFlow {
-            OutlinedButton(onClick = { share(context, model.exportIcs(plan), "text/calendar") }) { Text(".ics") }
+            OutlinedButton(onClick = { share(context, model.exportIcs(plan), "text/calendar") }, modifier = Modifier.heightIn(min = 48.dp)) { Text(".ics") }
             OutlinedButton(onClick = {
                 val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
                 if (granted) model.report(model.insertCalendar(plan)) else calendarPermission.launch(Manifest.permission.WRITE_CALENDAR)
-            }) { Text("Android Calendar") }
-            OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
-            OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Android Calendar") }
+            OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Image") }
+            OutlinedButton(onClick = { model.copyCrns(plan) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Copy CRNs") }
         }
     }
 }
@@ -1604,7 +1606,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             if (offering.checkedTerms.isNotEmpty()) {
                 val moves = model.moveSuggestions(plan, term)
                 moves.forEach { suggestion ->
-                    TextButton(onClick = { model.applyMove(plan.id, suggestion) }) { Text(suggestion.title) }
+                    TextButton(onClick = { model.applyMove(plan.id, suggestion) }, modifier = Modifier.heightIn(min = 48.dp)) { Text(suggestion.title) }
                     suggestion.reasons.take(3).forEach { reason ->
                         Text(reason, style = MaterialTheme.typography.bodySmall)
                     }
@@ -1631,7 +1633,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     plan.id,
                     DegreePlanAnalysis.courseFromDraft(code, title, enteredCredits, listedCourse),
                 )
-            }) { Text("Completed") }
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Completed") }
             val next = DegreePlanAutofill.nextSemesters(plan, 1).firstOrNull()
             if (next != null) {
                 OutlinedButton(onClick = {
@@ -1642,7 +1644,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                         termId,
                         DegreePlanAnalysis.courseFromDraft(code, title, enteredCredits, listedCourse),
                     )
-                }) { Text("Next semester") }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Next semester") }
             }
         }
         Text("Semesters", style = MaterialTheme.typography.titleSmall)
@@ -1661,7 +1663,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             val a = CourseKey.parse(equivA)
             val b = CourseKey.parse(equivB)
             if (a != null && b != null) model.addEquivalence(plan.id, a, b, "")
-        }) { Text("Count one course as another") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Count one course as another") }
         plan.courseEquivalences.forEach { Text("${it.course.description} → ${it.countsAs.description}") }
         OutlinedButton(onClick = {
             val catalog = index ?: return@OutlinedButton
@@ -1681,12 +1683,12 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 )
                 if (found.isEmpty()) null else "${course.label.ifBlank { course.title }}: ${found.joinToString { "${it.candidate.description} (${it.evidence})" }}"
             }
-        }) { Text("Suggest equivalences") }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Suggest equivalences") }
         hints.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
         Text("Requirements audit", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(programQuery, { programQuery = it }, label = { Text("Program name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { model.fetchPrograms() }) { Text("Load catalog programs") }
+            Button(onClick = { model.fetchPrograms() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Load catalog programs") }
         }
         if (programs.isNotEmpty()) {
             Text("${programs.size} programs. Type a name to narrow the list.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1751,7 +1753,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             requirements.allRules.take(12).forEach { rule ->
                 TextButton(onClick = {
                     model.addSubstitution(plan.id, RequirementSubstitution(ruleID = rule.id, ruleTitle = rule.displayLabel, change = SubstitutionChange.Waive, note = "Entered on device"))
-                }) { Text("Waive ${rule.displayLabel}") }
+                }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Waive ${rule.displayLabel}") }
             }
         }
     }
