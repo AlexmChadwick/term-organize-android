@@ -30,7 +30,6 @@ import app.termorganize.core.model.HONORS_ATTRIBUTE_CODE
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.DaySet
-import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
@@ -113,6 +112,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.zip.GZIPInputStream
 
 class AppModel internal constructor(
@@ -137,6 +137,7 @@ class AppModel internal constructor(
     private val _olderNote = MutableStateFlow<String?>(null)
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
     private val courseInfoLock = Mutex()
+    private val offeringLock = Mutex()
     private val courseDetailsWrites = Mutex()
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
@@ -291,45 +292,60 @@ class AppModel internal constructor(
         }
     }
 
+    private fun DegreePlan.courseKeys() =
+        (completed + terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
+
+    private suspend fun loadOffering(keys: List<CourseKey>, loaded: List<CatalogIndex>): OfferingHistory =
+        withContext(Dispatchers.IO) {
+            offeringLock.withLock {
+                try {
+                    courseInfos.offeringHistory(keys, loaded)
+                } catch (_: IOException) {
+                    OfferingHistory(checkedKeys = keys.toSet())
+                }
+            }
+        }
+
     fun refreshOffering(plan: DegreePlan) {
-        val keys = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
+        val keys = plan.courseKeys()
         if (keys.isEmpty()) {
             _offering.value = OfferingHistory.empty
             return
         }
         viewModelScope.launch {
-            val loaded = listOfNotNull(_index.value)
-            val history = runCatching {
-                withContext(Dispatchers.IO) {
-                    OfferingHistoryRepository(BannerOfferingFetcher(banner), offeringDirectory).history(keys, loaded)
-                }
-            }.getOrElse { OfferingHistory(checkedKeys = keys.toSet()) }
-            _offering.value = history
+            _offering.value = loadOffering(keys, listOfNotNull(_index.value))
+        }
+    }
+
+    private suspend fun loadCourseInfo(
+        keys: List<CourseKey>,
+        loaded: List<CatalogIndex>,
+        attributesFor: DegreePlan? = null,
+    ): CourseInfoSnapshot = withContext(Dispatchers.IO) {
+        courseInfoLock.withLock {
+            try {
+                courseInfos.load(keys, loaded)
+                if (attributesFor != null) courseInfos.loadAttributes(keys, loaded)
+            } catch (_: IOException) {
+                // Keep the loaded catalog and any answers available before a cache write failed.
+            }
+            CourseInfoSnapshot(
+                courseInfos.infosSnapshot(),
+                courseInfos.equivalences(null),
+                attributesFor?.let(courseInfos::degreeAttributes) ?: DegreeCourseAttributes.none,
+            )
         }
     }
 
     fun refreshCourseInfo(plan: DegreePlan) {
-        val keys = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
+        val keys = plan.courseKeys()
         if (keys.isEmpty()) {
             _courseInfo.value = CourseInfoSnapshot()
             return
         }
         val loaded = listOfNotNull(_index.value)
         viewModelScope.launch {
-            val snapshot = runCatching {
-                withContext(Dispatchers.IO) {
-                    courseInfoLock.withLock {
-                        courseInfos.load(keys, loaded)
-                        courseInfos.loadAttributes(keys, loaded)
-                        CourseInfoSnapshot(
-                            courseInfos.infosSnapshot(),
-                            courseInfos.equivalences(null),
-                            courseInfos.degreeAttributes(plan),
-                        )
-                    }
-                }
-            }.getOrElse { CourseInfoSnapshot() }
-            _courseInfo.value = snapshot
+            _courseInfo.value = loadCourseInfo(keys, loaded, attributesFor = plan)
         }
     }
 
@@ -353,26 +369,15 @@ class AppModel internal constructor(
         if (history.checkedTerms.isEmpty()) return emptyList()
         val blocking = term.courses.mapNotNull { it.key }.filter { history.isLikelyOffered(it, term.season) == false }
         if (blocking.isEmpty()) return emptyList()
+        val info = _courseInfo.value
+        val index = _index.value
         return DegreePlanReordering.suggestions(
-            plan, term.id, blocking, history, ::prerequisitesOf, _courseInfo.value.equivalences,
+            plan, term.id, blocking, history, { info.prerequisitesOf(it, index) }, info.equivalences,
         )
     }
 
     fun applyMove(planId: String, suggestion: DegreePlanReordering.Suggestion) {
         updateDegree(planId) { DegreePlanReordering.apply(suggestion, it) }
-    }
-
-    private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup {
-        val course = _index.value?.course(key)
-        if (course != null && course.detailsLoaded) {
-            val prereqs: Requisite? = course.prereqs
-            return if (prereqs == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(prereqs)
-        }
-        val known = _courseInfo.value.lookup()(key)
-        return when (known) {
-            is RequisiteAnswer.Known -> if (known.requisite == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(known.requisite)
-            RequisiteAnswer.Unknown -> PrerequisiteLookup.Unknown
-        }
     }
 
     fun courseIndexHits(query: String): List<CourseAppSearch.Hit> = CourseAppSearch.search(getApplication(), query)
@@ -507,16 +512,22 @@ class AppModel internal constructor(
         return result.copy(noResults = ScheduleGenerator.analyzeEmptyResult(inputs, plan.filters, preferences, result.diagnostics))
     }
 
-    fun scheduleMoves(blocking: List<CourseKey>): List<ScheduleReorderOption> {
+    suspend fun scheduleMoves(blocking: List<CourseKey>): List<ScheduleReorderOption> {
         if (blocking.isEmpty()) return emptyList()
         val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return emptyList()
-        val term = _index.value?.term ?: return emptyList()
-        val origin = degree.sorted().termMatching(term) ?: return emptyList()
+        val index = _index.value ?: return emptyList()
+        val origin = degree.sorted().termMatching(index.term) ?: return emptyList()
         if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
-        val suggestions = DegreePlanReordering.suggestions(
-            degree, origin.id, blocking, _offering.value, ::prerequisitesOf, _courseInfo.value.equivalences,
-        )
-        return suggestions.map { ScheduleReorderSuggestions.option(it, origin) }
+
+        // Degree may never have opened, or may be showing a different plan.
+        val loaded = listOf(index)
+        val info = loadCourseInfo(degree.courseKeys(), loaded)
+        return ScheduleReorderSuggestions.load(
+            blocking, degree, index.term, loaded,
+            historyOf = { loadOffering(it, loaded) },
+            prerequisites = { info.prerequisitesOf(it, index) },
+            equivalences = info.equivalences,
+        ).options
     }
 
     fun applyReorder(option: ScheduleReorderOption) {
@@ -1067,6 +1078,16 @@ data class CourseInfoSnapshot(
     val equivalences: CourseEquivalences = CourseEquivalences.none,
     val attributes: DegreeCourseAttributes = DegreeCourseAttributes.none,
 ) {
+    fun prerequisitesOf(key: CourseKey, index: CatalogIndex?): PrerequisiteLookup {
+        val course = index?.course(key)
+        val requisite = when {
+            course?.detailsLoaded == true -> course.prereqs
+            key in infos -> infos.getValue(key).prerequisites
+            else -> return PrerequisiteLookup.Unknown
+        }
+        return if (requisite == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(requisite)
+    }
+
     fun lookup(): (CourseKey) -> RequisiteAnswer = { key ->
         val info = infos[key]
         if (info == null) RequisiteAnswer.Unknown else RequisiteAnswer.Known(info.prerequisites)

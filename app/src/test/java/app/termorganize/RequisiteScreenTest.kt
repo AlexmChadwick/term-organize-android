@@ -11,9 +11,13 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelProvider
+import app.termorganize.core.banner.BannerParsers
+import app.termorganize.core.banner.FakeBannerClient
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseDependent
+import app.termorganize.core.model.CourseInfo
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.PrerequisiteRole
 import app.termorganize.core.model.Requisite
@@ -24,6 +28,8 @@ import app.termorganize.ui.AppModel
 import app.termorganize.ui.DependentList
 import app.termorganize.ui.RequisiteTree
 import app.termorganize.ui.TermOrganizeTheme
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -75,16 +81,29 @@ class RequisiteTreeScreenTest {
     }
 }
 
-/** HIST 1150 and ASNS 1150 are one cross-listed course in the bundled term, and ASNS 3482 names only the second. */
+/** The bundled ASNS 3482 lists ASNS 1150 as an option. HIST 1150 counts through cross-listing. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = TermOrganizeApp::class, qualifiers = "w411dp-h840dp-mdpi")
 class CrossListedPlanScreenTest {
-    @get:Rule(order = 0) val banner = FakeBannerRule()
-    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
-
     private val taken = CourseKey("HIST", "1150")
     private val named = CourseKey("ASNS", "1150")
     private val needs = CourseKey("ASNS", "3482")
+    private val retired = CourseKey("TEST", "1150")
+    private var fallOfferings: suspend () -> Set<CourseKey> = { emptySet() }
+
+    @get:Rule(order = 0) val banner = FakeBannerRule {
+        object : FakeBannerClient() {
+            override suspend fun fetchOfferedCourses(term: String, courses: List<CourseKey>): Set<CourseKey> =
+                if (term == "202710") fallOfferings().intersect(courses.toSet()) else emptySet()
+
+            override suspend fun fetchCourseInfo(
+                course: CourseKey, term: String, subjects: suspend () -> BannerParsers.SubjectLookup,
+            ): CourseInfo? = if (course == retired && term == "202710") {
+                CourseInfo(retired, "Former course", equivalents = listOf(named), sourceTerm = term)
+            } else null
+        }
+    }
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
 
     @Before fun freshDatabase() {
         System.setProperty("termorganize.freshdb", "1")
@@ -105,6 +124,67 @@ class CrossListedPlanScreenTest {
     }
 
     private fun AppModel.plan(id: String) = user.value.degreePlans.first { it.id == id }
+
+    private fun AppModel.springPlan(completed: CourseKey) {
+        val id = newPlan()
+        setPrimaryDegree(id)
+        updateDegree(id) {
+            it.copy(
+                completed = listOf(DegreePlanCourse.of(completed, "", 4.0)),
+                terms = listOf(
+                    DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(DegreePlanCourse.of(needs, "", 4.0))),
+                    DegreePlanTerm(season = PlanSeason.FALL, year = 2027),
+                ),
+            )
+        }
+    }
+
+    @Test fun scheduleMovesLoadCrossListingsAndHistoryWithoutOpeningDegree() {
+        val model = model()
+        model.springPlan(taken)
+        fallOfferings = { setOf(needs) }
+        assertTrue(model.courseInfo.value.equivalences.isEmpty)
+        assertFalse(model.offering.value.isChecked(needs))
+
+        val moves = runBlocking { model.scheduleMoves(listOf(needs)) }
+        assertEquals(listOf("Move ASNS 3482 to Fall 2027"), moves.map { it.title })
+        assertEquals("Offered in Fall 2026", moves.single().reasons.first())
+        assertTrue("Prerequisites still met" in moves.single().reasons)
+    }
+
+    @Test fun scheduleMovesUseBannerEquivalentsAndSkipASeasonWithNoOfferings() {
+        val model = model()
+        model.springPlan(retired)
+        val moves = runBlocking { model.scheduleMoves(listOf(needs)) }
+        assertEquals(listOf("Move ASNS 3482 to a new Spring 2028 semester"), moves.map { it.title })
+        assertTrue("Prerequisites still met" in moves.single().reasons)
+    }
+
+    @Test fun scheduleShowsTheMoveWhenHistoryArrivesAndClearsItForAnotherPrimaryPlan() {
+        val model = model()
+        model.springPlan(taken)
+        val other = model.newPlan()
+        val requested = CompletableDeferred<Unit>()
+        val history = CompletableDeferred<Set<CourseKey>>()
+        fallOfferings = {
+            requested.complete(Unit)
+            history.await()
+        }
+        // A missing pinned section blocks just this course.
+        model.addToPlan(needs, "missing")
+        model.addToPlan(CourseKey("CS", "3000"))
+        compose.onNodeWithText("Schedule").performClick()
+        compose.onNodeWithText("Generate schedules").performScrollTo().performClick()
+
+        val title = "Move ASNS 3482 to Fall 2027"
+        compose.waitUntil(timeoutMillis = 10_000) { requested.isCompleted }
+        compose.onAllNodesWithText(title).assertCountEquals(0)
+        history.complete(setOf(needs))
+        compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { model.setPrimaryDegree(other) }
+        compose.onAllNodesWithText(title).assertCountEquals(0)
+    }
 
     @Test fun movesCountCrossListedCourses() {
         val model = model()

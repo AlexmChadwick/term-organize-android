@@ -93,8 +93,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -168,6 +170,7 @@ import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleNotices
 import app.termorganize.logic.schedule.SchedulePreferences
 import app.termorganize.logic.schedule.SchedulePreset
+import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchFilters
@@ -1291,10 +1294,16 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 analysis?.blockers?.options?.forEach { option ->
                     Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
                 }
-                val moves = analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
-                moves.forEach { option ->
-                    TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
-                    if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
+                val blocking = analysis?.blockers?.blockingCourses.orEmpty()
+                val primary = user.degreePlans.firstOrNull { it.isPrimary }
+                key(primary, index, blocking) {
+                    val moves by produceState(emptyList<ScheduleReorderOption>()) {
+                        value = model.scheduleMoves(blocking)
+                    }
+                    moves.forEach { option ->
+                        TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
+                        if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
                 result.diagnostics.suggestions.forEach { Text("• $it") }
                 result.diagnostics.courses.filter { it.isBlocked }.forEach { report ->
