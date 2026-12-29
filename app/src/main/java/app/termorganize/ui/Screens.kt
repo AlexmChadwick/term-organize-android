@@ -96,6 +96,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -1177,6 +1178,9 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
     var sentence by ui::sentence
     var name by ui::name
     val context = LocalContext.current
+    val offering by model.offering.collectAsState()
+    val scope = rememberCoroutineScope()
+    var generating by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(ui.scroll).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1210,9 +1214,12 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             TextButton(onClick = { model.duplicateSchedule(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
             TextButton(onClick = { model.deleteSchedule(plan.id); ui.selectedId = null; ui.clear() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete plan", color = MaterialTheme.colorScheme.error) }
         }
-        val stamp = ScheduleStamp.of(plan, term)
-        val resolved = ResolvedPlan(plan, index)
-        ScheduleNotices.make(resolved, index?.term?.name ?: "this term", catalogUnavailable = index == null).forEach { notice ->
+        val stamp = remember(plan, term) { ScheduleStamp.of(plan, term) }
+        val resolved = remember(plan, index) { ResolvedPlan(plan, index) }
+        val notices = remember(resolved, index) {
+            ScheduleNotices.make(resolved, index?.term?.name ?: "this term", catalogUnavailable = index == null)
+        }
+        notices.forEach { notice ->
             val color = when (notice.severity) {
                 ScheduleNotice.Severity.ERROR -> MaterialTheme.colorScheme.error
                 ScheduleNotice.Severity.WARNING -> MaterialTheme.colorScheme.tertiary
@@ -1258,7 +1265,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }
         }
         Text("Autofill", style = MaterialTheme.typography.titleMedium)
-        val suggestions = model.suggestions(plan)
+        val suggestions = remember(plan, user, index) { model.suggestions(plan) }
         if (suggestions.isEmpty()) EmptyText("Import a degree plan and the matching semester can fill this schedule.")
         suggestions.forEach { suggestion ->
             Card(Modifier.fillMaxWidth()) {
@@ -1289,7 +1296,21 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         Button(onClick = { model.applyPreferences(plan.id, sentence) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply description") }
         SettingSwitch("Hide full sections", plan.filters.hideFullSections) { model.setFilters(plan.id, plan.filters.copy(hideFullSections = it)) }
         SettingSwitch("Include online", plan.filters.includeOnline) { model.setFilters(plan.id, plan.filters.copy(includeOnline = it)) }
-        Button(onClick = { ui.store(stamp, model.generate(plan)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Generate schedules") }
+        Button(
+            onClick = {
+                generating = true
+                scope.launch {
+                    try {
+                        val generated = withContext(Dispatchers.Default) { model.generate(plan) }
+                        ui.store(stamp, generated)
+                    } finally {
+                        generating = false
+                    }
+                }
+            },
+            enabled = !generating,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(if (generating) "Generating…" else "Generate schedules") }
         val result = ui.resultFor(stamp)
         if (result != null) {
             Text("${result.schedules.size} of ${result.totalFound} combinations", style = MaterialTheme.typography.titleMedium)
@@ -1299,7 +1320,9 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 analysis?.blockers?.options?.forEach { option ->
                     Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
                 }
-                val moves = analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
+                val moves = remember(result, user, index, offering) {
+                    analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
+                }
                 moves.forEach { option ->
                     TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
                     if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
@@ -1426,8 +1449,10 @@ internal fun UntimedSections(untimed: List<ResolvedPlan.SectionPair>, open: (Str
 
 @Composable
 internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, configuredStartHour: Int, configuredEndHour: Int) {
-    val days = CalendarLayout.visibleDays(events, weekends)
-    val hours = CalendarLayout.hourRange(events, configuredStartHour, configuredEndHour)
+    val days = remember(events, weekends) { CalendarLayout.visibleDays(events, weekends) }
+    val hours = remember(events, configuredStartHour, configuredEndHour) {
+        CalendarLayout.hourRange(events, configuredStartHour, configuredEndHour)
+    }
     val startHour = hours.start
     val endHour = hours.end
     val windowStart = startHour * 60
@@ -1458,7 +1483,7 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                 }
             }
             days.forEach { day ->
-                val placed = CalendarLayout.lanes(events.filter { it.day == day })
+                val placed = remember(events, day) { CalendarLayout.lanes(events.filter { it.day == day }) }
                 Column(Modifier.width(dayWidth).padding(end = 4.dp)) {
                     Text(
                         DaySet.SHORT[day],
@@ -1486,7 +1511,7 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                         placed.forEach { meeting ->
                             val top = ((meeting.event.start - windowStart) / span).coerceIn(0f, 1f)
                             val bottom = ((meeting.event.end - windowStart) / span).coerceIn(top, 1f)
-                            val (fill, label) = blockColors(meeting.event.color)
+                            val (fill, label) = remember(meeting.event.color) { blockColors(meeting.event.color) }
                             val shape = RoundedCornerShape(6.dp)
                             val fraction = (bottom - top).coerceAtLeast(0f)
                             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1517,12 +1542,12 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                                                 .align(Alignment.TopEnd)
                                                 .size(ConflictDot)
                                                 .testTag("conflict-marker")
-                                                .background(conflictMarkerColor(meeting.event.color), CircleShape),
+                                                .background(label, CircleShape),
                                         )
                                     }
                                     Column(Modifier.padding(end = if (meeting.event.isConflict && !narrow) ConflictDot else 0.dp)) {
                                         if (meeting.event.isConflict && narrow) {
-                                            Box(Modifier.size(ConflictDot).testTag("conflict-marker").background(conflictMarkerColor(meeting.event.color), CircleShape))
+                                            Box(Modifier.size(ConflictDot).testTag("conflict-marker").background(label, CircleShape))
                                         }
                                         Text(
                                             meeting.event.title.replaceFirst(' ', '\n'),
