@@ -66,6 +66,9 @@ import app.termorganize.logic.search.browseSummaryText
 import app.termorganize.logic.search.popularSubjects
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -853,6 +856,24 @@ class CourseInfoStoreTests {
             terms = listOf(DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(DegreePlanCourse.of(key("CS 3386"), "", 4.0)))),
         )
         assertTrue(DegreePlanAnalysis.prerequisiteStatus(key("CS 3386"), 0, plan, loaded, lookup) is DegreePlanAnalysis.PrerequisiteStatus.Met)
+        directory.deleteRecursively()
+        Unit
+    }
+
+    @Test fun cancelledCourseInfoLookupsCanBeRetried() = runBlocking {
+        val directory = tempDir()
+        val banner = StoreBanner(clock, bannerTerms)
+        val course = key("CS 3386")
+        banner.list(info("CS 3386", "202710"), "202710")
+        val store = store(banner, directory)
+        val request = launch(start = CoroutineStart.UNDISPATCHED) {
+            store.load(listOf(course), emptyList())
+        }
+        assertEquals(CourseInfoStore.LookupState.Loading, store.state(course))
+        request.cancelAndJoin()
+        assertEquals(CourseInfoStore.LookupState.Unknown, store.state(course))
+        store.load(listOf(course), emptyList())
+        assertEquals("202710", store.info(course)?.sourceTerm)
         directory.deleteRecursively()
         Unit
     }
