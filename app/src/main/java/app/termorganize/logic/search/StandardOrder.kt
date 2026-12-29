@@ -31,7 +31,8 @@ object StandardOrder {
     private val chunk = Regex("\\p{Nd}+|[^\\p{Nd}\\s]+")
 
     fun <T> sorted(items: List<T>, text: (T) -> String): List<T> {
-        val collator = Collator.getInstance()
+        // Case only breaks ties, or "studio 10" would come before "Studio 2".
+        val collator = Collator.getInstance().apply { strength = Collator.SECONDARY }
         return items.map { key(text(it), collator) to it }.sortedBy { it.first }.map { it.second }
     }
 
