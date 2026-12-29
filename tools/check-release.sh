@@ -5,6 +5,11 @@
 set -euo pipefail
 umask 077
 export LC_ALL=C
+emulator=false
+if [[ ${1:-} == --emulator ]]; then
+    emulator=true
+    shift
+fi
 sdk="${ANDROID_HOME:?Set ANDROID_HOME}/build-tools/36.0.0"
 out=app/build/signing-test/outputs
 apk="$out/apk/release/app-release.apk"
@@ -37,6 +42,11 @@ keytool -genkeypair -noprompt -alias "$ANDROID_KEY_ALIAS" -keystore "$ANDROID_KE
     -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 365 -dname "CN=Disposable release test" \
     -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD
 
-"${gradle[@]}" -PrequireReleaseSigning :app:assembleRelease :app:bundleRelease
+"${gradle[@]}" -PrequireReleaseSigning :app:assembleRelease :app:validateReleaseBundle
 tools/verify-signed-release.sh "$out"
 echo "Verified unsigned release, R8 mapping, signed APK and signed bundle."
+
+if "$emulator"; then
+    unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
+    tools/check-emulator.sh "$apk" "${gradle[@]}" :app:connectedDebugAndroidTest
+fi

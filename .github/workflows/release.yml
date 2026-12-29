@@ -44,7 +44,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          flock /workspace/.native-build.lock ./gradlew --no-daemon --no-configuration-cache -PrequireReleaseSigning :app:assembleRelease :app:bundleRelease
+          flock /workspace/.native-build.lock ./gradlew --no-daemon --no-configuration-cache -PrequireReleaseSigning :app:assembleRelease :app:validateReleaseBundle
           flock /workspace/.native-build.lock tools/verify-signed-release.sh
 
       - name: Remove the signing file

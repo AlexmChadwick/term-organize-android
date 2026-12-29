@@ -32,13 +32,15 @@ jobs:
           java-version: "17"
       - uses: android-actions/setup-android@v3
         with:
-          packages: 'platforms;android-36 build-tools;36.0.0'
-      - name: Check unsigned and disposable-key builds with R8
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools emulator system-images;android-35;google_apis;x86_64'
+      - name: Check R8, signing, release startup and the instrumented test
+        timeout-minutes: 30
         run: |
+          sudo chown "$USER" /dev/kvm
           sudo mkdir -p /workspace
           sudo touch /workspace/.native-build.lock
           sudo chown "$USER" /workspace/.native-build.lock
-          flock /workspace/.native-build.lock tools/check-release.sh --no-daemon --max-workers=2
+          flock /workspace/.native-build.lock tools/check-release.sh --emulator --no-daemon --max-workers=2
 
   android:
     runs-on: ubuntu-latest

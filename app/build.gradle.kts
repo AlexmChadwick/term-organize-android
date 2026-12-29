@@ -1,5 +1,6 @@
 import com.android.build.api.variant.HasHostTestsBuilder
 import com.android.build.api.variant.HostTestBuilder
+import com.android.tools.build.bundletool.commands.ValidateBundleCommand
 
 plugins {
     id("com.android.application")
@@ -112,6 +113,16 @@ android {
 tasks.withType<Test>().configureEach {
     providers.systemProperty("termorganize.screenshot.dir").orNull?.let {
         systemProperty("termorganize.screenshot.dir", it)
+    }
+}
+
+tasks.register("validateReleaseBundle") {
+    dependsOn("bundleRelease")
+    val bundle = layout.buildDirectory.file("outputs/bundle/release/app-release.aab")
+    inputs.file(bundle)
+    doLast {
+        // Use the bundletool version already on the Android Gradle plugin classpath.
+        ValidateBundleCommand.builder().setBundlePath(bundle.get().asFile.toPath()).build().execute()
     }
 }
 
