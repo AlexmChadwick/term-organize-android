@@ -152,6 +152,7 @@ import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanAnalysis
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.DegreeRequirementText
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.RequirementSubstitution
