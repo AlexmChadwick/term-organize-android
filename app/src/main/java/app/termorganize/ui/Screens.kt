@@ -1596,6 +1596,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
     val offering by model.offering.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val courseInfo by model.courseInfo.collectAsState()
     LaunchedEffect(plan?.id, plan?.updatedAt, index?.term?.code) {
         val current = plan ?: return@LaunchedEffect
@@ -1626,7 +1627,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             "${plan.completedCredits} completed · ${plan.plannedCredits} planned · ${plan.completedCredits + plan.plannedCredits} total hours",
             style = MaterialTheme.typography.bodyLarge,
         )
-        val duplicateCount = DegreePlanAnalysis.duplicateKeys(plan).size
+        val duplicateCount = remember(plan) { DegreePlanAnalysis.duplicateKeys(plan).size }
         if (duplicateCount > 0) {
             DuplicateWarningNote(
                 text = DegreePlanAnalysis.duplicateHeader(duplicateCount),
@@ -1642,15 +1643,15 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         Text("Completed", style = MaterialTheme.typography.titleMedium)
         plan.completed.forEach { course -> CourseRow(plan, course, model, index, courseInfo, completed = true) }
         Text("Planned", style = MaterialTheme.typography.titleMedium)
-        plan.terms.forEach { term ->
+        plan.terms.forEachIndexed { termIndex, term ->
             Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold)
             term.courses.forEach { course ->
-                CourseRow(plan, course, model, index, courseInfo, termIndex = plan.terms.indexOf(term))
+                CourseRow(plan, course, model, index, courseInfo, termIndex = termIndex)
                 val line = model.offeringLine(course.key, term.season)
                 if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (offering.checkedTerms.isNotEmpty()) {
-                val moves = model.moveSuggestions(plan, term)
+                val moves = remember(plan, term, offering, index, courseInfo) { model.moveSuggestions(plan, term) }
                 moves.forEach { suggestion ->
                     TextButton(onClick = { model.applyMove(plan.id, suggestion) }) { Text(suggestion.title) }
                     suggestion.reasons.take(3).forEach { reason ->
@@ -1666,13 +1667,14 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         val parsedKey = CourseKey.parse(code)
         val listedCourse = parsedKey?.let { index?.course(it) }
         val enteredCredits = credits.toDoubleOrNull() ?: 0.0
-        val alreadyThere = parsedKey?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) }
+        val alreadyThere = remember(plan, parsedKey) { parsedKey?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) } }
         if (alreadyThere != null) {
             DuplicateWarningNote(
                 text = alreadyThere,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        val upcomingTerms = remember(plan) { DegreePlanAutofill.nextSemesters(plan) }
         ChipFlow {
             Button(onClick = {
                 model.addCompleted(
@@ -1680,7 +1682,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     DegreePlanAnalysis.courseFromDraft(code, title, enteredCredits, listedCourse),
                 )
             }) { Text("Completed") }
-            val next = DegreePlanAutofill.nextSemesters(plan, 1).firstOrNull()
+            val next = upcomingTerms.firstOrNull()
             if (next != null) {
                 OutlinedButton(onClick = {
                     model.addTerm(plan.id, next.season, next.year)
@@ -1695,7 +1697,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         }
         Text("Semesters", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            DegreePlanAutofill.nextSemesters(plan).forEach { term ->
+            upcomingTerms.forEach { term ->
                 AssistChip(onClick = { model.addTerm(plan.id, term.season, term.year) }, label = { Text(term.shortName) })
             }
             PlanSeason.entries.forEach { season ->
@@ -1713,21 +1715,25 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         plan.courseEquivalences.forEach { Text("${it.course.description} → ${it.countsAs.description}") }
         OutlinedButton(onClick = {
             val catalog = index ?: return@OutlinedButton
-            val listings = catalog.courses.mapNotNull { course -> course.prereqs?.let { PrerequisiteListing(course.key, it) } }
-            val titles = catalog.courses.associate { it.key to it.title }
-            hints = plan.completed.mapNotNull { course ->
-                val key = course.key ?: return@mapNotNull null
-                if (catalog.course(key) != null) return@mapNotNull null
-                val planTitle = course.title.trim().ifEmpty { null }
-                val found = EquivalenceSuggester.suggestions(
-                    retired = key,
-                    prerequisites = listings,
-                    isCurrent = { catalog.course(it) != null },
-                    excluding = plan.declaredEquivalences,
-                    title = { candidate -> if (candidate == key) planTitle else titles[candidate] },
-                    titleCandidates = catalog.courses.map { it.key },
-                )
-                if (found.isEmpty()) null else "${course.label.ifBlank { course.title }}: ${found.joinToString { "${it.candidate.description} (${it.evidence})" }}"
+            scope.launch {
+                hints = withContext(Dispatchers.Default) {
+                    val listings = catalog.courses.mapNotNull { course -> course.prereqs?.let { PrerequisiteListing(course.key, it) } }
+                    val titles = catalog.courses.associate { it.key to it.title }
+                    plan.completed.mapNotNull { course ->
+                        val key = course.key ?: return@mapNotNull null
+                        if (catalog.course(key) != null) return@mapNotNull null
+                        val planTitle = course.title.trim().ifEmpty { null }
+                        val found = EquivalenceSuggester.suggestions(
+                            retired = key,
+                            prerequisites = listings,
+                            isCurrent = { catalog.course(it) != null },
+                            excluding = plan.declaredEquivalences,
+                            title = { candidate -> if (candidate == key) planTitle else titles[candidate] },
+                            titleCandidates = catalog.courses.map { it.key },
+                        )
+                        if (found.isEmpty()) null else "${course.label.ifBlank { course.title }}: ${found.joinToString { "${it.candidate.description} (${it.evidence})" }}"
+                    }
+                }
             }
         }) { Text("Suggest equivalences") }
         hints.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -1761,15 +1767,17 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     )
                 }
             }
-            val fromCatalog = app.termorganize.logic.degree.DegreeCourseAttributes(
-                nupaths = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { course ->
-                    val key = course.key ?: return@mapNotNull null
-                    val paths = index?.course(key)?.nupaths?.toSet() ?: return@mapNotNull null
-                    key to paths
-                }.toMap(),
-            )
-            val attributes = courseInfo.attributes.overlay(fromCatalog)
-            val audit = DegreeAudit.run(plan, requirements, attributes = attributes)
+            val fromCatalog = remember(plan, index) {
+                app.termorganize.logic.degree.DegreeCourseAttributes(
+                    nupaths = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { course ->
+                        val key = course.key ?: return@mapNotNull null
+                        val paths = index?.course(key)?.nupaths?.toSet() ?: return@mapNotNull null
+                        key to paths
+                    }.toMap(),
+                )
+            }
+            val attributes = remember(courseInfo, fromCatalog) { courseInfo.attributes.overlay(fromCatalog) }
+            val audit = remember(plan, requirements, attributes) { DegreeAudit.run(plan, requirements, attributes = attributes) }
             Text("${audit.satisfiedCount} of ${audit.totalCount} requirements satisfied · ${DegreeRequirementText.creditsLine(audit)}")
             if (audit.needsConcentration) Text("A concentration is still required.")
             audit.sections.forEach { section ->
@@ -1781,7 +1789,8 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             }
             audit.noteChecks.forEach { note -> Text("${note.status.name.lowercase()} · ${note.detail}") }
             if (audit.unused.isNotEmpty()) Text("Unused: ${audit.unused.joinToString { it.key.description }}")
-            DegreePetitionQuestions.questions(plan, requirements, audit = audit).forEach { question ->
+            val petitionQuestions = remember(plan, requirements, audit) { DegreePetitionQuestions.questions(plan, requirements, audit = audit) }
+            petitionQuestions.forEach { question ->
                 Text(question.question, fontWeight = FontWeight.SemiBold)
                 Text(question.explanation, style = MaterialTheme.typography.bodySmall)
                 ChipFlow {
@@ -1916,16 +1925,18 @@ private fun CourseRow(
     completed: Boolean = false,
     termIndex: Int = 0,
 ) {
-    val status = course.key?.let {
-        DegreePlanAnalysis.prerequisiteStatus(
-            it,
-            if (completed) -1 else termIndex,
-            plan,
-            index,
-            courseInfo.lookup(),
-            courseInfo.equivalences,
-        )
-    } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
+    val status = remember(course, plan, index, courseInfo, completed, termIndex) {
+        course.key?.let {
+            DegreePlanAnalysis.prerequisiteStatus(
+                it,
+                if (completed) -1 else termIndex,
+                plan,
+                index,
+                courseInfo.lookup(),
+                courseInfo.equivalences,
+            )
+        } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
+    }
     val termName = if (completed) null else plan.terms.getOrNull(termIndex)?.shortName
     DegreeCourseRow(
         plan = plan,
@@ -1948,8 +1959,8 @@ internal fun DegreeCourseRow(
     onSetCredits: (Double) -> Unit = {},
     onRemove: () -> Unit = {},
 ) {
-    val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName)
-    val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)
+    val duplicateNote = remember(plan, course, termName) { DegreePlanAnalysis.duplicateRowNote(plan, course, termName) }
+    val courseLabel = remember(plan, course) { DegreePlanAnalysis.courseCopyLabel(plan, course) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
