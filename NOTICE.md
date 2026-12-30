@@ -70,20 +70,21 @@ University's public class search (<https://nubanner.neu.edu/StudentRegistrationS
 same source SearchNEU uses. Course titles, descriptions and other catalog content are
 © Northeastern University. The bundled snapshots are
 `app/src/main/assets/catalog/term-202710.json.gz` (Fall 2026, generated on 2026-10-03) and
-`app/src/main/assets/catalog/term-202730.json.gz` (Spring 2027, generated on 2026-10-20). They
-include the instructor names that Northeastern publishes in its class search. Instructor email
-addresses are kept only when the domain is exactly `northeastern.edu` or `neu.edu`; other
-addresses were removed. This data belongs to Northeastern University and is **not** covered by
+`app/src/main/assets/catalog/term-202730.json.gz` (Spring 2027, view only, generated on 2026-10-20).
+They include the instructor names that Northeastern publishes in its class search. The app
+rejects email fields with surrounding whitespace. It keeps only addresses whose ASCII domain
+is exactly `northeastern.edu` or `neu.edu`, ignoring case. Subdomains and trailing dots are
+excluded. This data belongs to Northeastern University and is **not** covered by
 this project's AGPL license grant. "Northeastern University" and "NUpath" are used only
 descriptively; no Northeastern logos or other marks are included.
 
 SearchNEU's separate cache repository (`sandboxnu/searchneu-cache`) was **not** used or
 redistributed, because it does not carry a license.
 
-Degree requirements are read on the device from Northeastern's public academic catalog
-(<https://catalog.northeastern.edu>) for the catalog year and program the user picks, and kept
-on the device. Like the class search data, catalog content is © Northeastern University; none
-of it is bundled with the app, and it is shown only to the user who looked it up.
+The app fetches degree requirements for the selected program from Northeastern's current
+public academic catalog (<https://catalog.northeastern.edu>) and evaluates them on the device.
+The program requirement tables are not bundled. Follow Northeastern University's terms of
+use for its class search and catalog data.
 
 ### Degree audit plans
 

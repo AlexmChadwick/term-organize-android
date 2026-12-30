@@ -119,6 +119,19 @@ class DashCheckTests(unittest.TestCase):
         self.assertNotIn("U+2013", output)
         self.assertNotIn("U+2014", output)
 
+    def test_pr_after_conflict_checks_resolution_but_not_inherited_lines(self):
+        fork = self.commit("original\n")
+        base = self.commit("from main \u2013\n")
+        self.git("switch", "-qc", "topic", fork)
+        self.commit("from topic\n")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git("merge", "--no-commit", "main")
+        self.assertEqual(self.git("rev-parse", "MERGE_HEAD"), base)
+        head = self.commit("from main \u2013\nfrom topic\nresolution \u2212\n")
+        output = self.check(head, base=base, status=1)
+        self.assertIn("some file:3: U+2212", output)
+        self.assertNotIn("U+2013", output)
+
 
 if __name__ == "__main__":
     unittest.main()

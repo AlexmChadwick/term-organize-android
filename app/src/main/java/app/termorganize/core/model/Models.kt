@@ -135,6 +135,8 @@ data class Course(
     val nupaths: List<NUPath> get() = NUPath.from(attributes)
     /** High is present and different from low. A null high is stored as the same value as low. */
     val isVariableCredit: Boolean get() = VariableCredits.isVariable(minCredits, maxCredits)
+    /** Labs, recitations and seminars that the catalog lists for zero credit. A stub with no hours is not one. */
+    val isOfferedForZeroCredit: Boolean get() = minCredits <= 0 && (detailsLoaded || creditHours != null)
 }
 
 object CreditFormatter {
@@ -302,13 +304,15 @@ data class Instructor(
 
         private fun isInstitutionalAddress(candidate: String): Boolean {
             val at = candidate.indexOf('@')
-            if (at < 1 || at != candidate.lastIndexOf('@')) return false
+            if (at < 1 || at != candidate.lastIndexOf('@') || candidate.any { it.isWhitespace() }) return false
             val domain = candidate.substring(at + 1)
             if (domain.any { it.code > 0x7F }) return false
             return domain.lowercase(Locale.ROOT) in allowedEmailDomains
         }
 
         fun institutionalEmail(email: String?): String? = email
+            // Check the field before splitting so a separator cannot hide edge whitespace.
+            ?.takeIf { it == it.trim() }
             ?.split(emailSeparators)
             ?.filter(::isInstitutionalAddress)
             ?.joinToString(" ")
@@ -499,6 +503,8 @@ data class CourseInfo(
         val normalized = equivalents.filter { it != key }.toSet().sorted()
         if (normalized != equivalents) equivalents = normalized
     }
+
+    val isOfferedForZeroCredit: Boolean get() = (minCredits ?: maxCredits)?.let { it <= 0 } ?: false
 
     val creditsLabel: String?
         get() {
