@@ -3,6 +3,7 @@
 
 package app.termorganize
 
+import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -12,10 +13,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.logic.rooms.LegalText
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -55,12 +59,27 @@ class SettingsRowTest {
     @get:Rule(order = 1)
     val rule = createAndroidComposeRule<MainActivity>()
 
-    @Test fun settingsRowMentionsThePrivacyPolicy() {
+    private fun openMore() {
         rule.waitUntil(timeoutMillis = 60_000) {
             rule.onAllNodes(hasText("Search the catalog")).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("More").performClick()
+    }
+
+    @Test fun settingsRowMentionsThePrivacyPolicy() {
+        openMore()
         rule.onNodeWithText("Theme, backups, privacy and licenses").assertExists()
         rule.onNodeWithText("Theme, backups, and the license").assertDoesNotExist()
+    }
+
+    @Test fun settingsShowsAndOpensTheAndroidSourceOffer() {
+        openMore()
+        rule.onNodeWithText("Settings and legal").performClick()
+        rule.onNodeWithText(LegalText.SOURCE_CODE_URL, substring = true).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("View source code").performScrollTo().performClick()
+
+        val intent = checkNotNull(shadowOf(rule.activity).nextStartedActivity)
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals(LegalText.SOURCE_CODE_URL, intent.dataString)
     }
 }

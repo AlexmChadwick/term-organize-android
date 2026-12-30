@@ -14,7 +14,8 @@ class LegalNoticesTest {
 
     @Test fun sourceOfferPointsToTheAndroidRepository() {
         assertEquals("https://github.com/AlexmChadwick/term-organize-android", LegalText.SOURCE_CODE_URL)
-        assertTrue(File("../NOTICE.md").readText().contains("<${LegalText.SOURCE_CODE_URL}>"))
+        val notice = File("../NOTICE.md").readText()
+        assertTrue(notice.contains("Settings offers the corresponding source at <${LegalText.SOURCE_CODE_URL}>"))
     }
 
     @Test fun licensesThatRequireTheirTextShipWithTheApp() {
