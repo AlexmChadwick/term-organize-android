@@ -204,22 +204,24 @@ internal class SentenceReader(description: String) {
     private var earliest: String? = null
     private var latest: String? = null
 
-    // Connected limits share both negation and weekday scope, even when the day comes last.
-    private class LimitGroup(val unwanted: Boolean, var daySpecific: Boolean = false)
-    private class Limit(val start: Int, val end: Int, val clock: String, val isStart: Boolean?, val group: LimitGroup, val days: List<DraftWeekday>)
+    // The day can come last, so keep the scope shared until the whole group has been read.
+    private class LimitGroup(var daySpecific: Boolean = false)
+    private class Limit(val start: Int, val end: Int, val clock: String, val isStart: Boolean?, val group: LimitGroup)
 
     private fun readLimits() {
         val limits = mutableListOf<Limit>()
+        var unwanted = false
         for (match in LIMIT.findAll(text)) {
             val start = match.range.first
             val end = match.range.last + 1
             val floor = limits.lastOrNull()?.end ?: 0
-            val previous = limits.lastOrNull()?.takeIf { CONNECTOR.matches(text.substring(it.end, start)) }
+            val between = text.substring(floor, start)
+            val connected = limits.isNotEmpty() && CONNECTOR.matches(between)
             val lead = before(start, floor)
             val polarity = polarityBefore(lead)
             val commitment = COMMITMENT.containsMatchIn(lead)
-            val group = previous?.group ?: LimitGroup(polarity == Polarity.UNWANTED || commitment)
-            val unwanted = group.unwanted
+            // "Nothing before 10 or after 4" shares negation. "And done by 4" shares only the days.
+            if (!connected) unwanted = polarity == Polarity.UNWANTED || commitment
             val starts = STARTS.containsMatchIn(lead)
             val ends = ENDS.containsMatchIn(lead)
             val isStart: Boolean? = when {
@@ -234,18 +236,15 @@ internal class SentenceReader(description: String) {
                 }
             }
             val ownDays = weekdays(match.groupValues[3]) + if (DAY_FREE.containsMatchIn(lead)) emptyList() else weekdays(lead)
-            // An opening weekday phrase carries across its comma, and a coordinated limit inherits the
-            // weekday scope of the limit it follows: "On Fridays, nothing after 3".
-            val carried = if (ownDays.isEmpty()) carriedDays(floor, start, lead) else emptyList()
-            val inherited = if (ownDays.isEmpty() && carried.isEmpty()) {
-                limits.lastOrNull()?.takeIf { SCOPE_CONNECTOR.matches(text.substring(it.end, start)) }?.days.orEmpty()
-            } else emptyList()
-            val days = ownDays + carried + inherited
+            val days = ownDays.ifEmpty { carriedDays(floor, start, lead) }
+            val group = limits.lastOrNull()?.group?.takeIf {
+                connected || SCOPE_CONNECTOR.matches(between)
+            } ?: LimitGroup()
             // A limit for one day can't be told from a limit for the whole week in the draft, so it is left out.
             val oneDay = days.isNotEmpty() && !days.containsAll(WORK_WEEK)
             if (oneDay) group.daySpecific = true
             val from = if (oneDay) start - lead.length else start
-            limits += Limit(from, end, match.groupValues[2], isStart, group, days)
+            limits += Limit(from, end, match.groupValues[2], isStart, group)
         }
         for (limit in limits) {
             if (limit.group.daySpecific) continue
@@ -621,7 +620,7 @@ internal class SentenceReader(description: String) {
         private val BLOCK = Regex("""($DAYS|every day|each day|daily)(?:,| at)? $RANGE|\b$RANGE (?:on |every )?($DAYS|every day|each day|daily)(?! (?:off|free)\b)""")
         private val AND_RANGE = Regex("""$CLOCK\s+and\s+$CLOCK""")
         private val CONNECTOR = Regex("""\s*,?\s*(?:(?:and|or|nor|&)\s+)?(?:(?:classes|class|anything|on|from)\s+){0,12}""")
-        private val SCOPE_CONNECTOR = Regex("""\s*,?\s*(?:and|or|nor|&)\s+(?:(?:classes|class|anything|on|from|done|finish\w*|ends?|out)\s+){0,12}""")
+        private val SCOPE_CONNECTOR = Regex("""\s*,?\s*(?:and|or|nor|&)\s+(?:(?:no|nothing|classes|class|anything|on|from|start\w*|begin\w*|be|done|finish\w*|ends?|out)\s+){0,12}""")
         private val OPENING_DAYS = Regex("""^\s*(?:(?:on|every|each)\s+)?$DAYS\s*$""")
         private val TRAILING_LABEL = Regex("""^ (?:(?:i have|i've got|i got|for|is|there's|i'm at) |(?=i work\b|(?:$JOBS)\b))([a-z][a-z' -]*)""")
         private val CLASS_LABEL = Regex("""^(?:class|courses?|sections?|anything|nothing)$|\bclasses\b""")

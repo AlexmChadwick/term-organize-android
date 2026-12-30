@@ -189,14 +189,18 @@ class PreferencesSentenceTests {
         assertLimits("On weekdays nothing before 10 or after 4", 10 * 60, 16 * 60)
     }
 
-    @Test fun anOpeningWeekdayPhraseCarriesAcrossItsCommaAndAnd() {
+    @Test fun weekdayScopeSpansCommasAndCoordinatedLimits() {
         assertUntouched(
             "On Fridays, nothing before 10 or after 4",
             "On Fridays, nothing after 3",
             "On Tuesdays and Thursdays, done by 3",
             "On Fridays start after 10 and done by 4",
+            "Start after 10 and be done by 4 on Fridays",
+            "On Fridays, nothing before 10 and nothing after 4",
+            "On Fridays, done by 4 and start after 10",
         )
         assertLimits("On Fridays, nothing before 10 or after 4, but done by 6", null, 18 * 60)
+        assertLimits("On Fridays, nothing after 3. Start after 9", 9 * 60, null)
         // The weekday belongs to its own request, so the limit that follows stays weekly.
         val ownRequest = "Fridays off, nothing after 4"
         assertLimits(ownRequest, null, 16 * 60)
@@ -204,6 +208,7 @@ class PreferencesSentenceTests {
         // Without a weekday the coordinated form still sets both weekly limits.
         assertLimits("start after 10 and done by 4", 10 * 60, 16 * 60)
         assertLimits("nothing before 10 and done by 4", 10 * 60, 16 * 60)
+        assertLimits("On weekdays, nothing before 10 and nothing after 4", 10 * 60, 16 * 60)
     }
 
     @Test fun allDayWorkRequiresTheDayEvenWithoutAnExplicitRequestForTimeOff() {
