@@ -1304,12 +1304,13 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 }
                 val blocking = analysis?.blockers?.blockingCourses.orEmpty()
                 val primary = user.degreePlans.firstOrNull { it.isPrimary }
-                key(primary, index, blocking) {
-                    if (primary?.hasScheduleBlocker(index?.term, blocking) != true) return@key
-                    val moves by produceState<List<ScheduleReorderOption>?>(null) {
-                        value = model.scheduleMoves(blocking)
+                if (primary?.hasScheduleBlocker(index?.term, blocking) == true) {
+                    key(primary, index, blocking) {
+                        val moves by produceState<List<ScheduleReorderOption>?>(null) {
+                            value = model.scheduleMoves(blocking)
+                        }
+                        ScheduleMoves(moves) { model.applyReorder(it); ui.clear() }
                     }
-                    ScheduleMoves(moves) { model.applyReorder(it); ui.clear() }
                 }
                 result.diagnostics.suggestions.forEach { Text("• $it") }
                 result.diagnostics.courses.filter { it.isBlocked }.forEach { report ->
