@@ -354,7 +354,7 @@ class AppModel internal constructor(
         val snapshot = _courseInfo.value
         val lookup = snapshot.lookup()
         val term = if (completed) -1 else termIndex
-        return DegreePlanAnalysis.prerequisiteStatus(key, term, plan, catalog, lookup, snapshot.equivalences)
+        return DegreePlanAnalysis.prerequisiteStatus(key, term, plan, catalog, lookup, snapshot.equivalences, snapshot::offeredForZero)
     }
 
     fun offeringLine(key: CourseKey?, season: PlanSeason?): String? {
@@ -373,12 +373,16 @@ class AppModel internal constructor(
         val index = _index.value
         return DegreePlanReordering.suggestions(
             plan, term.id, blocking, history, { info.prerequisitesOf(it, index) }, info.equivalences,
+            offeredForZero = { info.offeredForZero(it, index) },
         )
     }
 
     fun applyMove(planId: String, suggestion: DegreePlanReordering.Suggestion) {
         updateDegree(planId) { DegreePlanReordering.apply(suggestion, it) }
     }
+
+    private fun offeredForZero(key: CourseKey): Boolean =
+        _courseInfo.value.offeredForZero(key, _index.value)
 
     fun courseIndexHits(query: String): List<CourseAppSearch.Hit> = CourseAppSearch.search(getApplication(), query)
 
@@ -527,6 +531,7 @@ class AppModel internal constructor(
             historyOf = { loadOffering(it, loaded) },
             prerequisites = { info.prerequisitesOf(it, index) },
             equivalences = info.equivalences,
+            offeredForZero = { info.offeredForZero(it, index) },
         ).options
     }
 
@@ -633,6 +638,7 @@ class AppModel internal constructor(
                 source,
                 _user.value.plans,
                 { code -> if (code == _index.value?.term?.code) _index.value else null },
+                offeredForZero = ::offeredForZero,
             ).copy(isPrimary = _user.value.degreePlans.isEmpty())
         } else DegreePlan(name = "Degree Plan", isPrimary = _user.value.degreePlans.isEmpty())
         update { it.copy(degreePlans = it.degreePlans + plan) }
@@ -836,7 +842,7 @@ class AppModel internal constructor(
 
     fun exportPlanPdf(plan: DegreePlan): Uri {
         val bytes = DegreePlanPdf.render(plan, includeStudent = plan.studentName != null)
-        return writeShare("${plan.name.ifBlank { "Degree Plan" }} – view-plan.pdf", bytes, "application/pdf")
+        return writeShare("${plan.name.ifBlank { "Degree Plan" }} \u2013 view-plan.pdf", bytes, "application/pdf")
     }
 
     fun exportIcs(plan: SchedulePlan): Uri {
@@ -1092,4 +1098,9 @@ data class CourseInfoSnapshot(
         val info = infos[key]
         if (info == null) RequisiteAnswer.Unknown else RequisiteAnswer.Known(info.prerequisites)
     }
+
+    fun offeredForZero(key: CourseKey): Boolean = infos[key]?.isOfferedForZeroCredit == true
+
+    fun offeredForZero(key: CourseKey, catalog: CatalogIndex?): Boolean =
+        catalog?.course(key)?.isOfferedForZeroCredit == true || offeredForZero(key)
 }

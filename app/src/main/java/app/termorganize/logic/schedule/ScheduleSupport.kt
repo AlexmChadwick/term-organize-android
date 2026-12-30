@@ -1032,6 +1032,7 @@ object ScheduleReorderSuggestions {
         historyOf: suspend (List<CourseKey>) -> OfferingHistory = { OfferingHistory(checkedKeys = it.toSet()) },
         prerequisites: (CourseKey) -> PrerequisiteLookup = { PrerequisiteLookup.None },
         equivalences: CourseEquivalences = CourseEquivalences.none,
+        offeredForZero: (CourseKey) -> Boolean = { false },
     ): ScheduleReorderResult {
         val plan = degreePlan.sorted()
         val origin = plan.terms.firstOrNull { it.matches(term) } ?: return ScheduleReorderResult()
@@ -1040,7 +1041,9 @@ object ScheduleReorderSuggestions {
         if (candidates.isEmpty()) return ScheduleReorderResult()
         val later = plan.terms.dropWhile { it.id != origin.id }.drop(1).flatMap { termRow -> termRow.courses.mapNotNull { it.key } }
         var history = historyOf(candidates)
-        fun suggestions() = DegreePlanReordering.suggestions(degreePlan, origin.id, candidates, history, prerequisites, equivalences)
+        fun suggestions() = DegreePlanReordering.suggestions(
+            degreePlan, origin.id, candidates, history, prerequisites, equivalences, offeredForZero = offeredForZero,
+        )
         var found = suggestions()
         if (found.any { it.moves.size == 1 }) found = found.filter { it.moves.size == 1 }
         else if (later.isNotEmpty()) {

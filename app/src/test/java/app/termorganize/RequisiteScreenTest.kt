@@ -99,7 +99,7 @@ class CrossListedPlanScreenTest {
             override suspend fun fetchCourseInfo(
                 course: CourseKey, term: String, subjects: suspend () -> BannerParsers.SubjectLookup,
             ): CourseInfo? = if (course == retired && term == "202710") {
-                CourseInfo(retired, "Former course", equivalents = listOf(named), sourceTerm = term)
+                CourseInfo(retired, "Former course", 0.0, 4.0, equivalents = listOf(named), sourceTerm = term)
             } else null
         }
     }
@@ -125,12 +125,12 @@ class CrossListedPlanScreenTest {
 
     private fun AppModel.plan(id: String) = user.value.degreePlans.first { it.id == id }
 
-    private fun AppModel.springPlan(completed: CourseKey) {
+    private fun AppModel.springPlan(completed: CourseKey, credits: Double = 4.0) {
         val id = newPlan()
         setPrimaryDegree(id)
         updateDegree(id) {
             it.copy(
-                completed = listOf(DegreePlanCourse.of(completed, "", 4.0)),
+                completed = listOf(DegreePlanCourse.of(completed, "", credits)),
                 terms = listOf(
                     DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(DegreePlanCourse.of(needs, "", 4.0))),
                     DegreePlanTerm(season = PlanSeason.FALL, year = 2027),
@@ -158,6 +158,16 @@ class CrossListedPlanScreenTest {
         val moves = runBlocking { model.scheduleMoves(listOf(needs)) }
         assertEquals(listOf("Move ASNS 3482 to a new Spring 2028 semester"), moves.map { it.title })
         assertTrue("Prerequisites still met" in moves.single().reasons)
+    }
+
+    @Test fun scheduleCountsZeroCreditEquivalentsOnlyWhenOfferedForZero() {
+        val model = model()
+        model.springPlan(taken, credits = 0.0)
+        assertTrue(runBlocking { model.scheduleMoves(listOf(needs)) }.isEmpty())
+
+        model.springPlan(retired, credits = 0.0)
+        val move = runBlocking { model.scheduleMoves(listOf(needs)) }.single()
+        assertTrue("Prerequisites still met" in move.reasons)
     }
 
     @Test fun scheduleShowsTheMoveWhenHistoryArrivesAndClearsItForAnotherPrimaryPlan() {
