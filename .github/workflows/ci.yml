@@ -113,5 +113,20 @@ jobs:
           adb shell svc wifi disable
           adb shell svc data disable
           adb shell settings get global airplane_mode_on | grep -qx 1
+          # Radio shutdown is asynchronous. Check Android's per-network routing tables too.
+          for attempt in {1..30}; do
+            routes=$(adb shell 'ip -4 route show table all type unicast && ip -6 route show table all type unicast')
+            networks=$(adb shell dumpsys connectivity)
+            if ! grep -Ev '(^$| dev lo( |$))' <<< "$routes" &&
+                grep -Eq 'Active default network: none' <<< "$networks" &&
+                ! grep -Ei '^[[:space:]]*NetworkAgentInfo.*(WIFI|MOBILE) CONNECTED' <<< "$networks"; then
+              break
+            fi
+            if (( attempt == 30 )); then
+              echo 'Emulator still has network connectivity' >&2
+              exit 1
+            fi
+            sleep 1
+          done
           ./gradlew --no-daemon -PreleaseSmoke=true :app:connectedReleaseAndroidTest --stacktrace
           python3 tools/verify_test_results.py app/build/outputs/androidTest-results/connected/release offlineReleaseJourney

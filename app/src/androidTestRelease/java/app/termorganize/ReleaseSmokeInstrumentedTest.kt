@@ -20,6 +20,8 @@ class ReleaseSmokeInstrumentedTest {
     @Test fun offlineReleaseJourney() {
         lateinit var model: AppModel
         activity.scenario.onActivity { model = ViewModelProvider(it)[AppModel::class.java] }
-        runReleaseSmoke(model)
+        runReleaseSmoke(model, runOnMain = { change ->
+            activity.scenario.onActivity { change() }
+        })
     }
 }
