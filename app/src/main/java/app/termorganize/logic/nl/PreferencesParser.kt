@@ -237,12 +237,25 @@ object PreferencesParser {
  * shows when a description cannot be used; [PreferencesParser] is what actually reads a sentence.
  */
 object ScheduleAssistant {
-    /** The longest description read in one pass, matching Swift's `maxDescriptionLength`. */
+    /**
+     * The longest description read in one pass. Swift's `maxDescriptionLength` counts characters as people
+     * see them; this counts UTF-16 code units, so an emoji uses at least two.
+     */
     const val MAX_DESCRIPTION_LENGTH = 1_500
 
-    /** [Failure.DescriptionTooLong] when the description is over [MAX_DESCRIPTION_LENGTH], else null. */
+    /**
+     * Trims what Swift's `whitespacesAndNewlines` trims. Kotlin's own `trim()` differs at the edges: it
+     * also removes U+001C to U+001F, and it keeps U+0085 and U+200B. Both keep U+0000.
+     */
+    fun trimmed(description: String): String = description.trim { it in SWIFT_WHITESPACE }
+
+    /** [Failure.DescriptionTooLong] when a [trimmed] description is over [MAX_DESCRIPTION_LENGTH], else null. */
     fun lengthFailure(description: String): Failure? =
-        if (description.trim().length > MAX_DESCRIPTION_LENGTH) Failure.DescriptionTooLong else null
+        if (description.length > MAX_DESCRIPTION_LENGTH) Failure.DescriptionTooLong else null
+
+    private val SWIFT_WHITESPACE: Set<Char> =
+        (('\u0009'..'\u000D') + '\u0020' + '\u0085' + '\u00A0' + '\u1680' + ('\u2000'..'\u200B') +
+            '\u2028' + '\u2029' + '\u202F' + '\u205F' + '\u3000').toSet()
 
     /**
      * A name such as "caf\u00E9" doesn't make a sentence foreign, so text with other letters is still

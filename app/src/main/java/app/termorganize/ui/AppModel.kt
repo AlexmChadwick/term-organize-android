@@ -789,7 +789,7 @@ class AppModel internal constructor(
     }
 
     fun applyPreferences(planId: String, sentence: String) {
-        val description = sentence.trim()
+        val description = ScheduleAssistant.trimmed(sentence)
         ScheduleAssistant.lengthFailure(description)?.let { report(it.message); return }
         update { data ->
             data.copy(plans = data.plans.map { plan ->

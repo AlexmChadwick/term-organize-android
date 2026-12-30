@@ -15,8 +15,13 @@ import java.util.Locale
 internal class SentenceReader(description: String) {
     private var text = normalize(description)
 
+    // Blanking keeps every position, so sentence ends can still be found here after a phrase was read.
+    private val original = text
+    private var scopes: List<DayScope> = emptyList()
+
     fun read(): SchedulePreferencesDraft {
         val blocked = readBlockedTimes().toMutableList()
+        scopes = readScopes()
         readWindows(blocked)
         readLimits()
         val (maxClasses, maxHours) = readDailyCaps()
@@ -122,6 +127,46 @@ internal class SentenceReader(description: String) {
         return result
     }
 
+    // Weekday scope
+
+    /** The part of a sentence that an opening weekday phrase covers. */
+    private class DayScope(val start: Int, val end: Int, val days: List<DraftWeekday>)
+
+    /**
+     * "On Fridays, no mornings and nothing after 3" is about Fridays up to the next sentence or contrast.
+     * A weekday with its own request, as in "Fridays off, nothing after 4", opens nothing.
+     */
+    private fun readScopes(): List<DayScope> {
+        val stops = SCOPE_END.findAll(original).toList()
+        val result = mutableListOf<DayScope>()
+        var next = 0
+        var floor = 0
+        for (match in DAY_LIST.findAll(text)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            while (next < stops.size && stops[next].range.first < start) floor = stops[next++].range.last + 1
+            val opening = OPENING_LEAD.find(before(start, floor)) ?: continue
+            val clause = after(end)
+            val opens = OPENING_BREAK.containsMatchIn(text.substring(end)) ||
+                (opening.groupValues[1].isNotEmpty() && !OWN_REQUEST.containsMatchIn(clause) && !COMMITMENT.containsMatchIn(clause) &&
+                    (CLASS_SUBJECT.containsMatchIn(clause) || LIMIT.containsMatchIn(clause)))
+            if (opens) result += DayScope(end, stops.getOrNull(next)?.range?.first ?: text.length, weekdays(match.value))
+        }
+        return result
+    }
+
+    private fun scopeDays(position: Int): List<DraftWeekday> =
+        scopes.lastOrNull { it.start <= position }?.takeIf { position < it.end }?.days.orEmpty()
+
+    /** The draft holds only weekly wishes, so a wish for some weekdays can't be written down. */
+    private fun isPartOfWeek(days: List<DraftWeekday>) = days.isNotEmpty() && !days.containsAll(WORK_WEEK)
+
+    private fun daysIn(lead: String): List<DraftWeekday> = when {
+        WEEKLY.containsMatchIn(lead) -> WORK_WEEK
+        DAY_FREE.containsMatchIn(lead) -> emptyList()
+        else -> weekdays(lead)
+    }
+
     // Weekly commitments
 
     private fun readBlockedTimes(): List<DraftBlockedTime> {
@@ -129,6 +174,8 @@ internal class SentenceReader(description: String) {
         val reads = mutableListOf<IntRange>()
         var previousEnd = -1
         var previousLabel: String? = null
+        var previousWork = false
+        var deniedUntil = -1
         for (match in BLOCK.findAll(text)) {
             val daysFirst = match.groupValues[1].isNotEmpty()
             val dayText = if (daysFirst) match.groupValues[1] else match.groupValues[6]
@@ -136,41 +183,86 @@ internal class SentenceReader(description: String) {
             if (AND_RANGE.containsMatchIn(match.value) && "between" !in match.value) continue
             val start = match.range.first
             val end = match.range.last + 1
+            // "Work Fridays 1-3, not Mondays 2-4" has one shift.
+            if (start < deniedUntil) {
+                deniedUntil = afterWorkDenial(end, previousWork)
+                reads += start until deniedUntil
+                previousEnd = end
+                continue
+            }
             val lead = before(start, maxOf(0, previousEnd))
             val label = label(lead)
             val polarity = polarityBefore(lead)
             // Check the full phrase too. Trimming the label drops "in" from "in person sections".
-            // A wish cue plus a class noun is a class request in any modifier order, not a commitment.
             val aboutClasses = label.isEmpty() || CLASS_LABEL.containsMatchIn(label) || FORMAT_CLASS.containsMatchIn(lead) ||
-                (polarity == Polarity.WANTED && CLASS_WORD.containsMatchIn(lead))
+                isClassWish(lead, polarity, start, end)
             val refused = polarity == Polarity.UNWANTED
             val busy = BUSY.containsMatchIn(lead)
             val stated = polarity != Polarity.UNSTATED || AVAILABLE.containsMatchIn(lead) || label.isNotEmpty()
+            val continues = previousEnd >= 0 && CONNECTOR.matches(text.substring(previousEnd, start))
             var readTo = end
             val name = when {
                 aboutClasses && (refused || busy) -> DEFAULT_LABEL
                 !aboutClasses && !refused && !AVAILABLE.containsMatchIn(lead) -> label
                 // "I want classes Tuesdays 10-2" and "no choir Tuesdays" are not commitments.
                 stated -> null
-                previousEnd >= 0 && CONNECTOR.matches(text.substring(previousEnd, start)) -> previousLabel
+                continues -> previousLabel
                 else -> TRAILING_LABEL.find(after(end))?.let { trail ->
                     readTo = end + trail.range.last + 1
                     label(trail.groupValues[1]).ifEmpty { null }
                 }
             }
+            val work = WORKING.containsMatchIn(lead) || (name != null && WORKING.containsMatchIn(name)) || (continues && previousWork)
             val times = range(startToken, endToken)
             if (name != null && times != null) {
                 result += DraftBlockedTime(name.replaceFirstChar { it.titlecase(Locale.US) }, weekdays(dayText), times.first, times.second)
-                if (WORK_BEFORE.containsMatchIn(lead)) readTo = afterWorkDenial(readTo)
+                if (!refused) {
+                    readTo = afterWorkDenial(readTo, work)
+                    deniedUntil = readTo
+                }
                 reads += (start - lead.length) until readTo
             } else {
-                reads += start until end
+                // "Morning courses Tuesdays 9-11 are fine" states no preference for mornings.
+                val indifferent = isCourseList(lead) && polarityAfter(after(end)) == Polarity.INDIFFERENT
+                reads += (if (indifferent) start - lead.length else start) until end
             }
             previousEnd = end
             previousLabel = name
+            previousWork = work
         }
         reads.forEach { blank(it.first, it.last + 1) }
         return result
+    }
+
+    /**
+     * "I want morning courses Tuesdays 9-11" asks for classes in any word order; it is not a commitment.
+     * The wish can come after the courses, or from earlier in a list such as "I prefer mornings and courses online".
+     */
+    private fun isClassWish(lead: String, polarity: Polarity, start: Int, end: Int): Boolean {
+        if (polarity == Polarity.WANTED || polarity == Polarity.INDIFFERENT || SOFT_WISH.containsMatchIn(lead)) {
+            val wished = CUES.findAll(lead).lastOrNull()?.let { lead.substring(it.range.last + 1) } ?: lead
+            return CLASS_WORD.containsMatchIn(lead) || isCourseList(wished) || (wished.isBlank() && FORMAT.containsMatchIn(lead))
+        }
+        if (polarity == Polarity.UNWANTED || !isCourseList(lead)) return false
+        return SOFT_WISH_AFTER.containsMatchIn(text.substring(end)) ||
+            polarityAfter(after(end)) in setOf(Polarity.WANTED, Polarity.INDIFFERENT) || carriesWish(start - lead.length)
+    }
+
+    /** Only formats, parts of the day and class words, so "yoga class" and "evening shift" are not course lists. */
+    private fun isCourseList(context: String): Boolean =
+        COURSE_LIST.matches(context) && (FORMAT.containsMatchIn(context) || BAND.containsMatchIn(context))
+
+    private fun carriesWish(from: Int): Boolean {
+        val context = text.substring(0, from)
+        val floor = WISH_END.findAll(context).lastOrNull()?.let { it.range.last + 1 } ?: 0
+        for (clause in context.substring(floor).split(LIST_BREAK).asReversed()) {
+            if (clause.isBlank()) continue
+            val polarity = polarityBefore(clause)
+            if (polarity == Polarity.UNWANTED || COMMITMENT.containsMatchIn(clause)) return false
+            if (polarity != Polarity.UNSTATED || SOFT_WISH.containsMatchIn(clause)) return CLASS_SUBJECT.containsMatchIn(clause)
+            if (!isCourseList(clause.replace(BLOCK, " "))) return false
+        }
+        return false
     }
 
     /** The commitment's name: the last few words before its days, without "I have", "my" and the like. */
@@ -187,10 +279,11 @@ internal class SentenceReader(description: String) {
             val lead = before(start)
             if (!WINDOW_SUBJECT.containsMatchIn(lead) || COMMITMENT.containsMatchIn(lead) || LUNCH.containsMatchIn(lead)) continue
             val times = range(match.groupValues[1], match.groupValues[2]) ?: continue
+            val days = daysIn(lead).ifEmpty { scopeDays(start) }
             when (polarityBefore(lead)) {
                 Polarity.INDIFFERENT -> Unit
-                Polarity.UNWANTED -> blocked += DraftBlockedTime(DEFAULT_LABEL, DraftWeekday.entries, times.first, times.second)
-                else -> {
+                Polarity.UNWANTED -> blocked += DraftBlockedTime(DEFAULT_LABEL, if (isPartOfWeek(days)) days else DraftWeekday.entries, times.first, times.second)
+                else -> if (!isPartOfWeek(days)) {
                     if (earliest == null) earliest = times.first
                     if (latest == null) latest = times.second
                 }
@@ -204,9 +297,20 @@ internal class SentenceReader(description: String) {
     private var earliest: String? = null
     private var latest: String? = null
 
-    // The day can come last, so keep the scope shared until the whole group has been read.
-    private class LimitGroup(var daySpecific: Boolean = false)
-    private class Limit(val start: Int, val end: Int, val clock: String, val isStart: Boolean?, val group: LimitGroup)
+    private class Limit(
+        val start: Int,
+        val end: Int,
+        val clock: String,
+        val isStart: Boolean?,
+        val isCommitment: Boolean,
+        var days: List<DraftWeekday>,
+        /** The weekday comes after the time, as in "nothing after 4 on Fridays". */
+        val dayLast: Boolean,
+        /** This limit only adds a time to the one before it, as in "or after 4". */
+        val connected: Boolean,
+        val joined: Boolean,
+        val joinedByComma: Boolean,
+    )
 
     private fun readLimits() {
         val limits = mutableListOf<Limit>()
@@ -235,19 +339,26 @@ internal class SentenceReader(description: String) {
                     else -> if (unwanted) null else if (starts) true else if (ends) false else null
                 }
             }
-            val ownDays = weekdays(match.groupValues[3]) + if (DAY_FREE.containsMatchIn(lead)) emptyList() else weekdays(lead)
-            val days = ownDays.ifEmpty { carriedDays(floor, start, lead) }
-            val group = limits.lastOrNull()?.group?.takeIf {
-                connected || SCOPE_CONNECTOR.matches(between)
-            } ?: LimitGroup()
-            // A limit for one day can't be told from a limit for the whole week in the draft, so it is left out.
-            val oneDay = days.isNotEmpty() && !days.containsAll(WORK_WEEK)
-            if (oneDay) group.daySpecific = true
-            val from = if (oneDay) start - lead.length else start
-            limits += Limit(from, end, match.groupValues[2], isStart, group)
+            val lastDays = if (WEEKLY_AFTER.containsMatchIn(text.substring(end))) WORK_WEEK else weekdays(match.groupValues[3])
+            val days = (lastDays + daysIn(lead)).ifEmpty { scopeDays(start) }
+            val join = LIMIT_JOIN.find(between)
+            limits += Limit(
+                start = if (isPartOfWeek(days)) start - lead.length else start,
+                end = end,
+                clock = match.groupValues[2],
+                isStart = isStart,
+                isCommitment = commitment,
+                days = days,
+                dayLast = lastDays.isNotEmpty(),
+                connected = connected,
+                joined = limits.isNotEmpty() && join != null && !OTHER_SUBJECT.containsMatchIn(" " + join.groupValues[2]) && !commitment,
+                joinedByComma = join != null && join.groupValues[1].isEmpty(),
+            )
         }
+        shareDays(limits)
         for (limit in limits) {
-            if (limit.group.daySpecific) continue
+            // A limit for one day can't be told from a limit for the whole week in the draft, so it is left out.
+            if (isPartOfWeek(limit.days)) continue
             if (limit.isStart == true && earliest == null) earliest = clock(limit.clock, 1..5)
             if (limit.isStart == false && latest == null) latest = clock(limit.clock, 1..11)
         }
@@ -255,19 +366,27 @@ internal class SentenceReader(description: String) {
     }
 
     /**
-     * An opening weekday phrase carries across its comma to the limits that follow, so "On Fridays,
-     * nothing after 3" is Friday only. A weekday that belongs to its own request, as in "Fridays off,
-     * nothing after 4", does not carry, and neither does one across a new sentence or a "but" clause.
+     * Gives a limit without weekdays those of the limit it is joined to: "nothing before 10, nothing after 4
+     * on Fridays" is about Fridays twice. A start never takes its days from another start, nor a finish from
+     * another finish, and a limit that names its own days keeps them.
      */
-    private fun carriedDays(floor: Int, start: Int, lead: String): List<DraftWeekday> {
-        if (DAY_TOKEN.containsMatchIn(lead)) return emptyList()
-        val context = text.substring(floor, start)
-        val boundary = BOUNDARY.findAll(context).lastOrNull() ?: return emptyList()
-        if (boundary.value != ",") return emptyList()
-        val opening = context.substring(0, boundary.range.first)
-        val segment = if (OPENING_DAYS.matches(opening)) opening
-            else BOUNDARY.findAll(opening).lastOrNull()?.let { opening.substring(it.range.last + 1) } ?: opening
-        return if (OPENING_DAYS.matches(segment)) weekdays(segment) else emptyList()
+    private fun shareDays(limits: List<Limit>) {
+        for (i in 1..limits.lastIndex) if (limits[i].days.isEmpty() && limits[i].connected) limits[i].days = limits[i - 1].days
+        var last: Limit? = null
+        for (i in limits.lastIndex - 1 downTo 0) {
+            val next = limits[i + 1]
+            if (next.dayLast) last = next
+            val source = last
+            if (source == null || !next.joined || next.isStart == null || next.isStart == limits[i].isStart) last = null
+            else if (limits[i].days.isEmpty()) limits[i].days = source.days
+            else last = null
+        }
+        for (i in 1..limits.lastIndex) {
+            val previous = limits[i - 1]
+            if (limits[i].days.isNotEmpty() || !limits[i].joined || previous.isStart == null || previous.isStart == limits[i].isStart) continue
+            // "Nothing before 10 on Fridays, nothing after 4" starts a new weekly request at the comma.
+            if (!previous.isCommitment && !(previous.dayLast && limits[i].joinedByComma)) limits[i].days = previous.days
+        }
     }
 
     // Daily limits
@@ -329,6 +448,7 @@ internal class SentenceReader(description: String) {
         for (item in items(BAND_LIST, BAND)) {
             // "No Friday afternoons" says nothing about the other afternoons.
             if (DAY_BEFORE.containsMatchIn(text.substring(0, item.start)) || DAY_AFTER.containsMatchIn(text.substring(item.end))) continue
+            if (isPartOfWeek(scopeDays(item.start))) continue
             if (before(item.start).let { EXCEPT.containsMatchIn(it) && DAY_TOKEN.containsMatchIn(it) }) continue
             val time = when {
                 item.value.startsWith("early") -> DraftTime.EARLY_MORNING
@@ -358,7 +478,7 @@ internal class SentenceReader(description: String) {
             if (start < skipUntil) continue
             val end = match.range.last + 1
             val lead = before(start)
-            if (COMMITMENT.containsMatchIn(lead)) skipUntil = afterWorkDenial(end)
+            if (COMMITMENT.containsMatchIn(lead)) skipUntil = afterWorkDenial(end, WORKING.containsMatchIn(lead))
             val rest = text.substring(end)
             if (BAND_AFTER.containsMatchIn(rest) || EXCEPT_AFTER.containsMatchIn(rest)) continue
             var days = weekdays(match.value)
@@ -389,8 +509,20 @@ internal class SentenceReader(description: String) {
         return result.toList() to hasAllDayWork
     }
 
-    // Read "but not Mondays" from the end of the whole work list or shift, including any comma.
-    private fun afterWorkDenial(end: Int): Int = WORK_DENIAL.matchAt(text, end)?.let { it.range.last + 1 } ?: end
+    /**
+     * Reads every "but not Mondays" that follows a work list or shift. "No Mondays" and "can't Mondays" deny
+     * a job too, but after another commitment they ask for the day off.
+     */
+    private fun afterWorkDenial(end: Int, isWork: Boolean): Int {
+        val denial = if (isWork) WORK_DENIAL else COMMITMENT_DENIAL
+        var position = end
+        var match = denial.matchAt(text, position)
+        while (match != null) {
+            position = match.range.last + 1
+            match = denial.matchAt(text, position)
+        }
+        return position
+    }
 
     // Single choices
 
@@ -620,12 +752,16 @@ internal class SentenceReader(description: String) {
         private val BLOCK = Regex("""($DAYS|every day|each day|daily)(?:,| at)? $RANGE|\b$RANGE (?:on |every )?($DAYS|every day|each day|daily)(?! (?:off|free)\b)""")
         private val AND_RANGE = Regex("""$CLOCK\s+and\s+$CLOCK""")
         private val CONNECTOR = Regex("""\s*,?\s*(?:(?:and|or|nor|&)\s+)?(?:(?:classes|class|anything|on|from)\s+){0,12}""")
-        private val SCOPE_CONNECTOR = Regex("""\s*,?\s*(?:and|or|nor|&)\s+(?:(?:no|nothing|classes|class|anything|on|from|start\w*|begin\w*|be|done|finish\w*|ends?|out)\s+){0,12}""")
-        private val OPENING_DAYS = Regex("""^\s*(?:(?:on|every|each)\s+)?$DAYS\s*$""")
         private val TRAILING_LABEL = Regex("""^ (?:(?:i have|i've got|i got|for|is|there's|i'm at) |(?=i work\b|(?:$JOBS)\b))([a-z][a-z' -]*)""")
         private val CLASS_LABEL = Regex("""^(?:class|courses?|sections?|anything|nothing)$|\bclasses\b""")
         private val CLASS_WORD = Regex("""\b(?:class(?:es)?|courses?|sections?)\b""")
         private val FORMAT_CLASS = Regex("""\b(?:$FORMATS) (?:class(?:es)?|courses?|sections?)(?: on| every| each)?\s*$""")
+        private const val SOFTENERS = """preferred|preferably|ideally|please|hopefully|if possible"""
+        private val SOFT_WISH = Regex("""\b(?:$SOFTENERS)\b""")
+        private val SOFT_WISH_AFTER = Regex("""^(?: (?:$SOFTENERS)\b|, ?(?:$SOFTENERS)\s*(?:[,;.!?]|$))""")
+        private val COURSE_LIST = Regex("""\s*(?>(?:$FORMATS|$BANDS|class(?:es)?|courses?|sections?|$SOFTENERS|and|or|nor|also|either|both|some|any|all|only|just|in|on|at|during|the|an?)\b[\s/&]*){1,16}""")
+        private val WISH_END = Regex("""$SCOPE_ENDS| (?:because|since|so|unless)\b""")
+        private val LIST_BREAK = Regex(""",| (?:and|or|nor|plus|then|&) """)
         private val BUSY = Regex("""\b(?:busy|unavailable|not (?:free|available)|n't (?:free|available|make))\b""")
         private val AVAILABLE = Regex("""\b(?:free|available|open)\b""")
         private val LABEL_FILLER = setOf(
@@ -637,12 +773,26 @@ internal class SentenceReader(description: String) {
         private val WINDOW = Regex("""(?:\b(?:between|from) )?\b($CLOCK)\s*(?:-|to|until|till|and)\s*($CLOCK)$NOT_A_COUNT""")
         private val WINDOW_SUBJECT = Regex("""\b(?:class(?:es)?|schedule|available|free|only|campus|nothing|anything|everything)\b""")
 
+        // Weekday scope
+
+        private const val SCOPE_ENDS = """[;!?]|\.(?!\d)| (?:but|though|although|yet|however|while|whereas|otherwise)\b"""
+        private val SCOPE_END = Regex(SCOPE_ENDS)
+        private val OPENING_LEAD = Regex("""^\s*(?:(?:and|also|so|then|$SOFTENERS) ){0,4}(?:(on|for|every|each) )?(?:(?:my|the|all) )?\s*$""")
+        private val OPENING_BREAK = Regex("""^\s*(?:[,:]|- )""")
+        private val OWN_REQUEST = Regex("""\b(?:off|free)\b""")
+        private val CLASS_SUBJECT = Regex("""\b(?:class(?:es)?|courses?|sections?|nothing|anything|$FORMATS)\b|$BANDS""")
+        private const val WHOLE_WEEK = """(?:(?:every|each|any) day|(?:all|most|other) days|daily|all week|(?:the )?rest of the week)\b"""
+        private val WEEKLY = Regex("""\b$WHOLE_WEEK""")
+        private val WEEKLY_AFTER = Regex("""^ (?:on )?$WHOLE_WEEK""")
+
         // Limits
 
         private val LIMIT = Regex("""\b(before|prior to|earlier than|after|later than|past|until|till|til|by|at|from|around) (?:(?:about|around|like|at least|before|after) )?($CLOCK)$NOT_A_COUNT((?: on| every)? $DAYS(?! (?:off|free)\b))?""")
         private val STARTS = Regex("""\b(?:start|begin)\w*\b""")
         private val ENDS = Regex("""\b(?:done|finish\w*|end|ends|ending|ended)\b""")
         private val LEAVES = Regex("""\b(?:done|finish\w*|end|ends|ending|ended|out|over|home|leave|wrapped|free|off)\b""")
+        private val LIMIT_JOIN = Regex("""^(?: (?:$SOFTENERS))?\s*,?\s*((?:(?:and|or|nor|&|plus|then) ){0,2})(.*)$""")
+        private val OTHER_SUBJECT = Regex("""[,;.!?()]| (?:but|and|so|because|since|while|although|though|yet|plus|then|unless) |\b(?:lunch|off|free on|$FORMATS)\b|$BANDS""")
         private val DAY_FREE = Regex("""$DAY (?:off|free)\b""")
 
         // Daily limits
@@ -680,7 +830,14 @@ internal class SentenceReader(description: String) {
         private val OFF_BEFORE = Regex("""\b(?:off|free)(?: on| every| each)?\s*$""")
         private val WORK_BEFORE = Regex("""\bi (?:also |always |usually |have to )?work(?: all day)?(?: on| every)?\s*$""")
         private val NO_CLASSES_BEFORE = Regex("""(?:n't|\b(?:no|not|never|cannot|nothing|without|avoid|skip|hate|dislike))(?: (?:class|classes|courses|sections|anything|on|any|have|having|want|to|do|be|like|go|come|make|take|attend|in|the|my|school|campus|scheduled)){0,8}\s*$""")
-        private val WORK_DENIAL = Regex("""(?:,\s*| )(?:(?:but|and) )?(?:no|not|never|cannot|none) (?:on )?$DAYS""")
+        private val WORKING = Regex("""\b(?:work(?:ing)?|job|shifts?)\b""", RegexOption.IGNORE_CASE)
+        private const val DENIAL_LEAD = """(?:(?:but|and|or|just|though|although|yet|also) ){0,4}(?:i |i'm )?"""
+        private const val DENIAL = """(?:do |will )?not|never|don't|won't"""
+        // "No Monday classes" and "no Monday mornings" are about classes, so they deny nothing.
+        private const val DENIED_DAYS = """ (?:on |any |my )?$DAYS(?! (?:(?:$FORMATS|$BANDS) ){0,2}(?:class(?:es)?|courses?|sections?)\b| $BANDS)"""
+        private val COMMITMENT_DENIAL = Regex("""\)?(?:\s*[,;(-]\s*|\s+)$DENIAL_LEAD(?:$DENIAL)$DENIED_DAYS""")
+        // A new line is read as ";", and "no Mondays" on its own line is a wish.
+        private val WORK_DENIAL = Regex("""\)?(?:(?:\s*[,(-]\s*|\s+)$DENIAL_LEAD(?:$DENIAL|no|none|cannot|can't)|;\s*$DENIAL_LEAD(?:$DENIAL))$DENIED_DAYS""")
         private val LONG_WEEKEND = Regex("""\blong weekends?\b""")
 
         // Single choices

@@ -52,6 +52,21 @@ class PreferencesDescriptionLengthTest {
             model.applyPreferences(planId, "Mondays off. ".padEnd(1_501, 'x'))
             assertEquals(ScheduleAssistant.Failure.DescriptionTooLong.message, model.error.value)
             assertEquals(saved, model.user.value.plans.first { it.id == planId }.preferences)
+
+            // The survey trims the characters that Swift trims before it counts, and no others.
+            for (space in listOf("\u00A0", "\u2003", "\u200B", "\u0085")) {
+                model.clearError()
+                model.applyPreferences(planId, space + "Tuesdays off. ".padEnd(1_500, 'x') + space)
+                assertNull(model.error.value)
+                assertEquals(DaySet.TUESDAY, model.user.value.plans.first { it.id == planId }.preferences?.daysOff)
+                model.applyPreferences(planId, "Fridays off.")
+            }
+            for (kept in listOf("\u0000", "\u001C")) {
+                model.clearError()
+                model.applyPreferences(planId, kept + "Mondays off. ".padEnd(1_500, 'x'))
+                assertEquals(ScheduleAssistant.Failure.DescriptionTooLong.message, model.error.value)
+                assertEquals(DaySet.FRIDAY, model.user.value.plans.first { it.id == planId }.preferences?.daysOff)
+            }
         }
     }
 }

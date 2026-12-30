@@ -211,6 +211,73 @@ class PreferencesSentenceTests {
         assertLimits("On weekdays, nothing before 10 and nothing after 4", 10 * 60, 16 * 60)
     }
 
+    @Test fun aWeekdayCoversEveryLimitInItsSentence() {
+        assertUntouched(
+            "On Fridays, nothing before 10, nothing after 4",
+            "On Fridays, no classes before 10, no classes after 4",
+            "On Fridays, start after 10, done by 4",
+            "On Fridays, start after 10, end by 4",
+            "Nothing before 10, nothing after 4 on Fridays",
+            "On Fridays, nothing before 10 and not after 4",
+            "On Fridays, nothing before 10 and never after 4",
+            "On Fridays, nothing before 10 and none after 4",
+            "On Fridays, nothing before 10 and don't end after 4",
+            "On Fridays, nothing before 10 and I'm done by 4",
+            "On Fridays, nothing before 10 and I want to be done by 4",
+            "On Fridays, nothing before 10 and leave by 4",
+            "On Fridays, nothing before 10 and I need to be out by 4",
+            "On Fridays, nothing before 10 and I can't stay after 4",
+            "On Fridays, I don't want classes before 10 and I don't want classes after 4",
+            "Nothing before 10 and not after 4 on Fridays",
+            "Nothing before 10 and I'm done by 4 on Fridays",
+            "Nothing before 10 and leave by 4 on Fridays",
+            "Start after 10 and don't finish after 4 on Fridays",
+            "Fridays nothing before 10, nothing after 4",
+            "For Fridays, nothing after 3",
+            "For Fridays nothing before 10 and nothing after 3",
+        )
+    }
+
+    @Test fun aWeekdayCoversPartsOfTheDayAndWindowsInItsSentence() {
+        // The draft can't hold a Friday-only morning, just as "no evening classes on Fridays" sets nothing.
+        assertUntouched("On Fridays, no morning classes and nothing after 3", "On Fridays, classes between 10 and 4")
+        assertBlocks("On Fridays, no classes between 12 and 1", listOf("Blocked time", DaySet.FRIDAY, 12 * 60, 13 * 60))
+        val weekly = "On weekdays, no morning classes and nothing after 3"
+        assertLimits(weekly, null, 15 * 60)
+        assertBands(weekly, avoided = listOf(MORNING))
+        assertLimits("On weekdays, classes between 10 and 4", 10 * 60, 16 * 60)
+    }
+
+    @Test fun weekdayScopeEndsAtASentenceOrAContrast() {
+        assertLimits("On Fridays, nothing before 10, nothing after 4, but done by 6", null, 18 * 60)
+        assertLimits("On Fridays, nothing before 10, but done by 6", null, 18 * 60)
+        assertLimits("On Fridays, nothing before 10, though done by 6", null, 18 * 60)
+        assertLimits("On Fridays, nothing before 10; nothing after 4", null, 16 * 60)
+        assertLimits("On Fridays, nothing before 10, nothing after 4. Done by 6", null, 18 * 60)
+    }
+
+    @Test fun aLimitWithItsOwnDaysKeepsThem() {
+        assertLimits("Nothing before 10 on weekdays and nothing after 4 on Fridays", 10 * 60, null)
+        assertLimits("Nothing before 10 on weekdays, nothing after 4 on Fridays", 10 * 60, null)
+        assertLimits("Nothing after 4 on Fridays and nothing before 10 on weekdays", 10 * 60, null)
+        assertLimits("Nothing before 10 every day and nothing after 4 on Fridays", 10 * 60, null)
+        assertLimits("Nothing before 10 on Tuesdays and Thursdays, or after 4 on weekdays", null, 16 * 60)
+        assertLimits("On Fridays nothing after 3 and on weekdays nothing before 10", 10 * 60, null)
+        assertLimits("Nothing before 10, on Fridays nothing after 4", 10 * 60, null)
+    }
+
+    @Test fun aWeekdayWithItsOwnRequestLeavesLaterLimitsWeekly() {
+        for (text in listOf(
+            "Fridays off, nothing before 10, nothing after 4",
+            "No classes on Fridays, nothing before 10 and nothing after 4",
+            "I work Fridays, nothing before 10, nothing after 4",
+        )) {
+            assertLimits(text, 10 * 60, 16 * 60)
+            assertDaysOff(text, DaySet.FRIDAY)
+        }
+        assertLimits("Nothing before 10, I like mornings, nothing after 4 on Fridays", 10 * 60, null)
+    }
+
     @Test fun allDayWorkRequiresTheDayEvenWithoutAnExplicitRequestForTimeOff() {
         val work = parse("I work Fridays")
         assertEquals(DaySet.FRIDAY, work.daysOff)
@@ -241,6 +308,70 @@ class PreferencesSentenceTests {
         val noClasses = parse("I work Fridays, no classes on Mondays")
         assertEquals(DaySet.FRIDAY.union(DaySet.MONDAY), noClasses.daysOff)
         assertEquals(PreferenceStrength.REQUIRED, noClasses.daysOffStrength)
+    }
+
+    @Test fun everyDeniedWorkdayStaysFree() {
+        for (text in listOf(
+            "I work Fridays, not Mondays, not Wednesdays",
+            "I work Fridays, not Mondays and not Wednesdays",
+            "I work Fridays, I don't Mondays",
+            "I work Fridays, I dont Mondays",
+            "I work Fridays, can't Mondays",
+            "I work Fridays, cant Mondays",
+            "I work Fridays, won't Mondays",
+            "I work Fridays, wont Mondays",
+            "I work Fridays, just not Mondays",
+            "I work Fridays, though not Mondays",
+            "I work Fridays, yet not Mondays",
+            "I work Fridays; not Mondays",
+            "I work Fridays - not Mondays",
+            "I work Fridays (not Mondays)",
+            "I work Fridays, I don't work Mondays",
+            "I work Fridays, I dont work Mondays",
+            "I work Fridays, cant work Mondays",
+        )) {
+            val prefs = parse(text)
+            assertEquals(text, DaySet.FRIDAY, prefs.daysOff)
+            assertEquals(text, PreferenceStrength.REQUIRED, prefs.daysOffStrength)
+        }
+    }
+
+    @Test fun refusingClassesAfterWorkStillTakesTheDayOff() {
+        for ((text, days) in listOf(
+            "I work Fridays, no Tuesday classes" to DaySet.TUESDAY,
+            "I work Fridays, no Monday or Wednesday classes" to DaySet.MONDAY.union(DaySet.WEDNESDAY),
+            "I work Fridays, no weekend classes" to DaySet.SATURDAY.union(DaySet.SUNDAY),
+            "I work Fridays, no Monday courses" to DaySet.MONDAY,
+            "I work Fridays, no Monday sections" to DaySet.MONDAY,
+            "I work Fridays, not Wednesdays, no Monday classes" to DaySet.MONDAY,
+            "I work Fridays, I can't do Mondays" to DaySet.MONDAY,
+            "I work Fridays\nNo Mondays" to DaySet.MONDAY,
+        )) {
+            val prefs = parse(text)
+            assertEquals(text, DaySet.FRIDAY.union(days), prefs.daysOff)
+            assertEquals(text, PreferenceStrength.REQUIRED, prefs.daysOffStrength)
+        }
+        assertDaysOff("I work Fridays 1-3, no Monday classes", DaySet.MONDAY)
+        assertBlocks("I work Fridays 1-3, no Monday classes", listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60))
+        assertDaysOff("choir Tuesdays 6-8, no Fridays", DaySet.FRIDAY)
+    }
+
+    @Test fun deniedDaysAfterAnyShiftAreNotDaysOff() {
+        for ((text, label) in listOf(
+            "I work Fridays 1-3, not Mondays, not Wednesdays" to "Work",
+            "I work Fridays 1-3, not Mondays 2-4" to "Work",
+            "I have work Fridays 1-3, but not Mondays" to "Work",
+            "work Fridays 1-3, but not Mondays" to "Work",
+            "I'm working Fridays 1-3, but not Mondays" to "Working",
+            "my shift Fridays 1-3, but not Mondays" to "Shift",
+            "choir Fridays 1-3, but not Mondays" to "Choir",
+        )) {
+            assertBlocks(text, listOf(label, DaySet.FRIDAY, 13 * 60, 15 * 60))
+            assertDaysOff(text)
+        }
+        val shifts = "I work Fridays 1-3 and Saturdays 2-4, but not Mondays"
+        assertBlocks(shifts, listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60), listOf("Work", DaySet.SATURDAY, 14 * 60, 16 * 60))
+        assertDaysOff(shifts)
     }
 
     @Test fun timedWorkBlocksOnlyTheShift() {
@@ -292,6 +423,47 @@ class PreferencesSentenceTests {
         // Without a wish cue the same words stay a commitment.
         assertBlocks("yoga class Tuesdays 6-7", listOf("Yoga class", DaySet.TUESDAY, 18 * 60, 19 * 60))
         assertBlocks("morning courses Tuesdays 9-11", listOf("Morning courses", DaySet.TUESDAY, 9 * 60, 11 * 60))
+    }
+
+    @Test fun aClassWishAnywhereInAListBlocksNothing() {
+        for ((text, format, bands) in listOf(
+            // All three formats are named, so none is preferred over the others.
+            Triple("I want online, hybrid, or courses in person Tuesdays 1-3", FormatPreference.NO_PREFERENCE, emptyList<TimeBand>()),
+            Triple("I prefer mornings and courses online Tuesdays 1-3", FormatPreference.ONLINE, listOf(MORNING)),
+            Triple("I prefer morning and evening courses Tuesdays 9-11", FormatPreference.NO_PREFERENCE, listOf(MORNING, EVENING)),
+            Triple("I want online courses Tuesdays 1-3, morning courses Thursdays 9-11", FormatPreference.ONLINE, listOf(MORNING)),
+            Triple("I want online courses Tuesdays 1-3 and morning courses Thursdays 9-11", FormatPreference.ONLINE, listOf(MORNING)),
+            Triple("I want online Tuesdays 1-3", FormatPreference.ONLINE, emptyList<TimeBand>()),
+            Triple("Courses online preferred Tuesdays 1-3", FormatPreference.ONLINE, emptyList<TimeBand>()),
+            Triple("Online courses preferred Tuesdays 1-3", FormatPreference.ONLINE, emptyList<TimeBand>()),
+            Triple("Morning courses preferred Tuesdays 9-11", FormatPreference.NO_PREFERENCE, listOf(MORNING)),
+            Triple("Morning courses Tuesdays 9-11 preferred", FormatPreference.NO_PREFERENCE, listOf(MORNING)),
+            Triple("Online courses ideally Tuesdays 1-3", FormatPreference.ONLINE, emptyList<TimeBand>()),
+            Triple("Online courses please Tuesdays 1-3", FormatPreference.ONLINE, emptyList<TimeBand>()),
+            Triple("Online courses Tuesdays 1-3, please", FormatPreference.ONLINE, emptyList<TimeBand>()),
+            Triple("Ideally courses online Tuesdays 1-3", FormatPreference.ONLINE, emptyList<TimeBand>()),
+        )) {
+            val prefs = parse(text)
+            assertTrue(text, prefs.blockedTimes.isEmpty())
+            assertEquals(text, format, prefs.format)
+            assertEquals(text, bands, prefs.preferredBands)
+        }
+    }
+
+    @Test fun classesTheStudentDoesNotMindAreNeitherBlockedNorPreferred() {
+        assertUntouched(
+            "I don't mind morning courses Tuesdays 9-11",
+            "I'm fine with courses online Tuesdays 1-3",
+            "I'm ok with morning courses Tuesdays 9-11",
+            "Morning courses Tuesdays 9-11 are fine",
+        )
+    }
+
+    @Test fun aWishDoesNotTurnTheNextCommitmentIntoAClassRequest() {
+        assertBlocks("I want online courses, yoga class Tuesdays 6-7", listOf("Yoga class", DaySet.TUESDAY, 18 * 60, 19 * 60))
+        assertBlocks("I prefer mornings and soccer practice Tuesdays 6-8", listOf("Soccer practice", DaySet.TUESDAY, 18 * 60, 20 * 60))
+        assertBlocks("I want Fridays off, morning courses Tuesdays 9-11", listOf("Morning courses", DaySet.TUESDAY, 9 * 60, 11 * 60))
+        assertBlocks("I have morning courses Tuesdays 9-11", listOf("Morning courses", DaySet.TUESDAY, 9 * 60, 11 * 60))
     }
 
     @Test fun negatedFormatsAreNotChosen() {
@@ -470,9 +642,17 @@ class PreferencesSentenceTests {
     @Test fun descriptionsOverTheSwiftLengthLimitAreRefused() {
         val atLimit = "a".repeat(ScheduleAssistant.MAX_DESCRIPTION_LENGTH)
         assertNull(ScheduleAssistant.lengthFailure(atLimit))
-        assertNull(ScheduleAssistant.lengthFailure(" $atLimit "))
         assertEquals(ScheduleAssistant.Failure.DescriptionTooLong, ScheduleAssistant.lengthFailure("${atLimit}a"))
         assertTrue(ScheduleAssistant.Failure.DescriptionTooLong.message.isNotEmpty())
+    }
+
+    @Test fun surroundingWhitespaceIsTrimmedTheWaySwiftDoes() {
+        for (space in listOf(" ", "\t", "\n", "\u000B", "\u000C", "\r", "\u0085", "\u00A0", "\u1680", "\u2003", "\u200B", "\u2028", "\u2029", "\u202F", "\u205F", "\u3000")) {
+            assertEquals("a b", ScheduleAssistant.trimmed("$space${space}a b$space"))
+        }
+        for (kept in listOf("\u0000", "\u0008", "\u001C", "\u001F", "\u200C", "\uFEFF")) {
+            assertEquals("${kept}a$kept", ScheduleAssistant.trimmed(" ${kept}a$kept "))
+        }
     }
 
     @Test fun oneAccentedWordDoesNotTurnOffGrounding() {
@@ -484,7 +664,8 @@ class PreferencesSentenceTests {
     }
 
     @Test fun longRepetitiveDescriptionsAreReadWithoutOverflowing() {
-        for (seed in listOf("no mornings or ", "monday, ", "10 ", "not ", "work tuesdays 1-5 and ", "3 classes and ", "no classes before 10 or after 4, ", "online or ", "1-", "a", "\n")) {
+        for (seed in listOf("no mornings or ", "monday, ", "10 ", "not ", "work tuesdays 1-5 and ", "3 classes and ", "no classes before 10 or after 4, ", "online or ", "1-", "a", "\n", "on fridays, ", "morning online ",
+            "work fridays 1-3, not mondays, ", "i want online courses tuesdays 1-3, ", "morning courses tuesdays 9-11, ")) {
             parse(seed.repeat(6_000 / seed.length))
         }
     }
