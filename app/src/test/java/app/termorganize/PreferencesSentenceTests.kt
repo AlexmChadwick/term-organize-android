@@ -189,6 +189,23 @@ class PreferencesSentenceTests {
         assertLimits("On weekdays nothing before 10 or after 4", 10 * 60, 16 * 60)
     }
 
+    @Test fun anOpeningWeekdayPhraseCarriesAcrossItsCommaAndAnd() {
+        assertUntouched(
+            "On Fridays, nothing before 10 or after 4",
+            "On Fridays, nothing after 3",
+            "On Tuesdays and Thursdays, done by 3",
+            "On Fridays start after 10 and done by 4",
+        )
+        assertLimits("On Fridays, nothing before 10 or after 4, but done by 6", null, 18 * 60)
+        // The weekday belongs to its own request, so the limit that follows stays weekly.
+        val ownRequest = "Fridays off, nothing after 4"
+        assertLimits(ownRequest, null, 16 * 60)
+        assertDaysOff(ownRequest, DaySet.FRIDAY)
+        // Without a weekday the coordinated form still sets both weekly limits.
+        assertLimits("start after 10 and done by 4", 10 * 60, 16 * 60)
+        assertLimits("nothing before 10 and done by 4", 10 * 60, 16 * 60)
+    }
+
     @Test fun allDayWorkRequiresTheDayEvenWithoutAnExplicitRequestForTimeOff() {
         val work = parse("I work Fridays")
         assertEquals(DaySet.FRIDAY, work.daysOff)
@@ -201,6 +218,18 @@ class PreferencesSentenceTests {
         val wish = parse("I don't work Fridays, I'd like Mondays off")
         assertEquals(DaySet.MONDAY, wish.daysOff)
         assertEquals(PreferenceStrength.PREFERRED, wish.daysOffStrength)
+    }
+
+    @Test fun aBareNotAfterWorkDeniesWorkInsteadOfTakingTheDayOff() {
+        for (text in listOf("I work Fridays, not Mondays", "I work Fridays but not Mondays")) {
+            val prefs = parse(text)
+            assertEquals(text, DaySet.FRIDAY, prefs.daysOff)
+            assertEquals(text, PreferenceStrength.REQUIRED, prefs.daysOffStrength)
+        }
+        // An explicit no-classes request after a work statement still takes the day off.
+        val noClasses = parse("I work Fridays, no classes on Mondays")
+        assertEquals(DaySet.FRIDAY.union(DaySet.MONDAY), noClasses.daysOff)
+        assertEquals(PreferenceStrength.REQUIRED, noClasses.daysOffStrength)
     }
 
     @Test fun timedWorkBlocksOnlyTheShift() {
@@ -234,6 +263,19 @@ class PreferencesSentenceTests {
             assertTrue(text, prefs.blockedTimes.isEmpty())
         }
         assertBlocks("remote job Tuesdays 1-3", listOf("Remote job", DaySet.TUESDAY, 13 * 60, 15 * 60))
+    }
+
+    @Test fun wishedClassRequestsInAnyModifierOrderAreNotBlockedTimes() {
+        for (text in listOf(
+            "I want courses online Tuesdays 1-3",
+            "I want online courses only Tuesdays 1-3",
+            "I want morning courses Tuesdays 9-11",
+        )) assertTrue(text, parse(text).blockedTimes.isEmpty())
+        assertFormat("I want courses online Tuesdays 1-3", FormatPreference.ONLINE)
+        assertFormat("I want online courses only Tuesdays 1-3", FormatPreference.ONLINE)
+        // Without a wish cue the same words stay a commitment.
+        assertBlocks("yoga class Tuesdays 6-7", listOf("Yoga class", DaySet.TUESDAY, 18 * 60, 19 * 60))
+        assertBlocks("morning courses Tuesdays 9-11", listOf("Morning courses", DaySet.TUESDAY, 9 * 60, 11 * 60))
     }
 
     @Test fun negatedFormatsAreNotChosen() {
