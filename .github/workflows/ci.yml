@@ -32,19 +32,15 @@ jobs:
       - name: Verify documented seat wording policy
         run: python3 tools/verify-seat-parity.py
 
-      - &native-lock
-        name: Prepare native build lock
-        run: |
-          sudo mkdir -p /workspace
-          sudo touch /workspace/.native-build.lock
-          sudo chown "$USER" /workspace/.native-build.lock
+      - name: Test JUnit report checks
+        run: python3 -m unittest discover -s tools
 
       - name: Resolve unit test dependencies, lint, and build the debug APK
-        run: flock /workspace/.native-build.lock ./gradlew --no-daemon :app:prepareDebugUnitTests :app:prepareReleaseUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
+        run: ./gradlew --no-daemon :app:prepareDebugUnitTests :app:prepareReleaseUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
 
       - name: Verify fixed release Banner composition
         run: |
-          flock /workspace/.native-build.lock ./gradlew --no-daemon :app:compileReleaseKotlin
+          ./gradlew --no-daemon :app:compileReleaseKotlin
           tools/verify-banner-release.sh
 
       - name: Cache the Robolectric SDK for offline execution
@@ -69,9 +65,10 @@ jobs:
               test -z "$(ip route show)"
               test -z "$(ip -6 route show default)"
               exec setpriv --reuid="$1" --regid="$2" --init-groups \
-                flock /workspace/.native-build.lock ./gradlew --offline --no-daemon test --stacktrace
+                ./gradlew --offline --no-daemon test --stacktrace
             ' _ "$(id -u)" "$(id -g)"
-          grep -F 'name="offlineReleaseJourney"' app/build/test-results/testReleaseUnitTest/TEST-app.termorganize.smoke.ReleaseSmokeTest.xml
+          python3 tools/verify_test_results.py app/build/test-results/testDebugUnitTest
+          python3 tools/verify_test_results.py app/build/test-results/testReleaseUnitTest offlineReleaseJourney
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -93,8 +90,6 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-36 build-tools;36.0.0 platform-tools emulator system-images;android-35;google_apis;x86_64'
-
-      - *native-lock
 
       - name: Run the release smoke journey on an offline emulator
         timeout-minutes: 30
@@ -118,5 +113,5 @@ jobs:
           adb shell svc wifi disable
           adb shell svc data disable
           adb shell settings get global airplane_mode_on | grep -qx 1
-          flock /workspace/.native-build.lock ./gradlew --no-daemon -PreleaseSmoke=true :app:connectedReleaseAndroidTest --stacktrace
-          grep -rF --include="*.xml" 'name="offlineReleaseJourney"' app/build/outputs/androidTest-results/connected/
+          ./gradlew --no-daemon -PreleaseSmoke=true :app:connectedReleaseAndroidTest --stacktrace
+          python3 tools/verify_test_results.py app/build/outputs/androidTest-results/connected/release offlineReleaseJourney
