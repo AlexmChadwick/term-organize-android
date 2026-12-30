@@ -161,6 +161,7 @@ internal class SentenceReader(description: String) {
             val times = range(startToken, endToken)
             if (name != null && times != null) {
                 result += DraftBlockedTime(name.replaceFirstChar { it.titlecase(Locale.US) }, weekdays(dayText), times.first, times.second)
+                if (WORK_BEFORE.containsMatchIn(lead)) readTo = afterWorkDenial(readTo)
                 reads += (start - lead.length) until readTo
             } else {
                 reads += start until end
@@ -352,14 +353,13 @@ internal class SentenceReader(description: String) {
     private fun readDaysOff(): Pair<List<DraftWeekday>, Boolean> {
         val result = linkedSetOf<DraftWeekday>()
         var hasAllDayWork = false
+        var skipUntil = 0
         for (match in DAY_LIST.findAll(text)) {
             val start = match.range.first
+            if (start < skipUntil) continue
             val end = match.range.last + 1
-            val context = text.substring(0, start)
-            val boundary = BOUNDARY.findAll(context).lastOrNull()
-            val lead = boundary?.let { context.substring(it.range.last + 1) } ?: context
-            // A bare "not" after a work statement denies work that day: "I work Fridays, not Mondays".
-            if (deniesWork(lead, context, boundary)) continue
+            val lead = before(start)
+            if (COMMITMENT.containsMatchIn(lead)) skipUntil = afterWorkDenial(end)
             val rest = text.substring(end)
             if (BAND_AFTER.containsMatchIn(rest) || EXCEPT_AFTER.containsMatchIn(rest)) continue
             var days = weekdays(match.value)
@@ -390,18 +390,8 @@ internal class SentenceReader(description: String) {
         return result.toList() to hasAllDayWork
     }
 
-    /** "I work Fridays, not Mondays" denies work on Monday; it does not ask for Monday off. */
-    private fun deniesWork(lead: String, context: String, boundary: MatchResult?): Boolean {
-        val words = lead.trim().split(WHITESPACE).filter { it.isNotEmpty() }
-        val last = words.lastOrNull() ?: return false
-        if (last !in DENIAL_WORDS) return false
-        val prefix = lead.trim().removeSuffix(last).trim()
-        val workContext = if (prefix.isNotEmpty()) prefix else {
-            val prior = boundary?.let { context.substring(0, it.range.first) } ?: return false
-            BOUNDARY.findAll(prior).lastOrNull()?.let { prior.substring(it.range.last + 1) } ?: prior
-        }
-        return COMMITMENT.containsMatchIn(workContext)
-    }
+    // Read "but not Mondays" from the end of the whole work list or shift, including any comma.
+    private fun afterWorkDenial(end: Int): Int = WORK_DENIAL.matchAt(text, end)?.let { it.range.last + 1 } ?: end
 
     // Single choices
 
@@ -691,7 +681,7 @@ internal class SentenceReader(description: String) {
         private val OFF_BEFORE = Regex("""\b(?:off|free)(?: on| every| each)?\s*$""")
         private val WORK_BEFORE = Regex("""\bi (?:also |always |usually |have to )?work(?: all day)?(?: on| every)?\s*$""")
         private val NO_CLASSES_BEFORE = Regex("""(?:n't|\b(?:no|not|never|cannot|nothing|without|avoid|skip|hate|dislike))(?: (?:class|classes|courses|sections|anything|on|any|have|having|want|to|do|be|like|go|come|make|take|attend|in|the|my|school|campus|scheduled)){0,8}\s*$""")
-        private val DENIAL_WORDS = setOf("no", "not", "never", "cannot", "none")
+        private val WORK_DENIAL = Regex("""(?:,\s*| )(?:(?:but|and) )?(?:no|not|never|cannot|none) (?:on )?$DAYS""")
         private val LONG_WEEKEND = Regex("""\blong weekends?\b""")
 
         // Single choices

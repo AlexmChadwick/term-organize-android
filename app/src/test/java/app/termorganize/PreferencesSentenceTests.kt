@@ -221,11 +221,17 @@ class PreferencesSentenceTests {
     }
 
     @Test fun aBareNotAfterWorkDeniesWorkInsteadOfTakingTheDayOff() {
-        for (text in listOf("I work Fridays, not Mondays", "I work Fridays but not Mondays")) {
+        for (text in listOf(
+            "I work Fridays, not Mondays",
+            "I work Fridays but not Mondays",
+            "I work Fridays, but not Mondays",
+            "I work Fridays, not on Mondays",
+        )) {
             val prefs = parse(text)
             assertEquals(text, DaySet.FRIDAY, prefs.daysOff)
             assertEquals(text, PreferenceStrength.REQUIRED, prefs.daysOffStrength)
         }
+        assertDaysOff("I work Tuesdays and Thursdays, not Mondays", DaySet.TUESDAY, DaySet.THURSDAY)
         // An explicit no-classes request after a work statement still takes the day off.
         val noClasses = parse("I work Fridays, no classes on Mondays")
         assertEquals(DaySet.FRIDAY.union(DaySet.MONDAY), noClasses.daysOff)
@@ -236,6 +242,9 @@ class PreferencesSentenceTests {
         val work = parse("I work Fridays 1-3")
         assertTrue(work.daysOff.isEmpty)
         assertEquals(listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60), work.blockedTimes.single().facts())
+        val denied = parse("I work Fridays 1-3, but not Mondays")
+        assertTrue(denied.daysOff.isEmpty)
+        assertEquals(work.blockedTimes.single().facts(), denied.blockedTimes.single().facts())
         val wish = parse("I work Fridays 1-3, I'd like Mondays off")
         assertEquals(DaySet.MONDAY, wish.daysOff)
         assertEquals(PreferenceStrength.PREFERRED, wish.daysOffStrength)
