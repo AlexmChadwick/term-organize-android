@@ -33,7 +33,7 @@ jobs:
         run: python3 tools/verify-seat-parity.py
 
       - name: Resolve unit test dependencies, lint, and build the debug APK
-        run: ./gradlew --no-daemon :app:prepareDebugUnitTests :app:prepareReleaseUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:compileReleaseAndroidTestKotlin --stacktrace
+        run: ./gradlew --no-daemon :app:prepareDebugUnitTests :app:prepareReleaseUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
 
       - name: Verify fixed release Banner composition
         run: |
@@ -113,4 +113,4 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
-          flock /workspace/.native-build.lock ./gradlew --no-daemon :app:connectedReleaseAndroidTest --stacktrace
+          flock /workspace/.native-build.lock ./gradlew --no-daemon -PreleaseSmoke=true :app:connectedReleaseAndroidTest --stacktrace

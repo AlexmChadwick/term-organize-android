@@ -10,7 +10,11 @@ fun signingValue(name: String): String? =
     System.getenv(name)?.takeIf { it.isNotBlank() }
         ?: findProperty(name)?.toString()?.takeIf { it.isNotBlank() }
 
+val releaseSmoke = providers.gradleProperty("releaseSmoke").orNull == "true"
+
 android {
+    // AGP registers instrumentation tasks for only one build type per invocation.
+    testBuildType = if (releaseSmoke) "release" else "debug"
     namespace = "app.termorganize"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
@@ -80,12 +84,19 @@ android {
     }
 
     sourceSets {
+        // The existing suites need the debug Banner override. Keep those sources
+        // and their fixtures out of both release test compilations.
         getByName("test") {
             assets.srcDir("src/main/assets")
-            java.srcDir("src/testSupport/java")
+            java.setSrcDirs(emptyList<String>())
         }
+        maybeCreate("testDebug").java.srcDirs("src/test/java", "src/testSupport/java")
         getByName("androidTest") {
-            java.srcDir("src/testSupport/java")
+            if (!releaseSmoke) {
+                java.srcDir("src/testSupport/java")
+            } else {
+                java.setSrcDirs(emptyList<String>())
+            }
         }
     }
 
@@ -106,32 +117,16 @@ tasks.withType<Test>().configureEach {
     providers.systemProperty("termorganize.screenshot.dir").orNull?.let {
         systemProperty("termorganize.screenshot.dir", it)
     }
-    if (name == "testReleaseUnitTest") {
-        // The release variant deliberately ships no debug Banner override and no
-        // ui-test-manifest activity, so the shared debug-oriented tests cannot run
-        // against it. Only the release smoke suite executes on the release variant;
-        // every other test stays on the debug variant.
-        filter {
-            includeTestsMatching("app.termorganize.smoke.*")
+}
+
+for (variant in listOf("Debug", "Release")) {
+    tasks.register("prepare${variant}UnitTests") {
+        val tests = provider { tasks.named<Test>("test${variant}UnitTest").get() }
+        dependsOn(tests.map { it.taskDependencies.getDependencies(it) })
+        doLast {
+            // Resolve test runtime artifacts before CI enters the network namespace.
+            tests.get().inputs.files.files
         }
-    }
-}
-
-tasks.register("prepareDebugUnitTests") {
-    val debugUnitTests = provider { tasks.named<Test>("testDebugUnitTest").get() }
-    dependsOn(debugUnitTests.map { it.taskDependencies.getDependencies(it) })
-    doLast {
-        // Resolve test runtime artifacts before CI enters the network namespace.
-        debugUnitTests.get().inputs.files.files
-    }
-}
-
-tasks.register("prepareReleaseUnitTests") {
-    val releaseUnitTests = provider { tasks.named<Test>("testReleaseUnitTest").get() }
-    dependsOn(releaseUnitTests.map { it.taskDependencies.getDependencies(it) })
-    doLast {
-        // Resolve test runtime artifacts before CI enters the network namespace.
-        releaseUnitTests.get().inputs.files.files
     }
 }
 
