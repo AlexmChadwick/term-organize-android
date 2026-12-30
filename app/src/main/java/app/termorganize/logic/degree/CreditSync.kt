@@ -20,21 +20,25 @@ internal fun SchedulePlan.creditSection(row: PlanCourse, index: CatalogIndex?): 
 
 /**
  * Chosen credits move with the matching row. A catalog refresh clamps a saved value into the
- * new range and does not put the default back.
+ * new range and does not put the default back. A saved zero is an attempt that earned nothing,
+ * so it stays zero and never lines up with a credited row for the same course.
  */
 object CreditSync {
     fun setDegreeCredits(data: UserData, planId: String, courseId: String, credits: Double): UserData {
         val degree = data.degreePlans.firstOrNull { it.id == planId } ?: return data
-        var touched: DegreePlanTerm? = null
+        var touched: Pair<DegreePlanTerm, DegreePlanCourse>? = null
         val updated = degree.copy(
             completed = degree.completed.map { if (it.id == courseId) it.withChosen(credits) else it },
             terms = degree.terms.map { term ->
-                if (term.courses.none { it.id == courseId }) term
-                else term.copy(courses = term.courses.map { if (it.id == courseId) it.withChosen(credits) else it })
-                    .also { touched = it }
+                val index = term.courses.indexOfFirst { it.id == courseId }
+                if (index < 0) return@map term
+                val courses = term.courses.toMutableList()
+                courses[index] = courses[index].withChosen(credits)
+                touched = term to courses[index]
+                term.copy(courses = courses)
             },
         )
-        val plans = touched?.let { pushDegreeRow(data.plans, it, courseId) } ?: data.plans
+        val plans = touched?.let { (before, row) -> pushDegreeRow(data.plans, before, row) } ?: data.plans
         return data.copy(
             degreePlans = data.degreePlans.map { if (it.id == planId) updated else it },
             plans = plans,
@@ -49,7 +53,7 @@ object CreditSync {
         val updated = schedule.copy(courses = courses)
         return data.copy(
             plans = data.plans.map { if (it.id == planId) updated else it },
-            degreePlans = data.degreePlans.map { applyScheduleRow(it, updated, index) },
+            degreePlans = data.degreePlans.map { applyScheduleRow(it, schedule, index, courses[index]) },
         )
     }
 
@@ -106,10 +110,9 @@ object CreditSync {
         return data.copy(plans = plans, degreePlans = degrees)
     }
 
-    private fun pushDegreeRow(plans: List<SchedulePlan>, term: DegreePlanTerm, courseId: String): List<SchedulePlan> {
+    private fun pushDegreeRow(plans: List<SchedulePlan>, term: DegreePlanTerm, source: DegreePlanCourse): List<SchedulePlan> {
         val code = term.degreePlanBannerCode
-        val degreeIndex = term.courses.indexOfFirst { it.id == courseId }
-        val source = term.courses[degreeIndex]
+        val degreeIndex = term.courses.indexOfFirst { it.id == source.id }
         return plans.map { plan ->
             if (plan.termCode != code) return@map plan
             val index = aligned(plan.courses, term.courses).firstOrNull { it.second == degreeIndex }?.first
@@ -124,13 +127,14 @@ object CreditSync {
         }
     }
 
-    private fun applyScheduleRow(degree: DegreePlan, schedule: SchedulePlan, scheduleIndex: Int): DegreePlan {
+    private fun applyScheduleRow(
+        degree: DegreePlan, schedule: SchedulePlan, scheduleIndex: Int, source: PlanCourse,
+    ): DegreePlan {
         val termIndex = degree.terms.indexOfFirst { it.degreePlanBannerCode == schedule.termCode }
         if (termIndex < 0) return degree
         val term = degree.terms[termIndex]
         val index = aligned(schedule.courses, term.courses).firstOrNull { it.first == scheduleIndex }?.second
             ?: return degree
-        val source = schedule.courses[scheduleIndex]
         val chosen = source.credits ?: return degree
         val courses = term.courses.toMutableList()
         val row = courses[index]
@@ -143,13 +147,15 @@ object CreditSync {
         return degree.copy(terms = terms)
     }
 
+    /** Pairs rows as they stood before an edit, so changing a row to or from zero still reaches its partner. */
     private fun aligned(schedule: List<PlanCourse>, degree: List<DegreePlanCourse>): List<Pair<Int, Int>> {
         val used = HashSet<Int>()
         val pairs = mutableListOf<Pair<Int, Int>>()
         for ((degreeIndex, row) in degree.withIndex()) {
             val key = row.key ?: continue
             val scheduleIndex = schedule.indices.firstOrNull { index ->
-                index !in used && schedule[index].key == key && schedule[index].manualCRN == row.manualCRN
+                index !in used && schedule[index].key == key && schedule[index].manualCRN == row.manualCRN &&
+                    (schedule[index].credits == 0.0) == (row.credits == 0.0)
             } ?: continue
             used += scheduleIndex
             pairs += scheduleIndex to degreeIndex
@@ -160,26 +166,26 @@ object CreditSync {
     private fun DegreePlanCourse.withChosen(credits: Double): DegreePlanCourse {
         val low = creditLow
         val high = creditHigh
-        val chosen = if (low != null && high != null && isVariableCredit) VariableCredits.clamp(credits, low, high) else credits
+        val chosen = if (low != null && high != null && isVariableCredit) VariableCredits.keepingZero(credits, low, high) else credits
         return if (chosen == this.credits) this else copy(credits = chosen)
     }
 
     private fun PlanCourse.withChosen(credits: Double): PlanCourse {
         val low = creditLow
         val high = creditHigh
-        val chosen = if (low != null && high != null && isVariableCredit) VariableCredits.clamp(credits, low, high) else credits
+        val chosen = if (low != null && high != null && isVariableCredit) VariableCredits.keepingZero(credits, low, high) else credits
         return if (chosen == this.credits) this else copy(credits = chosen)
     }
 
     private fun clampSchedule(row: PlanCourse, course: Course?): PlanCourse {
         if (course == null || !course.isVariableCredit) {
             if (course != null && row.isVariableCredit) {
-                return row.copy(credits = course.minCredits, creditLow = null, creditHigh = null)
+                return row.copy(credits = if (row.credits == 0.0) 0.0 else course.minCredits, creditLow = null, creditHigh = null)
             }
             return row
         }
         val (low, high) = VariableCredits.ordered(course.minCredits, course.maxCredits)
-        val chosen = row.credits?.let { VariableCredits.clamp(it, low, high) }
+        val chosen = row.credits?.let { VariableCredits.keepingZero(it, low, high) }
             ?: VariableCredits.defaultChosen(course.creditHours, low, high)
         val next = row.copy(credits = chosen, creditLow = low, creditHigh = high)
         return if (next == row) row else next
@@ -188,12 +194,12 @@ object CreditSync {
     private fun clampDegree(row: DegreePlanCourse, course: Course?): DegreePlanCourse {
         if (course == null || !course.isVariableCredit) {
             if (course != null && row.isVariableCredit) {
-                return row.copy(credits = course.minCredits, creditLow = null, creditHigh = null)
+                return row.copy(credits = if (row.credits == 0.0) 0.0 else course.minCredits, creditLow = null, creditHigh = null)
             }
             return row
         }
         val (low, high) = VariableCredits.ordered(course.minCredits, course.maxCredits)
-        val chosen = VariableCredits.clamp(row.credits, low, high)
+        val chosen = VariableCredits.keepingZero(row.credits, low, high)
         val next = row.copy(credits = chosen, creditLow = low, creditHigh = high)
         return if (next == row) row else next
     }

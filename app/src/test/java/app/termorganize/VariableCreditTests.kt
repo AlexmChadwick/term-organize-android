@@ -102,6 +102,8 @@ class VariableCreditTests {
         assertEquals(1.25, VariableCredits.clamp(1.0, 1.25, 1.75), 0.0)
         assertEquals(1.75, VariableCredits.clamp(3.0, 1.75, 1.25), 0.0)
 
+        assertEquals("0, or 1 to 8 whole hours", VariableCredits.choices(8.0, 1.0))
+        assertEquals("0, or 1.25 or 1.75 hours", VariableCredits.choices(1.75, 1.25))
         val section = CourseSection("11111", "CS", "8982", creditHourLow = 8.0, creditHourHigh = 1.0)
         assertEquals(VariableCredits.Seed(5.0, 1.0, 8.0), VariableCredits.sectionChoice(section, 5.0))
         assertEquals(VariableCredits.Seed(4.0, 1.0, 8.0), VariableCredits.seed(readingsCourse(8.0, 1.0, 4.0), 0.0))
@@ -150,6 +152,29 @@ class VariableCreditTests {
         assertEquals(listOf("11111", null), copies.map { it.crn })
         assertEquals(listOf(5.0, 7.0), copies.map { it.credits })
         assertEquals(listOf(5.0, 8.0), copies.map { it.creditHigh })
+    }
+
+    @Test fun zeroHoursSurvivePinnedSectionDefaultsAndRefresh() {
+        val catalog = TermCatalog(
+            term = Term("202710", "Fall 2026"),
+            courses = listOf(readingsCourse(1.0, 8.0, 4.0)),
+            sections = listOf(
+                CourseSection("11111", "CS", "8982", creditHourLow = 5.0, creditHourHigh = 2.0),
+                CourseSection("22222", "CS", "8982", creditHours = 3.0),
+            ),
+        )
+        val index = CatalogIndex.build(catalog)
+        val schedule = schedule(
+            PlanCourse(readings, crn = "11111", credits = 0.0),
+            PlanCourse(readings, crn = "22222", credits = 0.0),
+        ).copy(isPrimary = true)
+        val draft = DegreePlanAutofill.newDegreePlanDraft("Draft", null, listOf(schedule), { index }, Instant.EPOCH)
+        assertEquals(0.0, ResolvedPlan(schedule, index).credits.first, 0.0)
+        val rows = draft.terms.single().courses
+        assertEquals(listOf(0.0, 0.0), rows.map { it.credits })
+        assertEquals(listOf(2.0, null), rows.map { it.creditLow })
+        val saved = UserData(degreePlans = listOf(draft))
+        assertTrue(CreditSync.clampSaved(saved, catalog) === saved)
     }
 
     @Test fun refreshingADraftUsesEachPinnedSectionAndKeepsUnpinnedHours() {

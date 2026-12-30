@@ -36,6 +36,34 @@ object VariableCredits {
         return value.roundToInt().coerceIn(least, most).toDouble()
     }
 
+    /** An explicit zero records an attempt that earned nothing, so it is never raised to the minimum. */
+    fun keepingZero(value: Double, low: Double, high: Double): Double =
+        if (value == 0.0) 0.0 else clamp(value, low, high)
+
+    /** One credit fewer. Below the minimum the only step is to zero, when [allowsZero] is set. */
+    fun stepDown(chosen: Double, low: Double, high: Double, allowsZero: Boolean = false): Double {
+        val next = clamp(chosen - 1.0, low, high)
+        return if (next < chosen) next else if (allowsZero) 0.0 else chosen
+    }
+
+    /** One credit more. Zero steps to the minimum. */
+    fun stepUp(chosen: Double, low: Double, high: Double): Double =
+        maxOf(chosen, clamp(chosen + 1.0, low, high))
+
+    /** The choices in words, such as "0, or 1 to 4 whole hours". */
+    fun choices(low: Double, high: Double): String {
+        val (lower, upper) = ordered(low, high)
+        val least = clamp(lower, lower, upper)
+        val most = clamp(upper, lower, upper)
+        val range = when {
+            most > least && least % 1.0 != 0.0 -> "$least or $most hours"
+            most > least -> "${CreditFormatter.number(least)} to ${CreditFormatter.number(most)} whole hours"
+            least == 1.0 -> "1 hour"
+            else -> "${CreditFormatter.number(least)} hours"
+        }
+        return if (least > 0) "0, or $range" else range
+    }
+
     fun label(chosen: Double, low: Double, high: Double): String {
         val (lower, upper) = ordered(low, high)
         return "Credits: ${CreditFormatter.number(chosen)} (${CreditFormatter.number(lower)} to ${CreditFormatter.number(upper)})"
@@ -43,6 +71,7 @@ object VariableCredits {
 
     /** Credits a schedule row contributes. A variable row uses its own choice. */
     fun accounted(credits: Double?, creditLow: Double?, creditHigh: Double?, course: Course): Double {
+        if (credits == 0.0) return 0.0
         val low = creditLow ?: course.minCredits
         val high = creditHigh ?: course.maxCredits
         if (!isVariable(low, high)) return course.minCredits
@@ -59,8 +88,8 @@ object VariableCredits {
         }
         val listedLow = section.creditHourLow ?: section.creditHours ?: 0.0
         val (low, high) = ordered(listedLow, section.creditHourHigh ?: listedLow)
-        if (!isVariable(low, high)) return Seed(low, null, null)
-        val chosen = stored?.let { clamp(it, low, high) } ?: defaultChosen(section.creditHours, low, high)
+        if (!isVariable(low, high)) return Seed(if (stored == 0.0) 0.0 else low, null, null)
+        val chosen = stored?.let { keepingZero(it, low, high) } ?: defaultChosen(section.creditHours, low, high)
         return Seed(chosen, low, high)
     }
 
@@ -69,5 +98,12 @@ object VariableCredits {
         if (course == null || !course.isVariableCredit) return Seed(entered, null, null)
         val (low, high) = ordered(course.minCredits, course.maxCredits)
         return Seed(defaultChosen(course.creditHours, low, high), low, high)
+    }
+
+    /** Hours the user chose. Zero stays zero and other values are kept inside the course's range. */
+    fun seedChosen(course: Course?, chosen: Double): Seed {
+        if (course == null || !course.isVariableCredit) return Seed(chosen, null, null)
+        val (low, high) = ordered(course.minCredits, course.maxCredits)
+        return Seed(keepingZero(chosen, low, high), low, high)
     }
 }

@@ -346,7 +346,7 @@ class AppModel internal constructor(
         val snapshot = _courseInfo.value
         val lookup = snapshot.lookup()
         val term = if (completed) -1 else termIndex
-        return DegreePlanAnalysis.prerequisiteStatus(key, term, plan, catalog, lookup, snapshot.equivalences)
+        return DegreePlanAnalysis.prerequisiteStatus(key, term, plan, catalog, lookup, snapshot.equivalences, snapshot::offeredForZero)
     }
 
     fun offeringLine(key: CourseKey?, season: PlanSeason?): String? {
@@ -363,12 +363,16 @@ class AppModel internal constructor(
         if (blocking.isEmpty()) return emptyList()
         return DegreePlanReordering.suggestions(
             plan, term.id, blocking, history, ::prerequisitesOf, plan.declaredEquivalences,
+            offeredForZero = ::offeredForZero,
         )
     }
 
     fun applyMove(planId: String, suggestion: DegreePlanReordering.Suggestion) {
         updateDegree(planId) { DegreePlanReordering.apply(suggestion, it) }
     }
+
+    private fun offeredForZero(key: CourseKey): Boolean =
+        _courseInfo.value.offeredForZero(key, _index.value)
 
     private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup {
         val course = _index.value?.course(key)
@@ -523,6 +527,7 @@ class AppModel internal constructor(
         if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
         val suggestions = DegreePlanReordering.suggestions(
             degree, origin.id, blocking, _offering.value, ::prerequisitesOf, degree.declaredEquivalences,
+            offeredForZero = ::offeredForZero,
         )
         return suggestions.map { ScheduleReorderSuggestions.option(it, origin) }
     }
@@ -637,7 +642,9 @@ class AppModel internal constructor(
             }
             update { data ->
                 val source = data.degreePlans.firstOrNull { it.isPrimary } ?: data.degreePlans.firstOrNull()
-                val plan = DegreePlanAutofill.newDegreePlanDraft("Degree Plan", source, data.plans, indexes::get)
+                val plan = DegreePlanAutofill.newDegreePlanDraft(
+                    "Degree Plan", source, data.plans, indexes::get, offeredForZero = ::offeredForZero,
+                )
                 data.copy(degreePlans = data.degreePlans + plan.copy(isPrimary = data.degreePlans.isEmpty()))
             }
         }
@@ -1093,4 +1100,9 @@ data class CourseInfoSnapshot(
         val info = infos[key]
         if (info == null) RequisiteAnswer.Unknown else RequisiteAnswer.Known(info.prerequisites)
     }
+
+    fun offeredForZero(key: CourseKey): Boolean = infos[key]?.isOfferedForZeroCredit == true
+
+    fun offeredForZero(key: CourseKey, catalog: CatalogIndex?): Boolean =
+        catalog?.course(key)?.isOfferedForZeroCredit == true || offeredForZero(key)
 }

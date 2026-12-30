@@ -7,6 +7,7 @@ import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseEquivalences
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.VariableCredits
@@ -266,9 +267,14 @@ object DegreePlanAnalysis {
         val isMissing get() = this is Missing
     }
 
-    fun coursesBefore(termIndex: Int, plan: DegreePlan): Set<CourseKey> {
-        val keys = plan.completedKeys.toMutableSet()
-        for (term in plan.terms.take(maxOf(0, termIndex))) keys += term.courses.mapNotNull { it.key }
+    /** Course numbers that can satisfy a prerequisite. Attempts that earned nothing are left out. */
+    fun coursesBefore(
+        termIndex: Int,
+        plan: DegreePlan,
+        offeredForZero: (CourseKey) -> Boolean = { false },
+    ): Set<CourseKey> {
+        val keys = plan.satisfyingCompletedKeys(offeredForZero).toMutableSet()
+        for (term in plan.terms.take(maxOf(0, termIndex))) keys += DegreePlan.satisfyingKeys(term.courses, offeredForZero)
         return keys
     }
 
@@ -331,7 +337,8 @@ object DegreePlanAnalysis {
     /**
      * Prerequisites of a planned course. A listed course with details uses the catalog.
      * Otherwise [lookup] answers [RequisiteAnswer.Known] (including a null requisite) or
-     * [RequisiteAnswer.Unknown]. Declared equivalences always count.
+     * [RequisiteAnswer.Unknown]. Declared equivalences always count. [offeredForZero] adds courses
+     * known to carry no credit beyond the ones [catalog] lists.
      */
     fun prerequisiteStatus(
         key: CourseKey,
@@ -340,8 +347,11 @@ object DegreePlanAnalysis {
         catalog: app.termorganize.logic.search.CatalogIndex?,
         lookup: ((CourseKey) -> RequisiteAnswer)? = null,
         equivalences: CourseEquivalences = CourseEquivalences.none,
+        offeredForZero: (CourseKey) -> Boolean = { false },
     ): PrerequisiteStatus {
-        val taken = coursesBefore(termIndex, plan)
+        val taken = coursesBefore(termIndex, plan) {
+            catalog?.course(it)?.isOfferedForZeroCredit == true || offeredForZero(it)
+        }
         val counting = equivalences.merging(plan.declaredEquivalences)
         val listed = catalog?.course(key)
         if (listed != null && listed.detailsLoaded) return status(listed.prereqs, taken, counting)
@@ -365,10 +375,35 @@ object DegreePlanAnalysis {
         return covering
     }
 
-    fun duplicateHeader(count: Int): String {
-        val noun = if (count == 1) "1 course appears" else "$count courses appear"
-        return "$noun more than once in this plan. Each copy still counts."
+    fun duplicateHeader(count: Int, hasUncredited: Boolean = false): String {
+        return repeatNotice(count, if (hasUncredited) "Copies with credit count. Attempts with no credit do not." else "Each copy still counts.")
     }
+
+    private fun repeatNotice(count: Int, counting: String): String {
+        val noun = if (count == 1) "1 course appears" else "$count courses appear"
+        return "$noun more than once in this plan. $counting"
+    }
+
+    /**
+     * The plan's duplicate warning, or null when nothing repeats. Courses [offeredForZero] credit
+     * are finished work, so they are not described as attempts.
+     */
+    fun duplicateHeader(plan: DegreePlan, offeredForZero: (CourseKey) -> Boolean = { false }): String? {
+        val rows = warnedRows(plan)
+        val count = rows.mapNotNull { it.key }.distinct().size
+        if (count == 0) return null
+        val attempts = rows.any { it.isUncreditedAttempt(offeredForZero) }
+        if (attempts || rows.none(::carriesNoCredit)) return duplicateHeader(count, attempts)
+        val counting = when {
+            !rows.all(::carriesNoCredit) -> "Each copy with credit still counts."
+            count == 1 -> "This course carries no credit."
+            else -> "These courses carry no credit."
+        }
+        return repeatNotice(count, counting)
+    }
+
+    /** Co-ops are left out because they are recognized without credit. */
+    private fun carriesNoCredit(course: DegreePlanCourse): Boolean = course.credits <= 0 && !course.isCoop
 
     fun addingAgain(termName: String): String =
         "Already in $termName. Adding it again keeps both copies."
@@ -400,30 +435,44 @@ object DegreePlanAnalysis {
     /**
      * Non-blocking warning for one duplicated row, or null when the row is not
      * duplicated. Covers completed-vs-completed, completed-vs-planned, and planned-vs-planned.
+     * A row for a course [offeredForZero] credit is not called an attempt.
      */
-    fun duplicateRowNote(plan: DegreePlan, course: DegreePlanCourse, termName: String? = null): String? {
+    fun duplicateRowNote(
+        plan: DegreePlan,
+        course: DegreePlanCourse,
+        termName: String? = null,
+        offeredForZero: (CourseKey) -> Boolean = { false },
+    ): String? {
         val key = course.key ?: return null
         if (course.id !in duplicatedRowIds(plan)) return null
-        fun holds(courses: List<DegreePlanCourse>): Boolean =
-            courses.any { item ->
-                item.id != course.id && item.key == key && !DegreeCourseRepeats.countsSeparately(item, course)
-            }
+        fun repeats(item: DegreePlanCourse): Boolean =
+            item.id != course.id && item.key == key && !DegreeCourseRepeats.countsSeparately(item, course)
+        fun holds(courses: List<DegreePlanCourse>): Boolean = courses.any(::repeats)
+        val others = planRows(plan).filter(::repeats)
+        val counting = when {
+            course.isUncreditedAttempt(offeredForZero) -> "This attempt has no credit and does not count."
+            carriesNoCredit(course) -> if (others.all(::carriesNoCredit)) "This course carries no credit." else "This copy carries no credit."
+            others.none(::carriesNoCredit) -> "Each copy still counts."
+            others.all { it.isUncreditedAttempt(offeredForZero) } -> "Only this copy has credit and counts."
+            others.all(::carriesNoCredit) -> "Only this copy has credit."
+            else -> "Each copy with credit still counts."
+        }
         if (plan.completed.any { it.id == course.id }) {
             val planned = plan.terms.filter { holds(it.courses) }
             return if (planned.isNotEmpty()) {
-                "Also planned in ${planned.joinToString(", ") { it.shortName }}. Each copy still counts."
+                "Also planned in ${planned.joinToString(", ") { it.shortName }}. $counting"
             } else {
-                "Listed more than once in completed courses. Each copy still counts."
+                "Listed more than once in completed courses. $counting"
             }
         }
-        if (holds(plan.completed)) return "Already in your completed courses. Each copy still counts."
+        if (holds(plan.completed)) return "Already in your completed courses. $counting"
         val ownTerm = plan.terms.firstOrNull { term -> term.courses.any { it.id == course.id } }
         if (ownTerm != null && holds(ownTerm.courses)) {
-            return "Listed more than once in ${termName ?: ownTerm.shortName}. Each copy still counts."
+            return "Listed more than once in ${termName ?: ownTerm.shortName}. $counting"
         }
-        val others = plan.terms.filter { it.id != ownTerm?.id && holds(it.courses) }
-        if (others.isNotEmpty()) {
-            return "Also planned in ${others.joinToString(", ") { it.shortName }}. Each copy still counts."
+        val otherTerms = plan.terms.filter { it.id != ownTerm?.id && holds(it.courses) }
+        if (otherTerms.isNotEmpty()) {
+            return "Also planned in ${otherTerms.joinToString(", ") { it.shortName }}. $counting"
         }
         return null
     }
@@ -438,8 +487,36 @@ object DegreePlanAnalysis {
     }
 
     /**
+     * Hours for the add form. Null [text] means the field was never edited, so it starts at the
+     * course's own hours, or 4 for a course the catalog does not list. Blank also uses the course's
+     * hours. Zero is a real answer. Returns null when the text is not a usable number of hours, or
+     * is a value a variable-credit course does not offer, so the form never saves a different one.
+     */
+    fun draftCredits(text: String?, listed: Course?): Double? {
+        val usual = listed?.let { VariableCredits.seed(it, it.minCredits).credits }
+        if (text == null) return usual ?: 4.0
+        if (text.isBlank()) return usual
+        val hours = text.trim().toDoubleOrNull() ?: return null
+        if (!hours.isFinite() || hours < 0) return null
+        if (hours == 0.0) return 0.0
+        return hours.takeIf { VariableCredits.seedChosen(listed, it).credits == it }
+    }
+
+    /** Text under the Hours field: the choices for a variable-credit course, what blank saves, or how to fix the entry. */
+    fun draftCreditsHint(listed: Course?, unusable: Boolean = false): String? {
+        val accepted = when {
+            listed != null && listed.isVariableCredit -> "${VariableCredits.choices(listed.minCredits, listed.maxCredits)}."
+            unusable -> "Enter hours as a number, zero or more."
+            else -> null
+        }
+        val blank = listed?.let { "Blank uses ${CreditFormatter.number(VariableCredits.seed(it, it.minCredits).credits)}." }
+        return listOfNotNull(accepted, blank).joinToString(" ").ifEmpty { null }
+    }
+
+    /**
      * Builds a degree-plan row from form inputs, keeping the catalog title when [title] is blank
      * so the "topic" duplicate exemption still applies to special-topics courses.
+     * [enteredCredits] of zero is kept even when the course has a higher minimum.
      */
     fun courseFromDraft(
         code: String,
@@ -448,7 +525,7 @@ object DegreePlanAnalysis {
         listed: Course? = null,
     ): DegreePlanCourse {
         val parsedKey = CourseKey.parse(code)
-        val seeded = VariableCredits.seed(listed, enteredCredits)
+        val seeded = VariableCredits.seedChosen(listed, enteredCredits)
         val fallbackLabel = parsedKey?.description ?: code.trim()
         val resolvedTitle = title.trim().ifBlank { listed?.title?.takeIf { it.isNotBlank() } ?: fallbackLabel }
         return DegreePlanCourse.of(
@@ -688,9 +765,11 @@ object DegreePlanAutofill {
     private fun draftCredits(row: PlanCourse, course: Course?, section: CourseSection?): VariableCredits.Seed {
         VariableCredits.sectionChoice(section, row.credits)?.let { return it }
         if (course == null) return VariableCredits.Seed(row.credits ?: 4.0, row.creditLow, row.creditHigh)
-        val seed = VariableCredits.seed(course, course.minCredits)
-        if (row.credits == null || !course.isVariableCredit) return seed
-        return seed.copy(credits = VariableCredits.clamp(row.credits, course.minCredits, course.maxCredits))
+        val chosen = row.credits
+        if (chosen != null && (chosen == 0.0 || course.isVariableCredit)) {
+            return VariableCredits.seedChosen(course, chosen)
+        }
+        return VariableCredits.seed(course, course.minCredits)
     }
 
     /** Primary schedules a new draft reads, for terms that have not ended, earliest first. */
@@ -709,9 +788,11 @@ object DegreePlanAutofill {
         schedulePlans: List<SchedulePlan>,
         catalogIndex: (String) -> CatalogIndex?,
         now: Instant = Instant.now(),
+        offeredForZero: (CourseKey) -> Boolean = { false },
     ): DegreePlan {
         var draft = DegreePlan(name = name)
         if (source != null) {
+            val copied = DegreePlanEditing.withFreshIds(source)
             draft = draft.copy(
                 program = source.program,
                 studentName = source.studentName,
@@ -720,12 +801,10 @@ object DegreePlanAutofill {
                 catalogProgramPath = source.catalogProgramPath,
                 catalogProgramTitle = source.catalogProgramTitle,
                 concentrationID = source.concentrationID,
-                substitutions = source.substitutions.map { it.copy(id = UUID.randomUUID().toString()) },
+                substitutions = copied.substitutions.map { it.copy(id = UUID.randomUUID().toString()) },
                 courseEquivalences = source.courseEquivalences.map { it.copy(id = UUID.randomUUID().toString()) },
-                completed = source.completed.map { it.copy(id = UUID.randomUUID().toString()) },
-                terms = source.terms.map { term ->
-                    term.copy(id = UUID.randomUUID().toString(), courses = term.courses.map { it.copy(id = UUID.randomUUID().toString()) })
-                },
+                completed = copied.completed,
+                terms = copied.terms,
             )
         }
         val completed = draft.completed.toMutableList()
@@ -736,6 +815,8 @@ object DegreePlanAutofill {
             val term = Term(plan.termCode, "")
             val season = PlanSeason.fromTerm(term.season)
             val index = catalogIndex(plan.termCode)
+            fun isPastAttempt(course: DegreePlanCourse) =
+                course.isUncreditedAttempt { index?.course(it)?.isOfferedForZeroCredit == true || offeredForZero(it) }
             val terms = draft.terms.toMutableList()
             val existing = terms.indexOfFirst { it.season == season && it.year == term.calendarYear }
             val position = if (existing >= 0) existing else {
@@ -750,8 +831,13 @@ object DegreePlanAutofill {
                 val credits = draftCredits(row, course, section)
                 fun matches(course: DegreePlanCourse) =
                     course.id in unclaimed && course.key == row.key && course.manualCRN == crn
-                val target = if (added.any(::matches)) added else completed
-                val match = target.indexOfFirst(::matches)
+                // Prefer an existing attempt for an explicit zero. A retake must not replace it.
+                val attempt = if (row.credits == 0.0) added.indexOfFirst { matches(it) && isPastAttempt(it) } else -1
+                val planned = if (attempt >= 0) attempt else added.indexOfFirst { matches(it) && !isPastAttempt(it) }
+                val target = if (planned >= 0) added else completed
+                val match = if (planned >= 0) planned else completed.indexOfFirst {
+                    matches(it) && !isPastAttempt(it) && (row.credits != 0.0 || it.credits == 0.0)
+                }
                 if (match >= 0) {
                     val existing = target[match]
                     unclaimed.remove(existing.id)

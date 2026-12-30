@@ -200,8 +200,21 @@ data class DegreePlanCourse(
 ) {
     val manualCRN: String? get() = crn?.trim()?.takeIf { it.isNotEmpty() }
     val isVariableCredit: Boolean get() = app.termorganize.core.model.VariableCredits.isVariable(creditLow, creditHigh)
+    val isCoop: Boolean get() = isCoop(key, title)
+
+    /**
+     * A row with no credit, such as a withdrawal, that stays in the plan as history only.
+     * Co-ops and courses the catalog offers for zero credit are finished work, not attempts.
+     */
+    fun isUncreditedAttempt(offeredForZero: (CourseKey) -> Boolean = { false }): Boolean =
+        credits <= 0 && !isCoop && (creditLow == null || creditLow > 0) && !(key != null && offeredForZero(key))
 
     companion object {
+        private val coopTitle = Regex("""(?i)co-?op\s+(?:work\s+)?experience|cooperative\s+education""")
+
+        fun isCoop(key: CourseKey?, title: String): Boolean =
+            key?.subject == "COOP" || coopTitle.containsMatchIn(title)
+
         fun of(
             key: CourseKey?,
             title: String,
@@ -352,7 +365,13 @@ data class DegreePlan(
      * Schedule plans keep the separate pinned-CRN rule in [SchedulePlan.admitsCourse].
      */
     fun admits(@Suppress("UNUSED_PARAMETER") course: DegreePlanCourse): Boolean = true
+    /** Every completed course number, including attempts that earned nothing. */
     val completedKeys: Set<CourseKey> get() = completed.mapNotNull { it.key }.toSet()
+
+    /** Completed course numbers that can satisfy a prerequisite. */
+    fun satisfyingCompletedKeys(offeredForZero: (CourseKey) -> Boolean = { false }): Set<CourseKey> =
+        satisfyingKeys(completed, offeredForZero)
+
     fun sorted(): DegreePlan = copy(terms = terms.sortedBy { it.sortKey })
     fun termMatching(term: Term): DegreePlanTerm? = terms.firstOrNull { it.matches(term) }
     val declaredEquivalences: app.termorganize.core.model.CourseEquivalences
@@ -396,6 +415,13 @@ data class DegreePlan(
         if (terms.isEmpty()) return "No semesters planned yet"
         if (degreePlanUpcomingTerms(now).isEmpty()) return "No upcoming semesters"
         return "No courses planned yet"
+    }
+
+    companion object {
+        fun satisfyingKeys(
+            courses: List<DegreePlanCourse>,
+            offeredForZero: (CourseKey) -> Boolean = { false },
+        ): Set<CourseKey> = courses.filter { !it.isUncreditedAttempt(offeredForZero) }.mapNotNull { it.key }.toSet()
     }
 }
 
@@ -549,18 +575,23 @@ class UserDataStore(var data: UserData = UserData()) {
         }
     }
 
-    fun courseDegreePlanStanding(key: CourseKey): CourseDegreePlanStanding? {
+    fun courseDegreePlanStanding(
+        key: CourseKey,
+        offeredForZero: (CourseKey) -> Boolean = { false },
+    ): CourseDegreePlanStanding? {
         val plan = primaryDegreePlan ?: return null
         val equivalences = plan.declaredEquivalences
-        val taken = plan.completedKeys
+        val taken = plan.satisfyingCompletedKeys(offeredForZero)
+        fun plans(term: DegreePlanTerm, wanted: CourseKey) =
+            term.courses.any { it.key == wanted && !it.isUncreditedAttempt(offeredForZero) }
         val counted = equivalences.satisfier(key, taken)
         if (counted != null) {
             return CourseDegreePlanStanding(plan.id, CourseDegreePlanStanding.Kind.Completed(if (counted == key) null else counted))
         }
-        val direct = plan.terms.firstOrNull { term -> term.courses.any { it.key == key } }
+        val direct = plan.terms.firstOrNull { plans(it, key) }
         if (direct != null) return CourseDegreePlanStanding(plan.id, CourseDegreePlanStanding.Kind.Planned(direct.shortName, null))
         for (other in equivalences.equivalents(key).sorted()) {
-            val term = plan.terms.firstOrNull { semester -> semester.courses.any { it.key == other } } ?: continue
+            val term = plan.terms.firstOrNull { plans(it, other) } ?: continue
             return CourseDegreePlanStanding(plan.id, CourseDegreePlanStanding.Kind.Planned(term.shortName, other))
         }
         return null
