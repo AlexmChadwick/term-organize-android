@@ -55,10 +55,12 @@ class ScheduleRootTest {
         rule.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
 
     private fun openSchedule() {
-        rule.waitUntil(timeoutMillis = 90_000) { hasNode(hasText("Search the catalog")) && !hasNode(hasText("\u2014")) }
-        model = ViewModelProvider(rule.activity)[AppModel::class.java]
-        model.addToPlan(CourseKey("CS", "3000"))
-        model.addToPlan(CourseKey("AACE", "6000"), "35746")
+        model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        rule.waitUntil(timeoutMillis = 90_000) { rule.runOnIdle { model.index.value != null } }
+        rule.runOnIdle {
+            model.addToPlan(CourseKey("CS", "3000"))
+            model.addToPlan(CourseKey("AACE", "6000"), "35746")
+        }
         rule.onNodeWithText("Schedule").performClick()
         rule.waitUntil(timeoutMillis = 10_000) { hasNode(hasText("Generate schedules")) }
     }
