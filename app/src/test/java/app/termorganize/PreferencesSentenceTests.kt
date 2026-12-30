@@ -269,6 +269,7 @@ class PreferencesSentenceTests {
         for ((text, format) in listOf(
             "I want online courses Tuesdays 1-3" to FormatPreference.ONLINE,
             "I prefer hybrid sections on Tuesdays 1-3" to FormatPreference.HYBRID,
+            "I prefer sections online on Tuesdays 1-3" to FormatPreference.ONLINE,
             "I want in person sections 1-3 on Tuesdays" to FormatPreference.IN_PERSON,
             "I want a remote class Tuesdays 1-3" to FormatPreference.ONLINE,
         )) {
@@ -287,6 +288,7 @@ class PreferencesSentenceTests {
         )) assertTrue(text, parse(text).blockedTimes.isEmpty())
         assertFormat("I want courses online Tuesdays 1-3", FormatPreference.ONLINE)
         assertFormat("I want online courses only Tuesdays 1-3", FormatPreference.ONLINE)
+        assertBands("I want morning courses Tuesdays 9-11", preferred = listOf(MORNING))
         // Without a wish cue the same words stay a commitment.
         assertBlocks("yoga class Tuesdays 6-7", listOf("Yoga class", DaySet.TUESDAY, 18 * 60, 19 * 60))
         assertBlocks("morning courses Tuesdays 9-11", listOf("Morning courses", DaySet.TUESDAY, 9 * 60, 11 * 60))
@@ -469,7 +471,7 @@ class PreferencesSentenceTests {
         val atLimit = "a".repeat(ScheduleAssistant.MAX_DESCRIPTION_LENGTH)
         assertNull(ScheduleAssistant.lengthFailure(atLimit))
         assertNull(ScheduleAssistant.lengthFailure(" $atLimit "))
-        assertEquals(ScheduleAssistant.Failure.DescriptionTooLong, ScheduleAssistant.lengthFailure("$atLimit a"))
+        assertEquals(ScheduleAssistant.Failure.DescriptionTooLong, ScheduleAssistant.lengthFailure("${atLimit}a"))
         assertTrue(ScheduleAssistant.Failure.DescriptionTooLong.message.isNotEmpty())
     }
 

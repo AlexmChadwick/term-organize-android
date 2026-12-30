@@ -43,9 +43,15 @@ class PreferencesDescriptionLengthTest {
         }
         rule.runOnIdle {
             model.clearError()
-            model.applyPreferences(planId, "Fridays off")
+            val atLimit = "Fridays off. ".padEnd(1_500, 'x')
+            model.applyPreferences(planId, " \n$atLimit\t ")
             assertNull(model.error.value)
-            assertEquals(DaySet.FRIDAY, model.user.value.plans.first { it.id == planId }.preferences?.daysOff)
+            val saved = model.user.value.plans.first { it.id == planId }.preferences
+            assertEquals(DaySet.FRIDAY, saved?.daysOff)
+
+            model.applyPreferences(planId, "Mondays off. ".padEnd(1_501, 'x'))
+            assertEquals(ScheduleAssistant.Failure.DescriptionTooLong.message, model.error.value)
+            assertEquals(saved, model.user.value.plans.first { it.id == planId }.preferences)
         }
     }
 }
