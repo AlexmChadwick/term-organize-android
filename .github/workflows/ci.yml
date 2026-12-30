@@ -32,12 +32,19 @@ jobs:
       - name: Verify documented seat wording policy
         run: python3 tools/verify-seat-parity.py
 
+      - &native-lock
+        name: Prepare native build lock
+        run: |
+          sudo mkdir -p /workspace
+          sudo touch /workspace/.native-build.lock
+          sudo chown "$USER" /workspace/.native-build.lock
+
       - name: Resolve unit test dependencies, lint, and build the debug APK
-        run: ./gradlew --no-daemon :app:prepareDebugUnitTests :app:prepareReleaseUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
+        run: flock /workspace/.native-build.lock ./gradlew --no-daemon :app:prepareDebugUnitTests :app:prepareReleaseUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
 
       - name: Verify fixed release Banner composition
         run: |
-          ./gradlew --no-daemon :app:compileReleaseKotlin
+          flock /workspace/.native-build.lock ./gradlew --no-daemon :app:compileReleaseKotlin
           tools/verify-banner-release.sh
 
       - name: Cache the Robolectric SDK for offline execution
@@ -62,8 +69,9 @@ jobs:
               test -z "$(ip route show)"
               test -z "$(ip -6 route show default)"
               exec setpriv --reuid="$1" --regid="$2" --init-groups \
-                ./gradlew --offline --no-daemon test --stacktrace
+                flock /workspace/.native-build.lock ./gradlew --offline --no-daemon test --stacktrace
             ' _ "$(id -u)" "$(id -g)"
+          grep -F 'name="offlineReleaseJourney"' app/build/test-results/testReleaseUnitTest/TEST-app.termorganize.smoke.ReleaseSmokeTest.xml
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -86,11 +94,7 @@ jobs:
         with:
           packages: 'platforms;android-36 build-tools;36.0.0 platform-tools emulator system-images;android-35;google_apis;x86_64'
 
-      - name: Prepare native build lock
-        run: |
-          sudo mkdir -p /workspace
-          sudo touch /workspace/.native-build.lock
-          sudo chown "$USER" /workspace/.native-build.lock
+      - *native-lock
 
       - name: Run the release smoke journey on an offline emulator
         timeout-minutes: 30
@@ -113,4 +117,6 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
+          adb shell settings get global airplane_mode_on | grep -qx 1
           flock /workspace/.native-build.lock ./gradlew --no-daemon -PreleaseSmoke=true :app:connectedReleaseAndroidTest --stacktrace
+          grep -rF --include="*.xml" 'name="offlineReleaseJourney"' app/build/outputs/androidTest-results/connected/

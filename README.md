@@ -89,7 +89,7 @@ echo "sdk.dir=$HOME/android-sdk" > local.properties
 ./gradlew assemble
 ```
 
-`./gradlew test` runs the debug unit-test variant. Release unit tests are not registered: Compose hosts need `ui-test-manifest`, and that dependency stays on `debugImplementation` so the test activity is not in the release APK (`app/build.gradle.kts`). `:app:testDebugUnitTest` runs the same suite.
+`./gradlew test` runs the debug suite (`:app:testDebugUnitTest`) and the release Robolectric smoke test (`:app:testReleaseUnitTest`). Debug fixtures and the Compose test activity stay out of the release APK.
 
 `assemble` writes:
 
@@ -104,11 +104,15 @@ GitHub Actions (`.github/workflows/ci.yml`) runs `./gradlew test`, lint, and `as
 
 Unit tests read the bundled catalogs because the test source set includes `src/main/assets` (`app/build.gradle.kts`). The loader accepts `catalog/term-<code>.json.gz` or `catalog/term-<code>.json`, and decompresses gzip bytes (`ui/AppModel.kt`).
 
-`app/src/androidTest` has one instrumented test (`AppInstrumentedTest.kt`). It needs a device:
+Instrumentation targets debug by default. Run the debug UI test on a device with `./gradlew :app:connectedDebugAndroidTest`.
+
+For release smoke testing, use a fresh, disposable emulator with airplane mode on and Wi-Fi and mobile data off. The test writes a schedule, a backup and a test catalog cache in app storage. Run it separately because Gradle creates instrumentation tasks for one build type at a time.
 
 ```bash
-./gradlew :app:connectedDebugAndroidTest
+./gradlew -PreleaseSmoke=true :app:connectedReleaseAndroidTest
 ```
+
+CI uses an Android 35 emulator. The device test launches `MainActivity` and uses its `AppModel`. The Robolectric test constructs the model directly. Both check bundled and cached catalog loading, search, adding a course, schedule generation, ICS export and JSON backup restore. Neither test drives screen controls or writes to the device calendar.
 
 ## License
 

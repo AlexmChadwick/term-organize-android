@@ -91,11 +91,12 @@ android {
             java.setSrcDirs(emptyList<String>())
         }
         maybeCreate("testDebug").java.srcDirs("src/test/java", "src/testSupport/java")
+        maybeCreate("testRelease").java.srcDir("src/releaseSmoke/java")
         getByName("androidTest") {
-            if (!releaseSmoke) {
-                java.srcDir("src/testSupport/java")
+            if (releaseSmoke) {
+                java.setSrcDirs(listOf("src/releaseSmoke/java"))
             } else {
-                java.setSrcDirs(emptyList<String>())
+                java.srcDir("src/testSupport/java")
             }
         }
     }
