@@ -451,6 +451,14 @@ class PreferencesSentenceTests {
         assertEquals(TimeLimit(600, PreferenceStrength.PREFERRED), parse("nothing before 10 if it's possible").earliestStart)
     }
 
+    @Test fun descriptionsOverTheSwiftLengthLimitAreRefused() {
+        val atLimit = "a".repeat(ScheduleAssistant.MAX_DESCRIPTION_LENGTH)
+        assertNull(ScheduleAssistant.lengthFailure(atLimit))
+        assertNull(ScheduleAssistant.lengthFailure(" $atLimit "))
+        assertEquals(ScheduleAssistant.Failure.DescriptionTooLong, ScheduleAssistant.lengthFailure("$atLimit a"))
+        assertTrue(ScheduleAssistant.Failure.DescriptionTooLong.message.isNotEmpty())
+    }
+
     @Test fun oneAccentedWordDoesNotTurnOffGrounding() {
         val prefs = parse("I need Fridays off, ideally nothing after 4, caf\u00E9 job Mondays 1-3")
         assertEquals(TimeLimit(16 * 60, PreferenceStrength.PREFERRED), prefs.latestEnd)

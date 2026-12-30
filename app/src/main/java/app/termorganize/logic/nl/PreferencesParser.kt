@@ -237,6 +237,13 @@ object PreferencesParser {
  * shows when a description cannot be used; [PreferencesParser] is what actually reads a sentence.
  */
 object ScheduleAssistant {
+    /** The longest description read in one pass, matching Swift's `maxDescriptionLength`. */
+    const val MAX_DESCRIPTION_LENGTH = 1_500
+
+    /** [Failure.DescriptionTooLong] when the description is over [MAX_DESCRIPTION_LENGTH], else null. */
+    fun lengthFailure(description: String): Failure? =
+        if (description.trim().length > MAX_DESCRIPTION_LENGTH) Failure.DescriptionTooLong else null
+
     /**
      * A name such as "caf\u00E9" doesn't make a sentence foreign, so text with other letters is still
      * English when enough of its words are ones that only English uses.
