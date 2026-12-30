@@ -103,7 +103,7 @@ Copy the debug APK to the phone. In Settings, Apps, Special app access, Install 
 The [CI workflow](.github/workflows/ci.yml) runs two jobs on Ubuntu with JDK 17.
 
 - `android` checks production sources for `FakeBannerClient`, runs `tools/verify-seat-parity.py` and `tools/verify-banner-release.sh`, runs `:app:lint`, builds and uploads the debug APK and compiles the debug instrumentation tests. It runs `./gradlew --offline --no-daemon test` with only loopback networking. The job also tests the JUnit report checker.
-- `release-smoke` runs release instrumentation on a fresh API 35 emulator. It checks airplane mode, network routes and connectivity before running the test.
+- `release-smoke` checks airplane mode, network routes and connectivity on a fresh API 35 emulator. It runs release instrumentation first, then the debug UI test in a separate Gradle invocation.
 
 Both jobs use `tools/verify_test_results.py` to require a passing `offlineReleaseJourney` in the release results. The host job also requires passing debug tests.
 
