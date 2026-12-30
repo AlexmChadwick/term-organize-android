@@ -64,12 +64,18 @@ jobs:
           artifact=android-all-instrumented
           directory="$HOME/.m2/repository/org/robolectric/$artifact/$sdk"
           mkdir -p "$directory"
-          for extension in jar jar.sha512 pom pom.sha512; do
-            file="$artifact-$sdk.$extension"
-            curl --fail --silent --show-error --retry 3 \
-              "https://repo.maven.apache.org/maven2/org/robolectric/$artifact/$sdk/$file" \
-              -o "$directory/$file"
-          done
+          # Fall back on HTTP 429 or a timeout. Verify the pinned SDK from either source.
+          fetch_sdk_file() {
+            local file="$artifact-$sdk.$1" digest="$2"
+            local path="org/robolectric/$artifact/$sdk/$file"
+            local options=(--fail --silent --show-error --connect-timeout 15 --max-time 120 -o "$directory/$file")
+            curl "${options[@]}" "https://repo.maven.apache.org/maven2/$path" ||
+              curl "${options[@]}" "https://maven-central.storage-download.googleapis.com/maven2/$path"
+            printf '%s  %s\n' "$digest" "$directory/$file" | sha512sum --check
+            printf '%s' "$digest" > "$directory/$file.sha512"
+          }
+          fetch_sdk_file jar 0ffcb15c867dcfd87e57b6eef601067de84d23db0e818f8ea8a6035745482a144e91eb65a7f532dd9614ce27eba67204b117b7185058c2aac074dcb26e62acc9
+          fetch_sdk_file pom c9df74b02f9ed13b1797ab0d4e3e8deae2a1d1d40cc4de8f22d318830de438c6bdccf1385b4f76e72585f523af3bfc474de485dd47cd9e3aa4673dc468833a0f
 
       - name: Run unit tests with loopback only
         run: |
