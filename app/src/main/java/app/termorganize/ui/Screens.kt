@@ -977,7 +977,9 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
     var refreshing by remember { mutableStateOf(false) }
     val shown = live ?: sections
     val older by model.olderNote.collectAsState()
-    LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
+    val term = index?.term?.code
+    val loading = term != null && model.isLoadingCourseDetails(term, course.key)
+    LaunchedEffect(term, course.key) { model.ensureCourseDetails(course.key) }
     val body: @Composable ColumnScope.() -> Unit = {
         if (embedded) Text(course.code, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Text(course.title, style = MaterialTheme.typography.titleLarge)
@@ -1010,9 +1012,9 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
         }
         if (older != null) Text(older!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Prerequisites", style = MaterialTheme.typography.titleMedium)
-        RequisiteTree(course.prereqs, index, course.detailsLoaded)
+        RequisiteTree(course.prereqs, index, course.detailsLoaded, loading)
         Text("Corequisites", style = MaterialTheme.typography.titleMedium)
-        RequisiteTree(course.coreqs, index, course.detailsLoaded)
+        RequisiteTree(course.coreqs, index, course.detailsLoaded, loading)
         Text("Prerequisite for", style = MaterialTheme.typography.titleMedium)
         if (course.postreqs.isEmpty()) EmptyText("Nothing in this catalog lists it as a prerequisite.")
         val dependents = remember(course, index) {
@@ -1076,10 +1078,14 @@ internal fun DependentList(dependents: List<CourseDependent>, index: CatalogInde
 
 /** [loaded] is false until the catalog entry has been read, when a missing requisite is unknown, not none. */
 @Composable
-internal fun RequisiteTree(requisite: Requisite?, index: CatalogIndex?, loaded: Boolean) {
+internal fun RequisiteTree(requisite: Requisite?, index: CatalogIndex?, loaded: Boolean, loading: Boolean = false) {
     val tree = requisite?.normalizedForDisplay()
     if (tree == null) {
-        EmptyText(if (loaded) "None listed." else "Not loaded.")
+        EmptyText(when {
+            loaded -> "None listed."
+            loading -> "Loading…"
+            else -> "Not loaded."
+        })
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

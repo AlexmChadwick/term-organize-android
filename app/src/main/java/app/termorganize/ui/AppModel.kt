@@ -14,6 +14,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
 import android.provider.CalendarContract
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -140,7 +141,7 @@ class AppModel internal constructor(
     private val offeringLock = Mutex()
     private val courseDetailsWrites = Mutex()
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
-    private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
+    private val loadingCourseDetails = mutableStateSetOf<Pair<String, CourseKey>>()
     private val courseInfos by lazy {
         CourseInfoStore(
             CourseInfoRepository(BannerCourseInfoFetcher(banner), offeringDirectory),
@@ -898,6 +899,9 @@ class AppModel internal constructor(
             .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, System.currentTimeMillis())
             .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, System.currentTimeMillis() + ((meeting.duration ?: 60) * 60_000L))
     }
+
+    internal fun isLoadingCourseDetails(term: String, key: CourseKey): Boolean =
+        (term to key) in loadingCourseDetails
 
     fun ensureCourseDetails(key: CourseKey) {
         val open = _index.value ?: return

@@ -5,6 +5,7 @@ package app.termorganize
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -50,20 +51,25 @@ class RequisiteTreeScreenTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test fun treeShowsRepeatsOnceAndTellsUnknownFromNone() {
+        val loading = mutableStateOf(true)
         val lab = Requisite.course(CourseKey("BINF", "6250"))
         val skills = Requisite.test("Biotechnology Lab Skills", 80.0)
         compose.setContent {
             TermOrganizeTheme(dynamic = false, dark = false) {
                 Column {
                     RequisiteTree(Requisite.or(listOf(lab, lab, skills)), null, loaded = true)
-                    RequisiteTree(null, null, loaded = true)
-                    RequisiteTree(null, null, loaded = false)
+                    RequisiteTree(null, null, loaded = true, loading = loading.value)
+                    RequisiteTree(null, null, loaded = false, loading = loading.value)
                 }
             }
         }
         compose.onAllNodesWithText("BINF 6250").assertCountEquals(1)
         compose.onNodeWithText("Biotechnology Lab Skills (minimum score 80)").assertIsDisplayed()
         compose.onNodeWithText("None listed.").assertIsDisplayed()
+        compose.onNodeWithText("Loading…").assertIsDisplayed()
+        compose.onAllNodesWithText("Not loaded.").assertCountEquals(0)
+        compose.runOnIdle { loading.value = false }
+        compose.onAllNodesWithText("Loading…").assertCountEquals(0)
         compose.onNodeWithText("Not loaded.").assertIsDisplayed()
     }
 
