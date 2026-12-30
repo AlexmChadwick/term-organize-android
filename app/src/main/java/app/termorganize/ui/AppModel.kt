@@ -48,6 +48,7 @@ import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanAnalysis
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.DegreePlanEditing
+import app.termorganize.logic.degree.DegreePlanFeasibility
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanFormat
 import app.termorganize.logic.degree.DegreePlanImportException
@@ -106,6 +107,7 @@ import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -149,7 +151,7 @@ class AppModel internal constructor(
         )
     }
     private val _courseInfo = MutableStateFlow(CourseInfoSnapshot())
-    private val _offering = MutableStateFlow(OfferingHistory.empty)
+    private var scheduleHistory: Pair<DegreePlan, OfferingHistory>? = null
     private val _syncLabel = MutableStateFlow("")
     val index: StateFlow<CatalogIndex?> = _index
     val user: StateFlow<UserData> = _user
@@ -160,7 +162,6 @@ class AppModel internal constructor(
     val otherTerms: StateFlow<List<Term>> = _otherTerms
     val olderNote: StateFlow<String?> = _olderNote
     val availableTerms: StateFlow<List<Term>> = _availableTerms
-    val offering: StateFlow<OfferingHistory> = _offering
     val courseInfo: StateFlow<CourseInfoSnapshot> = _courseInfo
     val syncLabel: StateFlow<String> = _syncLabel
 
@@ -292,21 +293,29 @@ class AppModel internal constructor(
         }
     }
 
-    fun refreshOffering(plan: DegreePlan) {
+    internal suspend fun loadOffering(plan: DegreePlan, open: CatalogIndex?): OfferingHistory {
         val keys = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
-        if (keys.isEmpty()) {
-            _offering.value = OfferingHistory.empty
-            return
-        }
-        viewModelScope.launch {
-            val loaded = listOfNotNull(_index.value)
-            val history = runCatching {
-                withContext(Dispatchers.IO) {
-                    OfferingHistoryRepository(BannerOfferingFetcher(banner), offeringDirectory).history(keys, loaded)
-                }
+        val history = withContext(Dispatchers.IO) {
+            if (keys.isEmpty()) return@withContext OfferingHistory.empty
+            runCatching {
+                OfferingHistoryRepository(BannerOfferingFetcher(banner), offeringDirectory).history(keys, listOfNotNull(open))
             }.getOrElse { OfferingHistory(checkedKeys = keys.toSet()) }
-            _offering.value = history
         }
+        // The Schedule tab can reuse a completed lookup for the same primary plan.
+        if (plan.isPrimary) scheduleHistory = plan to history
+        return history
+    }
+
+    internal suspend fun loadFeasibility(
+        plan: DegreePlan,
+        open: CatalogIndex?,
+        terms: List<Term>,
+        history: OfferingHistory,
+    ): DegreePlanFeasibility.Report = withContext(Dispatchers.IO) {
+        DegreePlanFeasibility.assess(plan, history, { term ->
+            ensureActive()
+            DegreePlanFeasibility.sectionsFor(term, terms, open?.catalog, catalogs::load)
+        })
     }
 
     fun refreshCourseInfo(plan: DegreePlan) {
@@ -342,15 +351,17 @@ class AppModel internal constructor(
         return DegreePlanAnalysis.prerequisiteStatus(key, term, plan, catalog, lookup, snapshot.equivalences, snapshot::offeredForZero)
     }
 
-    fun offeringLine(key: CourseKey?, season: PlanSeason?): String? {
+    fun offeringLine(key: CourseKey?, season: PlanSeason?, history: OfferingHistory): String? {
         if (key == null) return null
-        val history = _offering.value
         if (!history.isChecked(key)) return null
         return if (season == null) history.summary(key) else history.summary(key, season)
     }
 
-    fun moveSuggestions(plan: DegreePlan, term: DegreePlanTerm): List<DegreePlanReordering.Suggestion> {
-        val history = _offering.value
+    fun moveSuggestions(
+        plan: DegreePlan,
+        term: DegreePlanTerm,
+        history: OfferingHistory,
+    ): List<DegreePlanReordering.Suggestion> {
         if (history.checkedTerms.isEmpty()) return emptyList()
         val blocking = term.courses.mapNotNull { it.key }.filter { history.isLikelyOffered(it, term.season) == false }
         if (blocking.isEmpty()) return emptyList()
@@ -518,8 +529,9 @@ class AppModel internal constructor(
         val term = _index.value?.term ?: return emptyList()
         val origin = degree.sorted().termMatching(term) ?: return emptyList()
         if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
+        val history = scheduleHistory?.takeIf { it.first == degree }?.second ?: OfferingHistory.empty
         val suggestions = DegreePlanReordering.suggestions(
-            degree, origin.id, blocking, _offering.value, ::prerequisitesOf, degree.declaredEquivalences,
+            degree, origin.id, blocking, history, ::prerequisitesOf, degree.declaredEquivalences,
             offeredForZero = ::offeredForZero,
         )
         return suggestions.map { ScheduleReorderSuggestions.option(it, origin) }

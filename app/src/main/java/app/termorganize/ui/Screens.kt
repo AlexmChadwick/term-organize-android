@@ -93,6 +93,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -139,6 +141,7 @@ import app.termorganize.core.model.PrerequisiteListing
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.NUPath
 import app.termorganize.core.model.Requisite
+import app.termorganize.core.model.Term
 import app.termorganize.core.model.TimeOfDay
 import app.termorganize.logic.degree.CourseNumberLimit
 import app.termorganize.logic.degree.DegreeAudit
@@ -147,12 +150,14 @@ import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanAnalysis
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanFeasibility
 import app.termorganize.logic.degree.DegreeRequirementText
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -1530,6 +1535,28 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
     }
 }
 
+/** Replace the state as well as cancelling the load, so stale warnings disappear immediately. */
+@Composable
+internal fun rememberDegreeAssessment(
+    plan: DegreePlan?,
+    open: CatalogIndex?,
+    terms: List<Term>,
+    loadOffering: suspend (DegreePlan, CatalogIndex?) -> OfferingHistory,
+    assess: suspend (DegreePlan, CatalogIndex?, List<Term>, OfferingHistory) -> DegreePlanFeasibility.Report,
+): Pair<OfferingHistory, DegreePlanFeasibility.Report?> {
+    if (plan == null) return OfferingHistory.empty to null
+    return key(plan, open) {
+        val history = produceState(OfferingHistory.empty) { value = loadOffering(plan, open) }.value
+        // Catalog and co-op checks can run while history is still loading.
+        val report = key(terms, history) {
+            produceState<DegreePlanFeasibility.Report?>(null) {
+                value = assess(plan, open, terms, history)
+            }.value
+        }
+        history to report
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
@@ -1546,13 +1573,15 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var equivA by remember { mutableStateOf("") }
     var equivB by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
-    val offering by model.offering.collectAsState()
+    val postedTerms by model.otherTerms.collectAsState()
+    val availableTerms by model.availableTerms.collectAsState()
+    val (offering, feasibility) = rememberDegreeAssessment(
+        plan, index, postedTerms.ifEmpty { availableTerms }, model::loadOffering, model::loadFeasibility,
+    )
     val context = LocalContext.current
     val courseInfo by model.courseInfo.collectAsState()
-    LaunchedEffect(plan?.id, plan?.updatedAt, index?.term?.code) {
-        val current = plan ?: return@LaunchedEffect
-        model.refreshOffering(current)
-        model.refreshCourseInfo(current)
+    LaunchedEffect(plan, index) {
+        if (plan != null) model.refreshCourseInfo(plan)
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
@@ -1585,6 +1614,10 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        val feasibilityWarning = feasibility?.warningLine(null, plan)
+        if (feasibilityWarning != null) {
+            Text(feasibilityWarning, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
         ChipFlow {
             if (!plan.isPrimary) TextButton(onClick = { model.setPrimaryDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make primary") }
             TextButton(onClick = { model.duplicateDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
@@ -1596,13 +1629,16 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         Text("Planned", style = MaterialTheme.typography.titleMedium)
         plan.terms.forEach { term ->
             Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold)
+            feasibility?.report(term.id)?.problems?.forEach { problem ->
+                Text(problem.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             term.courses.forEach { course ->
                 CourseRow(plan, course, model, index, courseInfo, termIndex = plan.terms.indexOf(term))
-                val line = model.offeringLine(course.key, term.season)
+                val line = model.offeringLine(course.key, term.season, offering)
                 if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (offering.checkedTerms.isNotEmpty()) {
-                val moves = model.moveSuggestions(plan, term)
+                val moves = model.moveSuggestions(plan, term, offering)
                 moves.forEach { suggestion ->
                     TextButton(onClick = { model.applyMove(plan.id, suggestion) }) { Text(suggestion.title) }
                     suggestion.reasons.take(3).forEach { reason ->
