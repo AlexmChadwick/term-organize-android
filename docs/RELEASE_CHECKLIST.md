@@ -4,18 +4,18 @@
 
 | Step | Status | Evidence or remaining action |
 | --- | --- | --- |
-| 1. Review existing work | done | [Draft #44](https://github.com/AlexmChadwick/term-organize-android/pull/44) builds on [#39](https://github.com/AlexmChadwick/term-organize-android/pull/39) for the Android source offer, README and legal notices. Review that dependency first. |
+| 1. Review existing work | done | [Draft #44](https://github.com/AlexmChadwick/term-organize-android/pull/44) includes [#39](https://github.com/AlexmChadwick/term-organize-android/pull/39) through [74ae9b5](https://github.com/AlexmChadwick/term-organize-android/commit/74ae9b5122dceb892fb6c14d0b93c4abd8445e75). Review #39 first. |
 | 2. Check app identity | done | `app.termorganize`, version 1.1.0, code 3, min SDK 26, compile and target SDK 36. The existing GitHub draft `v1.1.0-rc.1` used code 2. Do not ship its files. |
 | 3. Confirm Play history | needs Alex | Check every track and App Bundle Explorer for the package, highest used code and signing identity. If 3 is taken or too low, increment it in Gradle, the verifier, changelog filename, F-Droid metadata and docs. Rerun all checks. |
-| 4. Check sources and notices | done | The APK carries the AGPL-3.0-only text. Settings shows the disclaimer, source link, license excerpt, third-party notices and privacy policy. Keep LICENSE, NOTICE.md and the original catalog files intact. |
+| 4. Check sources and notices | done | Settings displays the AGPL-3.0 source offer and opens the [Android repository](https://github.com/AlexmChadwick/term-organize-android). `SettingsRowTest` checks the text and browser intent. `LegalNoticesTest` checks the exact URL, the offer in [NOTICE.md](../NOTICE.md) and the bundled AGPL-3.0-only text. Keep the notices, license and original catalogs intact. |
 | 5. Confirm distribution rights | needs Alex | Review the store terms against [NOTICE.md](../NOTICE.md), including SearchNEU attribution and AGPL terms. Confirm permission to distribute the two bundled university catalogs and any screenshots. No claim that those catalogs are AGPL-licensed. |
-| 6. Check code and release packaging | done | CI runs the offline JVM suite, Android lint, debug assembly, Kotlin compilation, production Banner guard, minification, resource shrinking, unsigned APK and disposable-key signed APK and AAB checks. Repeat on the approved SHA using the commands below. |
-| 7. Check emulator behavior | done | The [release job at 754653a](https://github.com/AlexmChadwick/term-organize-android/actions/runs/52785369744/job/163384595065) verified that the minified app loaded the bundled catalog and disclaimer offline on API 35. The debug instrumented search test passed on the same emulator. Check the [release jobs on the current PR head](https://github.com/AlexmChadwick/term-organize-android/pull/44/checks) after each push. |
-| 8. Check production signing | needs Alex | All four Actions secret names were present. Their contents, certificate identity and key continuity remain unverified. Use the trusted build instructions below. |
+| 6. Check code and release packaging | done | The [Android job at 8aff60b](https://github.com/AlexmChadwick/term-organize-android/actions/runs/52850165805/job/163605531596) passed Kotlin compilation, debug assembly, debug and release lint, the Banner guard and offline JVM tests. The release job verified the unsigned APK, R8 mapping, disposable-key APK and AAB signatures, ZIP alignment and bundletool validation. See the jarsigner warnings below. |
+| 7. Check emulator behavior | done | The [release job at 8aff60b](https://github.com/AlexmChadwick/term-organize-android/actions/runs/52850165805/job/163605531274) loaded the bundled catalog and disclaimer offline in the minified app on API 35. The debug instrumented search test passed on the same emulator. The [pull request run](https://github.com/AlexmChadwick/term-organize-android/actions/runs/52850173954) also passed. Recheck the [current head](https://github.com/AlexmChadwick/term-organize-android/pull/44/checks) after each push. |
+| 8. Check production signing | needs Alex | CI uses a disposable key. Confirm the production signing inputs, certificate identity and key continuity in a trusted environment. |
 | 9. Test on devices | needs Alex | Check update from a previous build with the same signing identity, permissions, exports, background work, widgets, accessibility and a 16 KB page-size device. Use only synthetic records with identifying fields empty. |
 | 10. Review listing and disclosures | done | [English listing](../fastlane/metadata/android/en-US), code-specific release notes, [Data safety worksheet](PLAY_DATA_SAFETY.md) and [in-app policy](../app/src/main/assets/legal/PRIVACY.txt) are drafted. |
 | 11. Confirm privacy and store details | needs Alex | Approve handling of automatic lookups, cookies, IP logging, backups and user exports. Supply a public policy URL, monitored support email and approved graphics. Complete the console review below. |
-| 12. Review alternative distribution | done | [F-Droid recipe](../fdroid/metadata/app.termorganize.yml) linted against fdroiddata categories. It pins a candidate source commit and disables automatic updates. |
+| 12. Review alternative distribution | done | The disabled [F-Droid recipe](../fdroid/metadata/app.termorganize.yml) pins the source tested in steps 6 and 7. fdroidserver 2.4.6 lint passed with the fdroiddata categories and `rewritemeta --list` reported no changes. Automatic updates are off. |
 | 13. Submit to F-Droid | blocked | The recipe is disabled pending catalog redistribution review. No F-Droid server build or submission. This route is optional. |
 | 14. Preserve source and approve rollout | needs Alex | Verify the exact build and matching public source, keep checksums and R8 mapping, and choose distribution channels and rollout. |
 | 15. Publish | blocked | No approval to merge, mark ready, tag, create a release, send anything to a store or incur costs. Only Alex can authorize and perform these actions separately. |
@@ -33,11 +33,13 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-too
 lock=/workspace/.native-build.lock
 git status --short
 git rev-parse HEAD
-gh pr view 44 --json isDraft,baseRefName,headRefOid
+gh pr view 44 --json isDraft,baseRefName,baseRefOid,headRefOid
 gh pr checks 44 --watch
 gh run list --commit "$(git rev-parse HEAD)" --workflow ci.yml
-git diff --check origin/main...HEAD
-python3 tools/check-dashes.py origin/main...HEAD
+base=$(gh pr view 44 --json baseRefOid --jq .baseRefOid)
+git merge-base --is-ancestor "$base" HEAD
+git diff --check "$base...HEAD"
+python3 tools/check-dashes.py "$base...HEAD"
 python3 tools/test-check-dashes.py
 python3 tools/verify-seat-parity.py
 python3 tools/verify-release-metadata.py
@@ -46,14 +48,14 @@ cmp LICENSE app/src/main/assets/legal/LICENSE.txt
 if grep -rn 'FakeBannerClient' app/src/main; then exit 1; fi
 ```
 
-Check for a clean tree and successful push and pull request runs on the same head. Before using a new checkout, compare its source and build configuration to the reviewed commit. For the unsigned and test-key path leave all signing inputs unset.
+Check for a clean tree and successful push and pull request runs on the same head. If #39 moves, merge the updated `origin/docs/android-parity-and-dash-guard` into the draft and repeat verification. On the shared builder, use CI if the lock is busy or less than 5 GB is free. Leave all signing inputs unset for the unsigned and test-key builds.
 
 ```bash
 unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
-flock "$lock" ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:lintRelease :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin
-flock "$lock" tools/verify-banner-release.sh
-flock "$lock" ./gradlew --no-daemon :app:test
-flock "$lock" tools/check-release.sh --no-daemon --max-workers=2
+flock -n "$lock" ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:lintRelease :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin
+flock -n "$lock" tools/verify-banner-release.sh
+flock -n "$lock" ./gradlew --no-daemon :app:test
+flock -n "$lock" tools/check-release.sh --no-daemon --max-workers=2
 ```
 
 CI preloads the Robolectric SDK and restricts the test JVM to loopback in [ci.yml](../.github/workflows/ci.yml). The local command can fetch missing dependencies. Release host tests are disabled because the Compose test host is debug-only. The signing test rejects partial inputs, builds unsigned, then uses an ephemeral PKCS12 with a random password. It verifies R8 mapping, Room and WorkManager names, package and version, APK signer, ZIP alignment, bundle structure and signer, license and policy. Test outputs live under `app/build/signing-test/`. The script removes the key and signed copies on exit.
@@ -61,7 +63,7 @@ CI preloads the Robolectric SDK and restricts the test JVM to loopback in [ci.ym
 For a clean KVM runner with the Android 35 Google APIs x86_64 image, emulator, adb and avdmanager installed, use the following command in place of the last line. It creates an isolated AVD, disables connectivity, checks the catalog and disclaimer on the release home screen and runs the debug test with a Banner fixture.
 
 ```bash
-flock "$lock" tools/check-release.sh --emulator --no-daemon --max-workers=2
+flock -n "$lock" tools/check-release.sh --emulator --no-daemon --max-workers=2
 ```
 
 ## Sign only in a trusted environment
@@ -93,7 +95,9 @@ flock "$lock" ./gradlew --no-daemon :app:dependencies --configuration releaseRun
 unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
 ```
 
-`:app:validateReleaseBundle` depends on `:app:bundleRelease` and runs bundletool. Match the APK certificate SHA-256 printed by the verifier against the approved upload certificate. Check the mapping for this build, save a private copy and preserve the exact source SHA and checksums. JDK jarsigner can warn about ZIP permissions and manifest ordering when reading an AAB as a stream. Require successful strict verification against the alias **and** bundletool validation. Investigate any unsigned entries or signer mismatch.
+`:app:validateReleaseBundle` depends on `:app:bundleRelease` and runs bundletool. Match the APK certificate SHA-256 printed by the verifier against the approved upload certificate. Check the mapping for this build, save a private copy and preserve the exact source SHA and checksums.
+
+On the disposable-key bundle in step 6, jarsigner warned about unsigned ZIP attributes and a missing manifest when reading via `JarInputStream`. Strict verification against the alias and bundletool validation both passed. Require both checks on the production bundle and investigate any unsigned entries or signer mismatch.
 
 The existing [tag workflow](../.github/workflows/release.yml) reacts to a `v*` tag push and creates a GitHub draft with an APK, AAB and checksums. It does not submit to Play. Do not trigger it as a test or reuse the older RC draft. The normal PR jobs require no signing secrets.
 
@@ -132,5 +136,6 @@ mkdir -p "$scratch/metadata" "$scratch/config"
 cp fdroid/metadata/app.termorganize.yml "$scratch/metadata/"
 curl -fsSL https://gitlab.com/fdroid/fdroiddata/-/raw/master/config/categories.yml | sed '/^  icon:/d' > "$scratch/config/categories.yml"
 (cd "$scratch" && fdroid lint app.termorganize && fdroid rewritemeta --list app.termorganize)
-git diff "$(awk '/^    commit:/ {print $2}' fdroid/metadata/app.termorganize.yml)" HEAD -- app build.gradle.kts gradle gradle.properties settings.gradle.kts
+pin=$(awk '/^    commit:/ {print $2}' fdroid/metadata/app.termorganize.yml)
+git diff --exit-code "$pin" HEAD -- app build.gradle.kts gradle gradlew gradlew.bat gradle.properties settings.gradle.kts tools .github/workflows
 ```
