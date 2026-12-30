@@ -5,11 +5,15 @@ package app.termorganize
 
 import app.termorganize.core.model.CourseKey
 import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanEditing
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.DegreePlanFormat
 import app.termorganize.logic.degree.DegreePlanPdf
+import app.termorganize.logic.degree.UserData
+import app.termorganize.logic.degree.UserJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,7 +26,9 @@ class DegreePlanPdfTests {
         val term = DegreePlanTerm(season = PlanSeason.FALL, year = 2026, courses = rows)
         val plan = DegreePlan(name = "Copies", completed = listOf(row), terms = listOf(term))
 
-        val text = DegreePlanPdf.textFrom(DegreePlanPdf.render(plan))!!
+        val pdf = DegreePlanPdf.render(plan)
+        assertEquals("2", Regex("""/Count (\d+)""").find(pdf.toString(Charsets.ISO_8859_1))?.groupValues?.get(1))
+        val text = DegreePlanPdf.textFrom(pdf)!!
         val parsed = DegreePlanFormat.parse(text).plan
         assertEquals(row.title, parsed.completed.single().title)
         val restored = parsed.terms.single()
@@ -31,6 +37,18 @@ class DegreePlanPdfTests {
         assertEquals(rows.size, restored.courses.map { it.id }.toSet().size)
         assertEquals(term.credits, restored.credits, 0.0)
         assertTrue(text.contains(DegreePlanFormat.termHeader(term)))
+    }
+
+    @Test fun copiesAndDraftsLeaveStudentDetailsBehind() {
+        val plan = DegreePlan(
+            name = "Draft", program = "Computing", studentName = "NAME_TOKEN", studentID = "ID_TOKEN", importedFrom = "SOURCE_TOKEN.pdf",
+        )
+        val draft = DegreePlanAutofill.newDegreePlanDraft("New", plan, emptyList(), { null })
+        for (copy in listOf(DegreePlanEditing.duplicate(plan, listOf(plan.name)), draft, DegreePlanEditing.removeStudentInfo(plan))) {
+            assertEquals("Computing", copy.program)
+            assertFalse(copy.hasPersonalDetails)
+            assertFalse(UserJson.encode(UserData(degreePlans = listOf(copy))).contains("_TOKEN"))
+        }
     }
 
     @Test fun studentDetailsRequireOptInForEveryExport() {

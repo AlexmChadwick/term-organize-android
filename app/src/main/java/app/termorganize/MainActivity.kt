@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pending.value = route(intent)
+        // A recreated activity, or one reopened from Recents, gets the same intent again.
+        val isRedelivered = savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (!isRedelivered) importPdf(intent)
         setContent {
             TermOrganizeRoot(
                 model = model,
@@ -47,16 +50,20 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pending.value = route(intent)
-        if (intent.type == "application/pdf" && intent.data != null) model.importUri(intent.data!!)
+        importPdf(intent)
     }
+
+    /** The only place a VIEW intent imports a PDF. */
+    private fun importPdf(intent: Intent) {
+        val data = intent.data ?: return
+        if (intent.type == "application/pdf" && !isAppLink(data)) model.importUri(data)
+    }
+
+    private fun isAppLink(data: Uri) = data.scheme?.lowercase() in setOf("termorganize", "neuclasssearch")
 
     private fun route(intent: Intent?): String? {
         val data: Uri = intent?.data ?: return null
-        val scheme = data.scheme?.lowercase()
-        if (scheme != "termorganize" && scheme != "neuclasssearch") {
-            if (intent.type == "application/pdf") model.importUri(data)
-            return "degree"
-        }
+        if (!isAppLink(data)) return "degree"
         val host = data.host.orEmpty()
         val parts = data.pathSegments
         return when (host) {

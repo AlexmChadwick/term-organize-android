@@ -157,6 +157,7 @@ import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.creditRange
 import app.termorganize.logic.degree.creditSection
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
@@ -285,6 +286,7 @@ fun TermOrganizeRoot(
     }
     TermOrganizeTheme(dynamic = user.preferences.dynamicColor, dark = dark) {
         ImportStudentDialog(model)
+        RestoreDialog(model)
         val tab = when {
             isDetail(route) && backRoute != null -> Tab.Schedule
             route.startsWith("search") || isDetail(route) -> Tab.Search
@@ -1339,7 +1341,8 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
 @Composable
 private fun CheckboxRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        modifier = Modifier.heightIn(min = 48.dp).toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(checked = checked, onCheckedChange = null)
@@ -1357,12 +1360,37 @@ private fun ImportStudentDialog(model: AppModel) {
         title = { Text("Import degree plan") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("This file contains a student name or ID. You can keep them to include in PDFs later. JSON backups will also contain them.")
+                Text("This file contains a student name or ID. You can keep them to include in PDFs later. If you do, the name of this file is saved too, and full JSON backups contain all of them.")
                 CheckboxRow("Keep student name and ID", keepStudent) { keepStudent = it }
             }
         },
         confirmButton = { TextButton(onClick = { model.confirmImport(keepStudent) }) { Text("Save plan") } },
         dismissButton = { TextButton(onClick = model::cancelImport) { Text("Cancel") } },
+    )
+}
+
+/** Says what a backup holds before it replaces the data on this device. It never shows the details themselves. */
+@Composable
+private fun RestoreDialog(model: AppModel) {
+    val backup = model.pendingRestore.collectAsState().value ?: return
+    val counts = listOf(
+        countText(backup.degreePlans.size, "degree plan", "degree plans"),
+        countText(backup.plans.size, "schedule", "schedules"),
+        countText(backup.watchlist.size, "seat alert", "seat alerts"),
+    )
+    AlertDialog(
+        onDismissRequest = model::cancelRestore,
+        title = { Text("Replace your data?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("This backup has ${counts[0]}, ${counts[1]} and ${counts[2]}. Restoring it replaces your saved plans, courses, searches, seat alerts and settings.")
+                if (backup.degreePlans.any { it.hasStudentInfo }) Text("It will restore a student name or ID.")
+                if (backup.degreePlans.any { !it.importedFrom.isNullOrBlank() }) Text("It will restore the names of imported files.")
+                if (backup.degreePlans.none { it.hasPersonalDetails }) Text("Its degree plans have no saved student name, student ID or imported file name.")
+            }
+        },
+        confirmButton = { TextButton(onClick = model::confirmRestore) { Text("Replace data") } },
+        dismissButton = { TextButton(onClick = model::cancelRestore) { Text("Cancel") } },
     )
 }
 
@@ -1637,6 +1665,21 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 dismissButton = { TextButton(onClick = { showExport = false }) { Text("Cancel") } },
             )
         }
+        var showRemove by remember(plan.id, plan.studentName, plan.studentID) { mutableStateOf(false) }
+        if (showRemove) {
+            AlertDialog(
+                onDismissRequest = { showRemove = false },
+                title = { Text("Remove student info?") },
+                text = { Text("This clears the student name, student ID and imported file name saved with this plan. Files you already shared do not change.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showRemove = false
+                        model.removeStudentInfo(plan.id)
+                    }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { showRemove = false }) { Text("Cancel") } },
+            )
+        }
         val duplicateHeader = DegreePlanAnalysis.duplicateHeader(plan) { courseInfo.offeredForZero(it, index) }
         if (duplicateHeader != null) {
             DuplicateWarningNote(
@@ -1651,6 +1694,11 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 if (plan.hasStudentInfo) showExport = true
                 else share(context, model.exportPlanPdf(plan), "application/pdf")
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export PDF") }
+            if (plan.hasStudentInfo) {
+                TextButton(onClick = { showRemove = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Remove student info", color = MaterialTheme.colorScheme.error)
+                }
+            }
             TextButton(onClick = { model.deleteDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
         Text("Completed", style = MaterialTheme.typography.titleMedium)
@@ -2000,13 +2048,9 @@ internal fun DegreeCourseRow(
                 if (course.title.isNotBlank()) {
                     Text(course.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                // A fixed section may belong to a variable-credit course. Pinned rows
-                // get their own limits when the draft is built or its term is refreshed.
-                val listed = if (course.manualCRN == null) course.key?.let { index?.course(it) } else null
-                val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
-                val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
-                if (low != null && high != null && VariableCredits.isVariable(low, high)) {
-                    CreditStepper(courseLabel, course.credits, low, high, allowsZero = true, onChange = onSetCredits)
+                val range = plan.creditRange(course, index)
+                if (range != null) {
+                    CreditStepper(courseLabel, course.credits, range.first, range.second, allowsZero = true, onChange = onSetCredits)
                 } else {
                     Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -2286,25 +2330,31 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        var showBackup by remember { mutableStateOf(false) }
+        // The dialog closes if the saved details change while it is open.
+        val details = user.degreePlans.map { listOf(it.studentName, it.studentID, it.importedFrom) }
+        var showBackup by remember(details) { mutableStateOf(false) }
         if (showBackup) {
+            var includeDetails by remember { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { showBackup = false },
                 title = { Text("Export data") },
                 text = {
-                    Text("This backup is a full copy of your data. It includes the student name or ID saved in your degree plans. Share it only with people and apps you trust.")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Your degree plans have a saved student name, student ID or imported file name. This backup leaves those out unless you choose a full backup. Plan names, courses, notes and searches are always included.")
+                        CheckboxRow("Full backup with student details and file names", includeDetails) { includeDetails = it }
+                    }
                 },
                 confirmButton = {
                     TextButton(onClick = {
                         showBackup = false
-                        share(context, model.exportUser(), "application/json")
+                        share(context, model.exportUser(includeDetails), "application/json")
                     }) { Text("Share backup") }
                 },
                 dismissButton = { TextButton(onClick = { showBackup = false }) { Text("Cancel") } },
             )
         }
         Button(onClick = {
-            if (user.degreePlans.any { it.hasStudentInfo }) showBackup = true
+            if (user.degreePlans.any { it.hasPersonalDetails }) showBackup = true
             else share(context, model.exportUser(), "application/json")
         }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Export data") }
         OutlinedButton(onClick = onImportJson, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Import data") }

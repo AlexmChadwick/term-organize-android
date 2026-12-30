@@ -32,6 +32,7 @@ import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.UserJson
+import app.termorganize.logic.degree.creditRange
 import app.termorganize.logic.schedule.ResolvedPlan
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.inputs
@@ -211,6 +212,110 @@ class VariableCreditTests {
         val restored = DegreePlanFormat.parse(requireNotNull(DegreePlanPdf.textFrom(pdf))).plan
         assertEquals(rows.map { it.credits }, restored.terms.single().courses.map { it.credits })
         assertTrue(restored.terms.single().courses.all { it.crn == null && !it.isVariableCredit })
+    }
+
+    @Test fun aSectionWithOnlyAHighValueStartsAtZero() {
+        val section = CourseSection("11111", "CS", "8982", creditHourLow = null, creditHourHigh = 5.0, creditHours = null)
+        assertEquals(VariableCredits.Seed(0.0, 0.0, 5.0), VariableCredits.sectionChoice(section, null))
+        assertEquals(VariableCredits.Seed(5.0, 0.0, 5.0), VariableCredits.sectionChoice(section, 7.0))
+        assertEquals(VariableCredits.Seed(3.0, 0.0, 5.0), VariableCredits.sectionChoice(section, 3.0))
+    }
+
+    private val pinnedCatalog = TermCatalog(
+        term = Term("202710", "Fall 2026"),
+        courses = listOf(readingsCourse(1.0, 8.0, 4.0)),
+        sections = listOf(
+            CourseSection("11111", "CS", "8982", creditHourLow = 2.0, creditHourHigh = 5.0),
+            CourseSection("22222", "CS", "8982", creditHours = 3.0),
+            CourseSection("33333", "CS", "8982"),
+        ),
+    )
+    private val pins = listOf("11111", "22222", "33333", null)
+
+    /** A schedule and degree plan with one row for each pin, saved with the given hours and range. */
+    private fun pinnedData(credits: Double, low: Double?, high: Double?) = UserData(
+        plans = listOf(SchedulePlan(
+            id = "s", name = "Fall", termCode = "202710", isPrimary = true,
+            courses = pins.map { PlanCourse(readings, crn = it, credits = credits, creditLow = low, creditHigh = high) },
+        )),
+        degreePlans = listOf(DegreePlan(id = "d", name = "Plan", terms = listOf(DegreePlanTerm(
+            season = PlanSeason.FALL, year = 2026,
+            courses = pins.map {
+                DegreePlanCourse.of(readings, "Readings", credits, id = it ?: "open", crn = it, creditLow = low, creditHigh = high)
+            },
+        )))),
+    )
+    private fun scheduleHours(data: UserData) = data.plans.single().courses.map { listOf(it.credits, it.creditLow, it.creditHigh) }
+    private fun degreeHours(data: UserData) =
+        data.degreePlans.single().terms.single().courses.map { listOf(it.credits, it.creditLow, it.creditHigh) }
+
+    @Test fun refreshGivesScheduleAndDegreeRowsTheirPinnedSectionLimits() {
+        val expected = listOf(listOf(5.0, 2.0, 5.0), listOf(3.0, null, null), listOf(7.0, 1.0, 8.0), listOf(7.0, 1.0, 8.0))
+        for (saved in listOf(pinnedData(7.0, 1.0, 8.0), pinnedData(7.0, null, null))) {
+            val refreshed = CreditSync.clampSaved(saved, pinnedCatalog)
+            assertEquals(expected, scheduleHours(refreshed))
+            assertEquals(expected, degreeHours(refreshed))
+            assertTrue(CreditSync.clampSaved(refreshed, pinnedCatalog) === refreshed)
+        }
+    }
+
+    @Test fun editsStayInsidePinnedSectionLimitsBeforeAndAfterRefresh() {
+        val index = CatalogIndex.build(pinnedCatalog)
+        val lookup = { code: String -> index.takeIf { code == "202710" } }
+        val expected = listOf(listOf(5.0, 2.0, 5.0), listOf(3.0, null, null), listOf(7.0, 1.0, 8.0), listOf(7.0, 1.0, 8.0))
+        val stale = pinnedData(4.0, 1.0, 8.0)
+        for (start in listOf(stale, pinnedData(4.0, null, null), CreditSync.clampSaved(stale, pinnedCatalog))) {
+            var fromSchedule = start
+            var fromDegree = start
+            for ((row, pin) in pins.withIndex()) {
+                fromSchedule = CreditSync.setScheduleCredits(fromSchedule, "s", row, 7.0, lookup)
+                fromDegree = CreditSync.setDegreeCredits(fromDegree, "d", pin ?: "open", 7.0, lookup)
+            }
+            for (edited in listOf(fromSchedule, fromDegree)) {
+                assertEquals(expected, scheduleHours(edited))
+                assertEquals(expected, degreeHours(edited))
+                assertTrue(CreditSync.clampSaved(edited, pinnedCatalog) === edited)
+            }
+        }
+    }
+
+    @Test fun anEditWithoutTheCatalogNeverPutsTheCourseRangeOnAFixedRow() {
+        val stale = pinnedData(3.0, 1.0, 8.0)
+        val settled = CreditSync.clampSaved(stale, pinnedCatalog)
+        val fixed = listOf(3.0, null, null)
+
+        val fromSchedule = CreditSync.setScheduleCredits(stale.copy(degreePlans = settled.degreePlans), "s", 1, 7.0)
+        assertEquals(fixed, degreeHours(fromSchedule)[1])
+        val fromDegree = CreditSync.setDegreeCredits(stale.copy(plans = settled.plans), "d", "22222", 7.0)
+        assertEquals(fixed, scheduleHours(fromDegree)[1])
+
+        // Zero records an attempt, so it still reaches the partner row.
+        val zero = CreditSync.setScheduleCredits(settled, "s", 1, 0.0)
+        assertEquals(listOf(0.0, null, null), degreeHours(zero)[1])
+    }
+
+    @Test fun aSelectedSectionLimitsItsOnlyRowUntilItIsCleared() {
+        val index = CatalogIndex.build(pinnedCatalog)
+        val plan = schedule(PlanCourse(readings, credits = 7.0)).copy(selectedCRNs = listOf("11111"))
+        val narrowed = CreditSync.withSectionLimits(plan, index)
+        assertEquals(PlanCourse(readings, credits = 5.0, creditLow = 2.0, creditHigh = 5.0), narrowed.courses.single())
+        val cleared = CreditSync.withSectionLimits(narrowed.copy(selectedCRNs = emptyList()), index)
+        assertEquals(PlanCourse(readings, credits = 5.0, creditLow = 1.0, creditHigh = 8.0), cleared.courses.single())
+        val otherTerm = plan.copy(termCode = "202730")
+        assertTrue(CreditSync.withSectionLimits(otherTerm, index) === otherTerm)
+    }
+
+    @Test fun aPinnedRowOffersItsSectionRangeThenTheCourseRange() {
+        val index = CatalogIndex.build(pinnedCatalog)
+        val plan = pinnedData(3.0, null, null).degreePlans.single()
+        val rows = plan.terms.single().courses
+        assertEquals(listOf(2.0 to 5.0, null, 1.0 to 8.0, 1.0 to 8.0), rows.map { plan.creditRange(it, index) })
+        // A stale course range does not reopen a fixed section.
+        assertNull(plan.creditRange(rows[1].copy(creditLow = 1.0, creditHigh = 8.0), index))
+        // The same CRN in another term says nothing about this row.
+        val spring = CatalogIndex.build(pinnedCatalog.copy(term = Term("202730", "Spring 2027")))
+        assertNull(plan.creditRange(rows[0], spring))
+        assertNull(plan.creditRange(rows[2], spring))
     }
 
     @Test fun overlappingSummerCatalogCannotChangeAPinFromAnotherTerm() {

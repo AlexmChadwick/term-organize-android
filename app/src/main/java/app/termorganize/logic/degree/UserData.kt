@@ -356,6 +356,9 @@ data class DegreePlan(
     val courseEquivalences: List<CourseEquivalence> = emptyList(),
 ) {
     val hasStudentInfo: Boolean get() = !studentName.isNullOrBlank() || !studentID.isNullOrBlank()
+
+    /** Student fields, or an imported file's name, which can identify the student too. */
+    val hasPersonalDetails: Boolean get() = hasStudentInfo || !importedFrom.isNullOrBlank()
     val completedCredits: Double get() = completed.sumOf { it.credits }
     val plannedCredits: Double get() = terms.sumOf { it.credits }
 

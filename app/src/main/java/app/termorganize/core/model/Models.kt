@@ -358,7 +358,6 @@ data class CourseSection(
     val restrictions: List<SectionRestriction>? = null,
 ) {
     val id: String get() = crn
-    val isVariableCredit: Boolean get() = VariableCredits.isVariable(creditHourLow, creditHourHigh)
     val cpsOnly: Boolean? get() = CpsRestriction.isCpsOnly(restrictions)
     val courseKey: CourseKey get() = CourseKey(subject, number)
     /** Freed seats go to the waitlist first, so a section with a waitlist queue is not open. */

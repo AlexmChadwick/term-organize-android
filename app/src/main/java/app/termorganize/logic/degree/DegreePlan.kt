@@ -795,8 +795,6 @@ object DegreePlanAutofill {
             val copied = DegreePlanEditing.withFreshIds(source)
             draft = draft.copy(
                 program = source.program,
-                studentName = source.studentName,
-                studentID = source.studentID,
                 catalogYear = source.catalogYear,
                 catalogProgramPath = source.catalogProgramPath,
                 catalogProgramTitle = source.catalogProgramTitle,

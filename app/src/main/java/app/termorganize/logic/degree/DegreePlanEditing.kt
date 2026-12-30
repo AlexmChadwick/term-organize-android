@@ -79,14 +79,20 @@ object DegreePlanEditing {
         return plan.copy(completed = completed, terms = terms, substitutions = remapped(plan.substitutions, courseIds))
     }
 
-    /** A copy with fresh identifiers, named "<name> copy" (numbered when that name is taken). */
+    /** Clears the student name and ID, and the imported file's name, which can contain either one. */
+    fun removeStudentInfo(plan: DegreePlan): DegreePlan =
+        plan.copy(studentName = null, studentID = null, importedFrom = null)
+
+    /**
+     * A copy with fresh identifiers, named "<name> copy" (numbered when that name is taken).
+     * Student details stay only on the plan they were saved with.
+     */
     fun duplicate(plan: DegreePlan, existingNames: List<String>): DegreePlan {
         val now = System.currentTimeMillis()
-        return withFreshIds(plan).copy(
+        return removeStudentInfo(withFreshIds(plan)).copy(
             id = UUID.randomUUID().toString(),
             name = uniqueName("${plan.name} copy", existingNames),
             isPrimary = false,
-            importedFrom = null,
             printedAt = null,
             createdAt = now,
             updatedAt = now,
