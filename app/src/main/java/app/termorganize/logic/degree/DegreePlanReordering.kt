@@ -50,6 +50,7 @@ object DegreePlanReordering {
         prerequisites: (CourseKey) -> PrerequisiteLookup,
         equivalences: CourseEquivalences = CourseEquivalences.none,
         maxCreditsPerTerm: Double = 20.0,
+        offeredForZero: (CourseKey) -> Boolean = { false },
     ): List<Suggestion> {
         val sorted = plan.sorted()
         val origin = sorted.terms.indexOfFirst { it.id == termId }
@@ -70,6 +71,7 @@ object DegreePlanReordering {
             requirements,
             equivalences.merging(sorted.declaredEquivalences),
             maxCreditsPerTerm,
+            offeredForZero,
         )
         val candidates = ArrayList<Candidate>()
         val seen = HashSet<String>()
@@ -182,6 +184,7 @@ object DegreePlanReordering {
         val requirements: Map<CourseKey, Requirement>,
         val equivalences: CourseEquivalences,
         val maxCredits: Double,
+        val offeredForZero: (CourseKey) -> Boolean,
     ) {
         val before: Map<String, Check> = evaluate(plan)
 
@@ -196,14 +199,14 @@ object DegreePlanReordering {
         }
 
         private fun evaluate(plan: DegreePlan): Map<String, Check> {
-            val taken = plan.completedKeys.toMutableSet()
+            val taken = plan.satisfyingCompletedKeys(offeredForZero).toMutableSet()
             val checks = HashMap<String, Check>()
             for (term in plan.terms) {
                 for (course in term.courses) {
                     val key = course.key ?: continue
                     checks[course.id] = check(key, taken)
                 }
-                taken += term.courses.mapNotNull { it.key }
+                taken += DegreePlan.satisfyingKeys(term.courses, offeredForZero)
             }
             return checks
         }
