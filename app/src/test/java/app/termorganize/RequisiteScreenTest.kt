@@ -5,6 +5,10 @@ package app.termorganize
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -173,6 +177,7 @@ class CrossListedPlanScreenTest {
     @Test fun scheduleShowsTheMoveWhenHistoryArrivesAndClearsItForAnotherPrimaryPlan() {
         val model = model()
         model.springPlan(taken)
+        val original = model.user.value.degreePlans.single { it.isPrimary }.id
         val other = model.newPlan()
         val requested = CompletableDeferred<Unit>()
         val history = CompletableDeferred<Set<CourseKey>>()
@@ -187,12 +192,32 @@ class CrossListedPlanScreenTest {
         compose.onNodeWithText("Generate schedules").performScrollTo().performClick()
 
         val title = "Move ASNS 3482 to Fall 2027"
+        val checking = "Checking when these courses are usually offered…"
+        val ready = "Suggested moves for your degree plan"
+        val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
         compose.waitUntil(timeoutMillis = 10_000) { requested.isCompleted }
+        compose.onNodeWithText(checking).performScrollTo().assertIsDisplayed().assert(polite)
         compose.onAllNodesWithText(title).assertCountEquals(0)
         history.complete(setOf(needs))
         compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(checking).assertCountEquals(0)
+        compose.onNodeWithText(ready).assert(polite)
         compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Offered in Fall 2026").assertExists()
+        compose.onNodeWithText("Prerequisites still met").assertExists()
         compose.runOnIdle { model.setPrimaryDegree(other) }
+        compose.onAllNodesWithText(title).assertCountEquals(0)
+        compose.onAllNodesWithText(ready).assertCountEquals(0)
+        compose.onAllNodesWithText(checking).assertCountEquals(0)
+
+        compose.runOnIdle {
+            model.updateDegree(original) { it.copy(completed = emptyList()) }
+            model.setPrimaryDegree(original)
+        }
+        val empty = "No moves to suggest for your degree plan."
+        compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithText(empty).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(empty).assert(polite)
+        compose.onAllNodesWithText(checking).assertCountEquals(0)
         compose.onAllNodesWithText(title).assertCountEquals(0)
     }
 

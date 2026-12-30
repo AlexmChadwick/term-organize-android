@@ -115,10 +115,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -1297,13 +1299,11 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 val blocking = analysis?.blockers?.blockingCourses.orEmpty()
                 val primary = user.degreePlans.firstOrNull { it.isPrimary }
                 key(primary, index, blocking) {
-                    val moves by produceState(emptyList<ScheduleReorderOption>()) {
+                    if (primary?.hasScheduleBlocker(index?.term, blocking) != true) return@key
+                    val moves by produceState<List<ScheduleReorderOption>?>(null) {
                         value = model.scheduleMoves(blocking)
                     }
-                    moves.forEach { option ->
-                        TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
-                        if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
-                    }
+                    ScheduleMoves(moves) { model.applyReorder(it); ui.clear() }
                 }
                 result.diagnostics.suggestions.forEach { Text("• $it") }
                 result.diagnostics.courses.filter { it.isBlocked }.forEach { report ->
@@ -1348,6 +1348,26 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }) { Text("Android Calendar") }
             OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleMoves(moves: List<ScheduleReorderOption>?, applyMove: (ScheduleReorderOption) -> Unit) {
+    val status = when {
+        moves == null -> "Checking when these courses are usually offered…"
+        moves.isEmpty() -> "No moves to suggest for your degree plan."
+        else -> "Suggested moves for your degree plan"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (moves == null) CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+        Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    moves.orEmpty().forEach { option ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { applyMove(option) }) { Text(option.title) }
+            option.reasons.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

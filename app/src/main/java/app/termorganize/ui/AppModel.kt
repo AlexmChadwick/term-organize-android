@@ -517,11 +517,9 @@ class AppModel internal constructor(
     }
 
     suspend fun scheduleMoves(blocking: List<CourseKey>): List<ScheduleReorderOption> {
-        if (blocking.isEmpty()) return emptyList()
         val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return emptyList()
         val index = _index.value ?: return emptyList()
-        val origin = degree.sorted().termMatching(index.term) ?: return emptyList()
-        if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
+        if (!degree.hasScheduleBlocker(index.term, blocking)) return emptyList()
 
         // Degree may never have opened, or may be showing a different plan.
         val loaded = listOf(index)
@@ -1046,6 +1044,12 @@ class AppModel internal constructor(
         sections.indices.any { i -> sections.indices.any { j -> j > i && sections[i].conflicts(sections[j]) } }
 
     fun freeDayLabel(days: DaySet) = days.shortLabel
+}
+
+internal fun DegreePlan.hasScheduleBlocker(term: Term?, blocking: List<CourseKey>): Boolean {
+    if (term == null || blocking.isEmpty()) return false
+    val origin = sorted().termMatching(term) ?: return false
+    return blocking.any { key -> origin.courses.any { it.key == key } }
 }
 
 private class BannerOfferingFetcher(private val banner: BannerProvider) : OfferingFetching {
