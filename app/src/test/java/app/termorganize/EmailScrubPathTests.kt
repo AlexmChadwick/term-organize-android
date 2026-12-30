@@ -24,8 +24,9 @@ class EmailScrubPathTests {
         Instructor("Dot, C", false, "c@neu.edu."),
         Instructor("Mixed, D", false, "d@example.com, d2@NEU.edu"),
         Instructor("Clean, E", false, "e@northeastern.edu"),
+        Instructor("Padded, F", false, "f@neu.edu\n"),
     )
-    private val cleaned = listOf(null, null, null, "d2@NEU.edu", "e@northeastern.edu")
+    private val cleaned = listOf(null, null, null, "d2@NEU.edu", "e@northeastern.edu", null)
 
     private fun catalog() = TermCatalog(
         term = Term("202710", "Fall 2026 Semester"),
@@ -43,6 +44,7 @@ class EmailScrubPathTests {
         assertEquals(emptyList<String>(), LogicTests.rawEmailViolations(raw))
         assertTrue(raw.contains("d2@NEU.edu"))
         assertTrue(!raw.contains("husky"))
+        assertTrue(!raw.contains("f@neu.edu"))
     }
 
     @Test fun loadScrubsDownloadedCatalog() {
@@ -66,6 +68,16 @@ class EmailScrubPathTests {
         assertNull(email("c@neu.edu."))
         assertEquals("d2@NEU.edu", email("d@example.com, d2@NEU.edu"))
         assertEquals("e@northeastern.edu", email("e@northeastern.edu"))
+    }
+
+    @Test fun bannerRejectsPaddedFieldsButKeepsAddressLists() {
+        fun email(raw: String) = BannerFaculty("Office", raw, true).toInstructor()!!.email
+        for (space in listOf(" ", "\t", "\r\n", "\u00A0", "\u2009")) {
+            assertNull(email("office@neu.edu$space"))
+            assertNull(email("${space}office@northeastern.edu"))
+        }
+        assertNull(email("of\u00A0fice@neu.edu"))
+        assertEquals("a@NEU.edu b@northeastern.edu", email("a@NEU.edu b@northeastern.edu"))
     }
 
     @Test fun cachedInstructorsAreScrubbedWhenBannerReturnsNone() {
