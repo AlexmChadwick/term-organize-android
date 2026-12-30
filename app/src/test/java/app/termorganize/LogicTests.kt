@@ -700,6 +700,15 @@ class LogicTests {
         assertEquals("office@neu.edu", Instructor.institutionalEmail("office@neu.edu"))
     }
 
+    @Test fun instructorEmailRejectsOuterWhitespaceBeforeSplittingAddresses() {
+        for (space in listOf(" ", "\t", "\r\n", "\u00a0")) {
+            assertNull(Instructor.institutionalEmail(space + "office@neu.edu"))
+            assertNull(Instructor.institutionalEmail("office@northeastern.edu" + space))
+        }
+        val pair = "first@neu.edu second@northeastern.edu"
+        assertEquals(pair, Instructor.institutionalEmail(pair))
+    }
+
     @Test fun instructorEmailRequiresAnExactInstitutionalDomain() {
         assertNull(Instructor.institutionalEmail("test@husky.neu.edu"))
         assertNull(Instructor.institutionalEmail("test@ece.northeastern.edu"))
