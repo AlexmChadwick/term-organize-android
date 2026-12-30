@@ -133,8 +133,8 @@ class DegreeAuditTests {
             "https://catalog.northeastern.edu/archive/2030-2031/undergraduate/computer-information-science/computer-science/bscs/",
             editions.url(CatalogYear(2030), path),
         )
-        assertEquals(CatalogYear(2030), CatalogYear.parse("2030–2031"))
-        assertEquals("2030–2031", CatalogYear.parse("2030-31").toString())
+        assertEquals(CatalogYear(2030), CatalogYear.parse("2030\u20132031"))
+        assertEquals("2030\u20132031", CatalogYear.parse("2030-31").toString())
         val zone = ZoneId.of("America/New_York")
         val june = Instant.parse("2040-06-01T16:00:00Z").toEpochMilli()
         val october = Instant.parse("2040-10-01T16:00:00Z").toEpochMilli()
@@ -211,15 +211,49 @@ class DegreeAuditTests {
         assertEquals(listOf("CS 4535"), engineering.used.map { it.key.description })
         val electiveResult = audit.result(electives.id)!!
         assertEquals(DegreeAudit.Status.PLANNED, electiveResult.status)
-        assertEquals(setOf("CS 3000", "CS 3800"), electiveResult.used.map { it.key.description }.toSet())
+        assertEquals(setOf("DS 3000", "CS 4410"), electiveResult.used.map { it.key.description }.toSet())
         val scienceResult = audit.result(science.id)!!
         assertEquals(DegreeAudit.Status.PLANNED, scienceResult.status)
-        assertEquals(setOf("CS 4100", "DS 3000"), scienceResult.used.map { it.key.description }.toSet())
+        assertEquals(setOf("CS 3800", "CS 4100"), scienceResult.used.map { it.key.description }.toSet())
         assertEquals("Petition approved", scienceResult.substitutions.first().note)
         assertEquals(setOf("CS 4400", "Electives"), audit.unmatchedSubstitutions.map { it.ruleTitle }.toSet())
         val counted = audit.ruleResults.flatMap { it.used }
         assertEquals(counted.size, counted.map { it.rowId ?: it.id }.toSet().size)
-        assertEquals(2, counted.count { it.key == CourseKey("CS", "3000") })
+        val attempts = plan.completed.filter { it.key == CourseKey("CS", "3000") }
+        assertEquals(attempts.single { it.credits > 0 }.id, counted.single { it.key == CourseKey("CS", "3000") }.rowId)
+        assertEquals(attempts.single { it.credits == 0.0 }.id, audit.unused.single { it.key == CourseKey("CS", "3000") }.rowId)
+    }
+
+    @Test fun zeroCreditAttemptDoesNotFillARequiredCourseOrASubstitution() {
+        val requirements = requirements()
+        val science = requirements.allRules.first { it.label.startsWith("Complete two courses") }
+        val electives = requirements.allRules.first { it.label.startsWith("Complete 8 semester hours of CS") }
+        val required = requirements.allRules.first { it.label == "CS 3000" }
+        val like = RequirementReplacement(count = 2, likeRuleID = electives.id, likeRuleTitle = "Khoury Elective Courses")
+        val plan = DegreePlan(
+            name = "Retake",
+            completed = listOf(course("CS 3000", 0.0), course("CS 3000", 0.0), course("CS 4973", 4.0, "Topics in Computer Science")),
+            terms = listOf(DegreePlanTerm(season = PlanSeason.FALL, year = 2026, courses = listOf(course("CS 3000")))),
+            substitutions = listOf(RequirementSubstitution(ruleID = science.id, ruleTitle = "Science Requirement", change = SubstitutionChange.Replace(like))),
+        )
+        val audit = DegreeAudit.run(plan, requirements)
+        val core = audit.result(required.id)!!
+        assertEquals(DegreeAudit.Status.PLANNED, core.status)
+        assertEquals(plan.terms.single().courses.single().id, core.used.single().rowId)
+        assertEquals("Fall 2026", core.used.single().semester)
+        val scienceResult = audit.result(science.id)!!
+        assertEquals(listOf("CS 4973"), scienceResult.used.map { it.key.description })
+        assertEquals(DegreeAudit.Status.PARTIAL, scienceResult.status)
+        assertEquals(1, scienceResult.remainingCount)
+        assertTrue(audit.ruleResults.flatMap { it.used }.all { it.credits > 0 })
+        assertEquals(plan.completed.take(2).map { it.id }, audit.unused.map { it.rowId })
+        assertEquals(4.0, audit.completedHours, 0.0)
+        assertEquals(4.0, audit.plannedHours, 0.0)
+
+        val attemptOnly = DegreeAudit.run(DegreePlan(name = "Attempt", completed = plan.completed.take(1)), requirements)
+        assertEquals(DegreeAudit.Status.MISSING, attemptOnly.result(required.id)?.status)
+        assertTrue(attemptOnly.result(required.id)!!.used.isEmpty())
+        assertEquals(0.0, attemptOnly.completedHours, 0.0)
     }
 
     @Test fun shortfallLandsOnTheHoursRequirement() {
@@ -335,6 +369,19 @@ class DegreeAuditTests {
             concentrationID = "concentration-in-human-centered-computing",
         )
         val unansweredPlan = base.copy(substitutions = listOf(petition(null)))
+        val waiver = RequirementSubstitution(
+            ruleID = science.id, ruleTitle = "Science Requirement", change = SubstitutionChange.Waive,
+        )
+        val pin = RequirementSubstitution(
+            ruleID = science.id, ruleTitle = "Science Requirement", change = SubstitutionChange.CountCourse(CourseKey("CS", "4520")),
+        )
+        val waivedPlan = base.copy(substitutions = listOf(waiver, petition(null), pin))
+        val waived = DegreeAudit.run(waivedPlan, requirements)
+        assertEquals(DegreeAudit.Status.WAIVED, waived.result(science.id)?.status)
+        assertTrue(waived.result(science.id)!!.used.isEmpty())
+        assertTrue(waived.unmatchedSubstitutions.isEmpty())
+        assertTrue(DegreePetitionQuestions.questions(waivedPlan, requirements, audit = waived).isEmpty())
+
         val unanswered = DegreeAudit.run(unansweredPlan, requirements)
         assertEquals(DegreeAudit.Status.PARTIAL, unanswered.result(electives.id)?.status)
         val questions = DegreePetitionQuestions.questions(unansweredPlan, requirements, audit = unanswered)
@@ -790,6 +837,19 @@ class DegreeNUpathTests {
         assertNull(nupath(DegreeAudit.run(plan(), requirements())))
     }
 
+    @Test fun zeroCreditAttemptsNeitherSupplyAttributesNorLeaveChecksPending() {
+        val plan = DegreePlan(
+            name = "Withdrawals",
+            completed = listOf(DegreeAuditTests.course("CS 4535", 0.0), DegreeAuditTests.course("CS 3000", 0.0)),
+        )
+        val attributes = attributes(mapOf("CS 4535" to setOf(NUPath.EX)), loading = listOf("CS 3000"))
+        val audit = DegreeAudit.run(plan, requirements(), attributes = attributes)
+        val check = nupath(audit)!!
+        assertTrue(check.counts)
+        assertEquals(DegreeAudit.Status.MISSING, item(check, NUPath.EX)?.status)
+        assertEquals(DegreeAudit.Status.MISSING, audit.noteChecks.single { it.kind is DegreeAudit.NoteCheck.Kind.Coop }.status)
+    }
+
     @Test fun aRenumberedCourseUsesItsReplacementsAttributes() {
         val original = plan()
         val completed = original.completed.toMutableList()
@@ -1041,6 +1101,67 @@ class DegreeNUpathTests {
 }
 
 class DegreeAuditMatchingTests {
+    @Test fun onlyTheCreditedRetakeCanFillARequirement() {
+        val withdrawn = DegreeAuditTests.course("CS 3000", 0.0)
+        val retake = DegreeAuditTests.course("CS 3000")
+        val key = withdrawn.key!!
+        val option = CourseOption(listOf(listOf(key)))
+        val required = rule("required", RequirementRule.Kind.Required(option))
+        val choice = rule("choice", RequirementRule.Kind.Choose(1, null, listOf(option), emptyList()))
+        val plan = DegreePlan(
+            name = "Retake", completed = listOf(withdrawn),
+            terms = listOf(DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(retake))),
+        )
+        val audit = DegreeAudit.run(plan, requirements(listOf(required, choice)))
+        assertEquals(DegreeAudit.Status.PLANNED, audit.result(required.id)?.status)
+        assertEquals(retake.id, audit.result(required.id)?.use(key)?.rowId)
+        assertEquals(DegreeAudit.Status.MISSING, audit.result(choice.id)?.status)
+        assertEquals(withdrawn.id, audit.unused.single().rowId)
+    }
+
+    @Test fun zeroCreditRowsStayOutOfBundlesAndTheExactSearch() {
+        fun key(code: String) = DegreeAuditTests.course(code).key!!
+        fun option(vararg codes: String) = CourseOption(listOf(codes.map(::key)))
+        val bundle = rule("bundle", RequirementRule.Kind.Required(option("BIOL 1111", "BIOL 1112")))
+        val lecture = DegreeAuditTests.course("BIOL 1111")
+        val lab = DegreeAuditTests.course("BIOL 1112", 0.0)
+        val partial = DegreeAudit.run(DegreePlan(name = "Bundle", completed = listOf(lecture, lab)), requirements(listOf(bundle)))
+        assertEquals(DegreeAudit.Status.PARTIAL, partial.result(bundle.id)?.status)
+        assertEquals(listOf(lecture.id), partial.result(bundle.id)!!.used.map { it.rowId })
+
+        // Three rules contest three courses, and a zero row offers a tempting fourth assignment.
+        fun choose(id: String, vararg codes: String) =
+            rule(id, RequirementRule.Kind.Choose(1, null, codes.map { option(it) }, emptyList()))
+        val rules = listOf(choose("a", "CS 1", "CS 2"), choose("b", "CS 1", "CS 3"), choose("c", "CS 2", "CS 4"))
+        val credited = listOf("CS 1", "CS 2", "CS 3").map { DegreeAuditTests.course(it) }
+        val zero = DegreeAuditTests.course("CS 4", 0.0)
+        for (rows in listOf(credited + zero, listOf(zero) + credited)) {
+            val audit = DegreeAudit.run(DegreePlan(name = "Search", completed = rows), requirements(rules))
+            assertEquals(3, audit.satisfiedCount)
+            assertEquals(credited.map { it.id }.toSet(), audit.ruleResults.flatMap { it.used }.map { it.rowId }.toSet())
+            assertEquals(listOf(zero.id), audit.unused.map { it.rowId })
+        }
+    }
+
+    @Test fun aPinnedZeroCreditAttemptCannotTakeCreditFromAnotherAttempt() {
+        val withdrawn = DegreeAuditTests.course("CS 3000", 0.0)
+        val earned = DegreeAuditTests.course("CS 3000")
+        val key = withdrawn.key!!
+        val target = rule("target", RequirementRule.Kind.Required(CourseOption(listOf(listOf(CourseKey("DS", "3000"))))))
+        val pin = RequirementSubstitution(
+            ruleID = target.id, ruleTitle = target.label, change = SubstitutionChange.CountCourse(key, withdrawn.id),
+        )
+        val plan = DegreePlan(name = "Pin", completed = listOf(withdrawn, earned), substitutions = listOf(pin))
+        val requirements = requirements(listOf(target))
+        val audit = DegreeAudit.run(plan, requirements)
+        assertEquals(listOf(pin), audit.unmatchedSubstitutions)
+        assertEquals(DegreeAudit.Status.MISSING, audit.result(target.id)?.status)
+
+        val unpinned = pin.copy(change = SubstitutionChange.CountCourse(key))
+        val byKey = DegreeAudit.run(plan.copy(substitutions = listOf(unpinned)), requirements)
+        assertEquals(earned.id, byKey.result(target.id)?.used?.single()?.rowId)
+    }
+
     @Test fun matchesAsManyRequirementsAsPossible() {
         val random = SplitMix(2026)
         repeat(160) {

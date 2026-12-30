@@ -20,7 +20,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Android Calendar | `ScheduleExporter.insertAll` | Ported. With `WRITE_CALENDAR`, every weekly meeting and every final is inserted. Recurring rows use `DURATION` and `RRULE`, not `DTEND`. |
 | Share image, copy CRNs | `AppModel` | Ported |
 | Degree-plan PDF import (picker and Open with) | SAF `OpenDocument`, VIEW `application/pdf` | Ported |
-| Edit plan, prerequisite checks, repeat checks, totals | Degree screen, `DegreePlanAnalysis` | Ported. Duplicate makes a copy named “name copy”, with new ids for the plan, semesters, and courses. |
+| Edit plan, prerequisite checks, repeat checks, totals | Degree screen, `DegreePlanAnalysis` | Ported. Duplicate makes a copy named “name copy”, with new ids for the plan, semesters, and courses, and row substitutions follow their copied rows. A zero-credit attempt stays in the plan but does not meet a prerequisite, show as completed, or absorb a scheduled retake (stricter than Swift). Co-ops and courses the catalog offers for zero credit still count. The Hours field names the choices a variable-credit course offers and rejects others, and the credit buttons on a plan row can go down to zero and back. |
 | PDF export in the audit layout | `DegreePlanPdf.kt` | Ported. A4, Helvetica, the same headers, dash rules, and course lines. |
 | Autofill from a degree plan or another schedule | `DegreePlanAutofill` | Ported |
 | Degree audit, optimal rebalance, petition course numbers | `AuditEngine`, `DegreePetitionQuestions` | Ported. Substitutions, demand and contest, required and choice fill, rebalance (budget 2000, steps 0..3), `ensureBestMatching`, hour trim, note checks, and the petition course-number questions. The degree screen asks the question and stores the answer. |
@@ -36,7 +36,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Siri / App Intents | `res/xml/shortcuts.xml` | Ported as static shortcuts: Search courses, My schedule, Next class |
 | AppSearch course index | `logic/search/CourseAppSearch.kt` | Ported. Courses are indexed in AndroidX AppSearch local storage when a catalog opens, and published to platform storage when the device has it. In-app search still uses `SearchEngine`. AppSearch is consulted only when that search returns nothing. `SearchEngine` tests do not depend on the native Icing library. |
 | Settings, disclaimer, license, export/import | Settings screen, Room, JSON | Ported. Dynamic color and dark mode are included. |
-| iCloud / CloudKit sync | — | Not ported. There is no CloudKit on Android. Local Room storage plus JSON export/import is the replacement. `CloudSyncTests.swift` was not ported. |
+| iCloud / CloudKit sync | None | Not ported. There is no CloudKit on Android. Local Room storage plus JSON export/import is the replacement. `CloudSyncTests.swift` was not ported. |
 
 ## Swift file areas
 
@@ -66,7 +66,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | `Logic/Professors` | `logic/professors/Professors.kt` | Ported |
 | `Logic/WidgetSchedule` | `logic/widget/WidgetSchedule.kt` | Ported |
 | `Logic/UserData`, plans, preferences | `logic/degree/UserData.kt`, Room `data/Store.kt` | Ported locally |
-| `Logic/CloudSync` | — | Not ported |
+| `Logic/CloudSync` | None | Not ported |
 | `Logic/Settings/LegalText` | `res/values/strings.xml`, Settings, `assets/legal/LICENSE.txt` | Ported. Disclaimer text is the unofficial / not affiliated wording. |
 | `DesignSystem` | `ui/Theme.kt` Material 3, dynamic color | Ported in Material 3 (teal and copper seed, paper background) rather than a pixel copy of the Swift tokens |
 | iOS SwiftUI screens | `ui/Screens.kt` | Ported as phone and tablet adaptive screens |
