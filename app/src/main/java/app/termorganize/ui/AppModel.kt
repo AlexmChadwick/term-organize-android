@@ -30,7 +30,6 @@ import app.termorganize.core.model.HONORS_ATTRIBUTE_CODE
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.DaySet
-import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
@@ -84,7 +83,7 @@ import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.ScheduleReorderApplication
 import app.termorganize.logic.schedule.ScheduleReorderOption
-import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
+import app.termorganize.logic.schedule.ScheduleReorderResult
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.inputs
 import app.termorganize.logic.schedule.selectedSections
@@ -109,6 +108,9 @@ import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -141,6 +143,7 @@ class AppModel internal constructor(
     private val _olderNote = MutableStateFlow<String?>(null)
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
     private val courseInfoLock = Mutex()
+    private val offeringLock = Mutex()
     private val courseDetailsWrites = Mutex()
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
@@ -305,7 +308,7 @@ class AppModel internal constructor(
             val loaded = listOfNotNull(_index.value)
             val history = runCatching {
                 withContext(Dispatchers.IO) {
-                    OfferingHistoryRepository(BannerOfferingFetcher(banner), offeringDirectory).history(keys, loaded)
+                    offeringLock.withLock { courseInfos.offeringHistory(keys, loaded) }
                 }
             }.getOrElse { OfferingHistory(checkedKeys = keys.toSet()) }
             _offering.value = history
@@ -370,18 +373,8 @@ class AppModel internal constructor(
     private fun offeredForZero(key: CourseKey): Boolean =
         _courseInfo.value.offeredForZero(key, _index.value)
 
-    private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup {
-        val course = _index.value?.course(key)
-        if (course != null && course.detailsLoaded) {
-            val prereqs: Requisite? = course.prereqs
-            return if (prereqs == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(prereqs)
-        }
-        val known = _courseInfo.value.lookup()(key)
-        return when (known) {
-            is RequisiteAnswer.Known -> if (known.requisite == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(known.requisite)
-            RequisiteAnswer.Unknown -> PrerequisiteLookup.Unknown
-        }
-    }
+    private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup =
+        _courseInfo.value.prerequisite(key, _index.value)
 
     fun courseIndexHits(query: String): List<CourseAppSearch.Hit> = CourseAppSearch.search(getApplication(), query)
 
@@ -515,12 +508,48 @@ class AppModel internal constructor(
         return result.copy(noResults = ScheduleGenerator.analyzeEmptyResult(inputs, plan.filters, preferences, result.diagnostics))
     }
 
-    fun scheduleMoves(blockers: ScheduleBlockerAnalysis): List<ScheduleReorderOption> {
-        val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return emptyList()
-        val term = _index.value?.term ?: return emptyList()
-        return ScheduleReorderSuggestions.fromHistory(
-            blockers, degree, term, _offering.value, ::offeredForZero, ::prerequisitesOf,
+    /** Use this schedule's catalog and degree plan even when the Degree tab has never been opened. */
+    suspend fun scheduleMoves(
+        plan: SchedulePlan,
+        degree: DegreePlan,
+        index: CatalogIndex,
+        blocking: List<CourseKey>,
+    ): ScheduleReorderResult = withContext(Dispatchers.IO) {
+        val origin = degree.sorted().termMatching(index.term)
+        if (plan.termCode != index.term.code || origin == null ||
+            ScheduleReorderSuggestions.candidates(blocking, origin).isEmpty()
+        ) return@withContext ScheduleReorderResult()
+
+        val loaded = listOf(index)
+        val planned = (degree.completed + degree.terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
+        val info = lookupOrDefault(CourseInfoSnapshot()) {
+            courseInfoLock.withLock {
+                courseInfos.load(planned, loaded)
+                CourseInfoSnapshot(courseInfos.infosSnapshot(), courseInfos.equivalences(degree))
+            }
+        }
+        val result = ScheduleReorderSuggestions.load(
+            blocking, degree, index.term,
+            historyOf = { keys ->
+                lookupOrDefault(OfferingHistory(checkedKeys = emptySet())) {
+                    offeringLock.withLock { courseInfos.offeringHistory(keys, loaded) }
+                }
+            },
+            prerequisites = { info.prerequisite(it, index) },
+            equivalences = info.equivalences,
+            offeredForZero = { info.offeredForZero(it, index) },
         )
+        val data = _user.value
+        if (index === _index.value && degree == data.degreePlans.firstOrNull { it.isPrimary } && plan in data.plans) {
+            result
+        } else ScheduleReorderResult()
+    }
+
+    private suspend fun <T> lookupOrDefault(fallback: T, lookup: suspend () -> T): T = try {
+        withTimeoutOrNull(30_000) { lookup() } ?: fallback
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        fallback
     }
 
     /** Moves the courses in the degree plan and makes the matching change to the schedule in one update. */
@@ -1074,6 +1103,16 @@ data class CourseInfoSnapshot(
     fun lookup(): (CourseKey) -> RequisiteAnswer = { key ->
         val info = infos[key]
         if (info == null) RequisiteAnswer.Unknown else RequisiteAnswer.Known(info.prerequisites)
+    }
+
+    fun prerequisite(key: CourseKey, catalog: CatalogIndex?): PrerequisiteLookup {
+        val course = catalog?.course(key)
+        val requisite = when {
+            course?.detailsLoaded == true -> course.prereqs
+            key in infos -> infos.getValue(key).prerequisites
+            else -> return PrerequisiteLookup.Unknown
+        }
+        return if (requisite == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(requisite)
     }
 
     fun offeredForZero(key: CourseKey): Boolean = infos[key]?.isOfferedForZeroCredit == true

@@ -20,7 +20,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
+import app.termorganize.core.banner.BannerParsers
+import app.termorganize.core.banner.FakeBannerClient
 import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.core.model.CourseInfo
+import app.termorganize.core.model.Term
 import app.termorganize.core.model.CourseKey
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanCourse
@@ -41,8 +45,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = TermOrganizeApp::class, qualifiers = "w411dp-h840dp-mdpi")
 class ScheduleRootTest {
+    private val fallOnly = CourseKey("ZZQA", "9001")
+    private val unavailable = CourseKey("ZZQA", "9000")
+    private val partner = CourseKey("AACE", "6000")
+    private val requests = java.util.concurrent.CopyOnWriteArrayList<List<CourseKey>>()
+
     @get:Rule(order = 0)
-    val fakeBannerRule = FakeBannerRule()
+    val fakeBannerRule = FakeBannerRule {
+        object : FakeBannerClient(
+            listOf(Term("202730", "Spring 2027 Semester"), Term("202710", "Fall 2026 Semester"), Term("202650", "Summer Full 2026 Semester")),
+        ) {
+            override suspend fun fetchOfferedCourses(term: String, courses: List<CourseKey>): Set<CourseKey> {
+                requests.add(courses)
+                return if (term == "202710" && fallOnly in courses) setOf(fallOnly) else emptySet()
+            }
+
+            override suspend fun fetchCourseInfo(
+                course: CourseKey, term: String, subjects: suspend () -> BannerParsers.SubjectLookup,
+            ): CourseInfo? = if (course == fallOnly) CourseInfo(course, "Fall course", sourceTerm = term) else null
+        }
+    }
 
     @get:Rule(order = 1)
     val rule = createAndroidComposeRule<MainActivity>()
@@ -110,12 +132,13 @@ class ScheduleRootTest {
         val term = model.index.value!!.term
         val season = PlanSeason.entries.first { DegreePlanTerm(season = it, year = term.calendarYear).matches(term) }
         val origin = DegreePlanTerm(season = season, year = term.calendarYear, courses = listOf(DegreePlanCourse.of(blocked, "Blocked", 4.0)))
-        val later = DegreePlanTerm(season = season, year = term.calendarYear + 1)
+        val later = DegreePlanTerm(season = PlanSeason.WINTER, year = term.calendarYear + 1)
         val planId = model.user.value.plans.single().id
         model.update { it.copy(degreePlans = listOf(DegreePlan(name = "Degree", isPrimary = true, terms = listOf(origin, later)))) }
         model.updatePlan(planId) { it.copy(courses = it.courses + PlanCourse(blocked)) }
         rule.waitForIdle()
         rule.onNodeWithText("Generate schedules").performScrollTo().performClick()
+        rule.waitUntil(timeoutMillis = 10_000) { hasNode(hasText(ScheduleNoResultsText.UNKNOWN_HISTORY)) }
         rule.onNodeWithText(ScheduleNoResultsText.UNKNOWN_HISTORY).performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Offering history unknown").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Move ZZZZ 9999 to ${later.shortName}").performScrollTo().performClick()
@@ -126,6 +149,35 @@ class ScheduleRootTest {
         )
         assertEquals(listOf(blocked), model.user.value.degreePlans.single().terms.last().courses.map { it.key })
         generate()
+    }
+
+    @Test fun directScheduleEntryChecksHistoryAndPrerequisitesBeforeOfferingASwap() {
+        openSchedule()
+        val origin = DegreePlanTerm(
+            season = PlanSeason.SPRING, year = 2027,
+            courses = listOf(unavailable, fallOnly).map { DegreePlanCourse.of(it, it.description, 3.0) },
+        )
+        val later = DegreePlanTerm(
+            season = PlanSeason.FALL, year = 2027,
+            courses = listOf(DegreePlanCourse.of(partner, "Partner", 3.0), DegreePlanCourse.of(null, "Other credits", 17.0)),
+        )
+        val degree = DegreePlan(name = "Degree", isPrimary = true, terms = listOf(origin, later))
+        val plan = model.user.value.plans.single().copy(
+            courses = listOf(PlanCourse(unavailable), PlanCourse(fallOnly), PlanCourse(CourseKey("CS", "3000"))),
+            selectedCRNs = emptyList(),
+        )
+        model.update { it.copy(degreePlans = listOf(degree), plans = listOf(plan)) }
+        rule.waitForIdle()
+        rule.onNodeWithText("Generate schedules").performScrollTo().performClick()
+        val swap = "Move ZZQA 9001 to Fall 2027 and AACE 6000 to Spring 2027"
+        rule.waitUntil(timeoutMillis = 15_000) { hasNode(hasText(swap)) }
+        rule.onNodeWithText("Move ZZQA 9000", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("ZZQA 9001: no prerequisites").assertExists()
+        assertEquals(listOf(listOf(unavailable, fallOnly), listOf(partner)), requests.distinct())
+        rule.onNodeWithText(swap).performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(unavailable, CourseKey("CS", "3000"), partner), model.user.value.plans.single().courses.map { it.key })
+        assertEquals(listOf(unavailable, partner), model.user.value.degreePlans.single().terms.first().courses.map { it.key })
     }
 
     @Test fun untimedRowBackReturnsToScheduleWithPlanStateKept() {

@@ -1747,8 +1747,11 @@ class ScheduleReorderBridgeTests {
         val blockers = ScheduleBlockerAnalysis(options = keys.map {
             ScheduleBlockerOption(listOf(CourseKey.parse(it)!!), 1, false)
         })
-        return ScheduleReorderSuggestions.fromHistory(blockers, plan, Term("202710", "Fall 2026 Semester"), history()) {
-            PrerequisiteLookup.None
+        return runBlocking {
+            ScheduleReorderSuggestions.load(
+                blockers.allBlockingCourses, plan, Term("202710", "Fall 2026 Semester"),
+                historyOf = { history() }, prerequisites = { PrerequisiteLookup.None },
+            ).options
         }
     }
 
@@ -1907,13 +1910,13 @@ class ScheduleReorderBridgeTests {
         val plan = degreePlan()
         val fall2026 = Term("202710", "Fall 2026 Semester")
         val result = ScheduleReorderSuggestions.load(
-            listOf(CourseKey.parse("CS 9001")!!), plan, fall2026, emptyList(),
+            listOf(CourseKey.parse("CS 9001")!!), plan, fall2026,
             historyOf = { _ -> error("looked up") },
         )
         assertTrue(result.options.isEmpty())
         val summer = Term("202750", "Summer Full 2027 Semester")
         val other = ScheduleReorderSuggestions.load(
-            listOf(CourseKey.parse("CS 3386")!!), plan, summer, emptyList(),
+            listOf(CourseKey.parse("CS 3386")!!), plan, summer,
             historyOf = { _ -> error("looked up") },
         )
         assertTrue(other.options.isEmpty())

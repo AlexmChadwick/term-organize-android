@@ -156,8 +156,13 @@ class CourseInfoStore(
         if (pending.isEmpty()) return
         loading += pending
         version += 1
-        val results = repository.lookup(pending, indexes)
-        for (key in pending) if (key in loading) receive(results[key] ?: CourseInfoLookup.Failed, key)
+        try {
+            val results = repository.lookup(pending, indexes)
+            for (key in pending) if (key in loading) receive(results[key] ?: CourseInfoLookup.Failed, key)
+        } finally {
+            // A cancelled schedule lookup must leave these courses available to the next plan.
+            loading.removeAll(pending.toSet())
+        }
     }
 
     fun equivalenceSuggestions(

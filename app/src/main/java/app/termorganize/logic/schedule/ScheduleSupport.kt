@@ -720,9 +720,8 @@ object ScheduleNoResultsText {
         return parts.joinToString(" · ")
     }
 
-    /** Shown with move suggestions when no offering history has been loaded to check them against. */
     const val UNKNOWN_HISTORY =
-        "Offering history isn\u2019t loaded, so check when these courses are taught before you move them. Opening the Degree tab loads it."
+        "Some offering history is unavailable. Check when these courses are taught before you move them."
 
     fun isUncertain(reason: String): Boolean =
         reason.contains("unknown", ignoreCase = true) || reason.contains("couldn’t", ignoreCase = true)
@@ -1097,24 +1096,10 @@ object ScheduleReorderApplication {
 }
 
 object ScheduleReorderSuggestions {
-    /** Both Swift generator screens consider the first four distinct blockers across all options. */
-    fun fromHistory(
-        blockers: ScheduleBlockerAnalysis,
-        degreePlan: DegreePlan,
-        term: Term,
-        history: OfferingHistory,
-        offeredForZero: (CourseKey) -> Boolean = { false },
-        prerequisites: (CourseKey) -> PrerequisiteLookup,
-    ): List<ScheduleReorderOption> {
-        val origin = degreePlan.sorted().termMatching(term) ?: return emptyList()
+    /** Limit the search before filtering to courses in the matching semester. */
+    fun candidates(blocking: List<CourseKey>, origin: DegreePlanTerm): List<CourseKey> {
         val inSemester = origin.courses.mapNotNull { it.key }.toSet()
-        val candidates = blockers.allBlockingCourses.take(4).filter { it in inSemester }
-        if (candidates.isEmpty()) return emptyList()
-        val found = DegreePlanReordering.suggestions(
-            degreePlan, origin.id, candidates, history, prerequisites, degreePlan.declaredEquivalences,
-            firstRowPerCourse = true, offeredForZero = offeredForZero,
-        )
-        return preferSingleMoves(found).map { option(it, origin) }
+        return blocking.distinct().take(4).filter { it in inSemester }
     }
 
     private fun preferSingleMoves(found: List<DegreePlanReordering.Suggestion>): List<DegreePlanReordering.Suggestion> =
@@ -1135,27 +1120,37 @@ object ScheduleReorderSuggestions {
         blocking: List<CourseKey>,
         degreePlan: DegreePlan,
         term: Term,
-        indexes: List<CatalogIndex>,
-        historyOf: suspend (List<CourseKey>) -> OfferingHistory = { OfferingHistory(checkedKeys = it.toSet()) },
-        prerequisites: (CourseKey) -> PrerequisiteLookup = { PrerequisiteLookup.None },
+        historyOf: suspend (List<CourseKey>) -> OfferingHistory,
+        prerequisites: (CourseKey) -> PrerequisiteLookup = { PrerequisiteLookup.Unknown },
         equivalences: CourseEquivalences = CourseEquivalences.none,
+        offeredForZero: (CourseKey) -> Boolean = { false },
     ): ScheduleReorderResult {
         val plan = degreePlan.sorted()
-        val origin = plan.terms.firstOrNull { it.matches(term) } ?: return ScheduleReorderResult()
-        val inSemester = origin.courses.mapNotNull { it.key }.toSet()
-        val candidates = blocking.filter { it in inSemester }
+        val origin = plan.termMatching(term) ?: return ScheduleReorderResult()
+        val candidates = candidates(blocking, origin)
         if (candidates.isEmpty()) return ScheduleReorderResult()
-        val later = plan.terms.dropWhile { it.id != origin.id }.drop(1).flatMap { termRow -> termRow.courses.mapNotNull { it.key } }
+        val later = plan.terms.dropWhile { it.id != origin.id }.drop(1)
+            .flatMap { row -> row.courses.mapNotNull { it.key } }.distinct() - candidates.toSet()
         var history = historyOf(candidates)
-        fun suggestions() = DegreePlanReordering.suggestions(
-            degreePlan, origin.id, candidates, history, prerequisites, equivalences, firstRowPerCourse = true,
-        )
-        var found = preferSingleMoves(suggestions())
+        fun suggestions() = preferSingleMoves(DegreePlanReordering.suggestions(
+            degreePlan, origin.id, candidates, history, prerequisites, equivalences,
+            firstRowPerCourse = true, offeredForZero = offeredForZero,
+        ))
+        var found = suggestions()
         if (found.none { it.moves.size == 1 } && later.isNotEmpty()) {
-            history = history.merging(historyOf(later))
-            found = suggestions()
+            val partnerHistory = historyOf(later)
+            if (partnerHistory.checkedTerms.isNotEmpty()) {
+                history = history.merging(partnerHistory)
+                found = suggestions()
+            }
         }
-        return ScheduleReorderResult(found.map { option(it, origin) }, history.checkedTerms.isNotEmpty())
+        val known = found.all { suggestion ->
+            suggestion.moves.all { move ->
+                val target = plan.terms.firstOrNull { it.id == move.to } ?: suggestion.addsSemester
+                target != null && history.isLikelyOffered(move.course, target.season) != null
+            }
+        }
+        return ScheduleReorderResult(found.map { option(it, origin) }, known)
     }
 
     fun option(suggestion: DegreePlanReordering.Suggestion, origin: DegreePlanTerm): ScheduleReorderOption =

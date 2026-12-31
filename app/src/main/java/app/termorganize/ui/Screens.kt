@@ -165,6 +165,7 @@ import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleGenerationResult
 import app.termorganize.logic.schedule.ScheduleNotice
 import app.termorganize.logic.schedule.ScheduleNoResultsText
+import app.termorganize.logic.schedule.ScheduleReorderResult
 import app.termorganize.logic.schedule.ScheduleNotices
 import app.termorganize.logic.schedule.SchedulePreferences
 import app.termorganize.logic.schedule.SchedulePreset
@@ -1149,7 +1150,7 @@ internal data class ScheduleStamp(
 private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) -> Unit) {
     val user by model.user.collectAsState()
     val index by model.index.collectAsState()
-    val offering by model.offering.collectAsState()
+    val degree = user.degreePlans.firstOrNull { it.isPrimary }
     val term = index?.term?.code
     val plans = user.plans.filter { term == null || it.termCode == term }
     val selectedId = plans.firstOrNull { it.id == ui.selectedId }?.id ?: (plans.firstOrNull { it.isPrimary } ?: plans.firstOrNull())?.id
@@ -1292,14 +1293,22 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     Text(reason.title, style = MaterialTheme.typography.titleSmall)
                     reason.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 }
-                val moves = analysis?.blockers?.let { model.scheduleMoves(it) }.orEmpty()
-                if (moves.isNotEmpty() && offering.checkedTerms.isEmpty()) {
-                    Text(ScheduleNoResultsText.UNKNOWN_HISTORY, style = MaterialTheme.typography.bodyMedium)
-                }
-                moves.forEach { option ->
-                    TextButton(onClick = { model.applyReorder(plan.id, option); ui.clear() }) { Text(option.title) }
-                    option.reasons.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
+                val blocking = analysis?.blockers?.allBlockingCourses.orEmpty()
+                val catalog = index
+                if (catalog != null && degree != null && blocking.isNotEmpty()) {
+                    var moves by remember(plan, degree, catalog, blocking) { mutableStateOf<ScheduleReorderResult?>(null) }
+                    LaunchedEffect(plan, degree, catalog, blocking) {
+                        moves = model.scheduleMoves(plan, degree, catalog, blocking)
+                    }
+                    if (moves == null) Text("Checking course offerings and prerequisites…")
+                    if (moves?.historyKnown == false) {
+                        Text(ScheduleNoResultsText.UNKNOWN_HISTORY, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    moves?.options?.forEach { option ->
+                        TextButton(onClick = { model.applyReorder(plan.id, option); ui.clear() }) { Text(option.title) }
+                        option.reasons.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
             result.schedules.take(12).forEachIndexed { indexNumber, schedule ->
