@@ -24,8 +24,9 @@ class EmailScrubPathTests {
         Instructor("Dot, C", false, "c@neu.edu."),
         Instructor("Mixed, D", false, "d@example.com, d2@NEU.edu"),
         Instructor("Clean, E", false, "e@northeastern.edu"),
+        Instructor("Padded, F", false, "f@neu.edu\n"),
     )
-    private val cleaned = listOf(null, null, null, "d2@NEU.edu", "e@northeastern.edu")
+    private val cleaned = listOf(null, null, null, "d2@NEU.edu", "e@northeastern.edu", null)
 
     private fun catalog() = TermCatalog(
         term = Term("202710", "Fall 2026 Semester"),
@@ -43,6 +44,7 @@ class EmailScrubPathTests {
         assertEquals(emptyList<String>(), LogicTests.rawEmailViolations(raw))
         assertTrue(raw.contains("d2@NEU.edu"))
         assertTrue(!raw.contains("husky"))
+        assertTrue(!raw.contains("f@neu.edu"))
     }
 
     @Test fun loadScrubsDownloadedCatalog() {

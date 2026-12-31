@@ -117,6 +117,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -176,6 +177,7 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -2199,9 +2201,18 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
     val user by model.user.collectAsState()
     val prefs = user.preferences
     val context = LocalContext.current
-    var license by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        license = runCatching { context.assets.open("legal/LICENSE.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
+    var legalTexts by remember { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(context) {
+        legalTexts = withContext(Dispatchers.IO) {
+            val files = LegalText.OSS_NOTICES.mapNotNull { it.noticeAsset } + "LICENSE.txt"
+            files.associateWith { file ->
+                try {
+                    context.assets.open("legal/$file").bufferedReader().use { it.readText().trimEnd() }
+                } catch (_: IOException) {
+                    "Could not load this license notice."
+                }
+            }
+        }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
@@ -2232,31 +2243,39 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
         )
         Text("Source code", style = MaterialTheme.typography.titleSmall)
         Text(
-            "This Android app is a modified version of Term Organize. Under AGPL-3.0 section 13, the corresponding source is offered at ${LegalText.SOURCE_CODE_URL}. SearchNEU, by Sandbox, is at ${LegalText.SEARCHNEU_URL}.",
+            "This Android app is a modified version of Term Organize. Under AGPL-3.0, the corresponding source is offered at ${LegalText.SOURCE_CODE_URL}. SearchNEU, by Sandbox, is at ${LegalText.SEARCHNEU_URL}.",
             style = MaterialTheme.typography.bodyMedium,
         )
         TextButton(
             onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(LegalText.SOURCE_CODE_URL))) },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text("View source code") }
-        if (license.isNotBlank()) {
-            Text("GNU AGPL-3.0-only", style = MaterialTheme.typography.titleSmall)
+        legalTexts["LICENSE.txt"]?.let { license ->
+            Text("GNU AGPL-3.0-only", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
             Text(license.take(1800) + if (license.length > 1800) "…" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Text("Open source licenses", style = MaterialTheme.typography.titleSmall)
+        Text("Open source licenses", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text(
             "These libraries keep their own licenses. They are not part of the AGPL grant.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         LegalText.OSS_NOTICES.forEach { notice ->
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(notice.name, style = MaterialTheme.typography.titleSmall)
+            Column(
+                modifier = Modifier.semantics { isTraversalGroup = true },
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(notice.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                 Text(notice.holder, style = MaterialTheme.typography.bodyMedium)
                 TextButton(
                     onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(notice.url))) },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        contentDescription = "${notice.license} for ${notice.name}"
+                    },
                 ) { Text(notice.license) }
+                notice.noticeAsset?.let { legalTexts[it] }?.let { body ->
+                    Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
         Text("Version ${app.termorganize.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

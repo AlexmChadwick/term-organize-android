@@ -39,7 +39,7 @@ if [ -z "$all" ]; then
 fi
 while IFS= read -r class; do
   members=$("$javap" -p "$class")
-  if [ "$(basename "$class")" = 'BannerParsers$ConditionNode.class' ]; then
+  if [ "$(basename "$class")" = "BannerParsers\$ConditionNode.class" ]; then
     members=$(grep -vE '[[:space:]]setAnd\(boolean\);' <<< "$members" || true)
   fi
   if grep -E '[[:space:]]set[A-Za-z0-9_$]*\(' <<< "$members"; then

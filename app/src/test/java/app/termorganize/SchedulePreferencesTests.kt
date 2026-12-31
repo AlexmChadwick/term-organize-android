@@ -259,10 +259,27 @@ class SchedulePreferencesFilterTests {
         assertEquals(setOf(setOf("INPERSON"), setOf("FULL")), crnSets(generate(listOf(course), prefs)))
     }
 
-    @Test fun sectionsWithoutASeatLimitAreNeverFull() {
+    @Test fun sectionsWithoutASeatLimitOrQueuePassTheSeatPreference() {
         val course = course("CS", "3000", listOf(section("OPEN", "CS", "3000", listOf(1), 9.0, 10.0, seats = 0, capacity = 0)))
         val prefs = SchedulePreferences(seats = SeatPolicy.OPEN_ONLY)
         assertEquals(1, generate(listOf(course), prefs).totalFound)
+    }
+
+    @Test fun queueTakesPriorityEvenWhenSeatCapacityIsUnknown() {
+        val queued = section("Q", "CS", "3000", listOf(1), 9.0, 10.0, seats = 2, capacity = 0)
+            .copy(waitlistCount = 1)
+        val openOnly = SchedulePreferences(seats = SeatPolicy.OPEN_ONLY)
+        val waitlistOk = SchedulePreferences(seats = SeatPolicy.WAITLIST_OK)
+        fun courses(s: CourseSection) = listOf(course("CS", "3000", listOf(s)))
+        assertEquals(0, generate(courses(queued), openOnly).totalFound)
+        assertEquals(0, generate(courses(queued), waitlistOk).totalFound)
+        assertTrue(SchedulePreferenceRules.reasons(listOf(queued), openOnly).none { it.text == "All sections open" })
+
+        val withRoom = queued.copy(waitlistCapacity = 2, waitlistRemaining = 1)
+        val result = generate(courses(withRoom), waitlistOk).schedules.single()
+        assertEquals(listOf("1 waitlisted section"), result.reasons.map { it.text })
+        val cleared = generate(courses(queued.copy(waitlistCount = 0)), openOnly).schedules.single()
+        assertEquals(listOf("All sections open"), cleared.reasons.map { it.text })
     }
 
     @Test fun maxClassesPerDayLimitsHowManySectionsShareADay() {
