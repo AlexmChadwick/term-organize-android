@@ -3,6 +3,7 @@
 
 package app.termorganize
 
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,6 +25,7 @@ import app.termorganize.core.banner.BannerParsers
 import app.termorganize.core.banner.FakeBannerClient
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseInfo
+import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.CourseKey
 import app.termorganize.data.AppDatabase
@@ -37,8 +39,13 @@ import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.rules.ExternalResource
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +59,12 @@ import org.robolectric.annotation.Config
 class ScheduleRootTest {
     private val fallOnly = CourseKey("ZZQA", "9001")
     private val unavailable = CourseKey("ZZQA", "9000")
+    private val missingPrerequisite = CourseKey("ZZQA", "9002")
+    private val needsEquivalent = CourseKey("ZZQA", "9003")
+    private val completed = CourseKey("ZZQA", "1000")
+    private val equivalent = CourseKey("ZZQA", "1001")
+    private val stalled = CourseKey("ZZQA", "9004")
+    private var summerResponse: CompletableDeferred<Unit>? = null
     private val partner = CourseKey("AACE", "6000")
     private val requests = java.util.concurrent.CopyOnWriteArrayList<List<CourseKey>>()
 
@@ -76,12 +89,20 @@ class ScheduleRootTest {
         ) {
             override suspend fun fetchOfferedCourses(term: String, courses: List<CourseKey>): Set<CourseKey> {
                 requests.add(courses)
-                return if (term == "202710" && fallOnly in courses) setOf(fallOnly) else emptySet()
+                if (term == "202650") summerResponse?.await()
+                return if (term == "202710") courses.intersect(setOf(fallOnly, missingPrerequisite, needsEquivalent)) else emptySet()
             }
 
             override suspend fun fetchCourseInfo(
                 course: CourseKey, term: String, subjects: suspend () -> BannerParsers.SubjectLookup,
-            ): CourseInfo? = if (course == fallOnly) CourseInfo(course, "Fall course", sourceTerm = term) else null
+            ): CourseInfo? = when (course) {
+                fallOnly -> CourseInfo(course, "Fall course", sourceTerm = term)
+                completed -> CourseInfo(course, "Completed", equivalents = listOf(equivalent), sourceTerm = term)
+                needsEquivalent -> CourseInfo(course, "Advanced", prerequisites = Requisite.CourseReq(equivalent), sourceTerm = term)
+                missingPrerequisite -> CourseInfo(course, "Blocked", prerequisites = Requisite.CourseReq(unavailable), sourceTerm = term)
+                stalled -> awaitCancellation()
+                else -> null
+            }
         }
     }
 
@@ -124,6 +145,26 @@ class ScheduleRootTest {
     }
 
     private fun options() = rule.onAllNodesWithTag("schedule-option").fetchSemanticsNodes().size
+
+    @Test fun choosingAnotherGeneratedOptionKeepsTheListAndSavesItsSections() {
+        openSchedule()
+        val plan = model.user.value.plans.single()
+        val choices = model.generate(plan).schedules
+        generate()
+        val shown = options()
+        assertTrue(shown >= 2)
+        assertTrue(choices[0].crns != choices[1].crns)
+        for (i in 0..1) {
+            rule.onNodeWithText("Option ${i + 1}").performScrollTo().performClick()
+            rule.waitForIdle()
+            assertEquals(shown, options())
+            assertEquals(choices[i].crns, model.user.value.plans.single().selectedCRNs)
+            assertPlansSaved()
+        }
+        model.forgetSections(plan.id, choices[1].crns - "35746")
+        rule.waitForIdle()
+        assertEquals(0, options())
+    }
 
     @Test fun generatorExplainsEachBlockedCourseEvenWhenNoAlternativeFits() {
         openSchedule()
@@ -177,6 +218,7 @@ class ScheduleRootTest {
         rule.onNodeWithText("Offering history unknown").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Move ZZZZ 9999 to ${later.shortName}").performScrollTo().performClick()
         rule.waitForIdle()
+        rule.onNode(hasText("Moved ZZZZ 9999 to ${later.shortName}") and polite).assertExists()
         assertEquals(
             listOf(CourseKey("CS", "3000"), CourseKey("AACE", "6000")),
             model.user.value.plans.single().courses.map { it.key },
@@ -191,6 +233,71 @@ class ScheduleRootTest {
         assertEquals(before, model.user.value)
         assertEquals(0, options())
         assertPlansSaved()
+    }
+
+    private val polite = SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite)
+
+    private fun movePlan(vararg keys: CourseKey) = DegreePlan(
+        name = "Degree", isPrimary = true,
+        terms = listOf(
+            DegreePlanTerm(
+                season = PlanSeason.SPRING, year = 2027,
+                courses = keys.map { DegreePlanCourse.of(it, it.description, 3.0) },
+            ),
+            DegreePlanTerm(season = PlanSeason.FALL, year = 2027),
+        ),
+    )
+
+    @Test fun moveLookupAnnouncesLoadingAndTheNumberOfSuggestions() {
+        openSchedule()
+        val response = CompletableDeferred<Unit>()
+        summerResponse = response
+        val plan = model.user.value.plans.single().copy(courses = listOf(PlanCourse(fallOnly)), selectedCRNs = emptyList())
+        model.update { it.copy(plans = listOf(plan), degreePlans = listOf(movePlan(fallOnly))) }
+        rule.waitForIdle()
+        try {
+            rule.onNodeWithText("Generate schedules").performScrollTo().performClick()
+            rule.onNode(hasText("Checking course offerings and prerequisites…") and polite).assertExists()
+        } finally {
+            response.complete(Unit)
+        }
+        rule.waitUntil(timeoutMillis = 10_000) { hasNode(hasText("Move ZZQA 9001 to Fall 2027")) }
+        rule.onNode(hasText("1 move suggested.") and polite).assertExists()
+    }
+
+    @Test fun aStalledCourseCannotEraseKnownPrerequisitesAndEquivalences() {
+        openSchedule()
+        val index = model.index.value!!
+        val blocking = listOf(missingPrerequisite, needsEquivalent)
+        val plan = model.user.value.plans.single().copy(courses = blocking.map { PlanCourse(it) }, selectedCRNs = emptyList())
+        val degree = movePlan(missingPrerequisite, needsEquivalent).copy(
+            completed = listOf(DegreePlanCourse.of(completed, "Completed", 3.0)),
+        )
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            model.update { it.copy(plans = listOf(plan), degreePlans = listOf(degree)) }
+            val known = model.scheduleMoves(plan, degree, index, blocking, dispatcher)
+            assertEquals(listOf(needsEquivalent), known.options.single().movedAway)
+            val expanded = degree.copy(completed = degree.completed + DegreePlanCourse.of(stalled, "Pending", 3.0))
+            model.update { it.copy(degreePlans = listOf(expanded)) }
+            val result = model.scheduleMoves(plan, expanded, index, blocking, dispatcher)
+            assertEquals(listOf(needsEquivalent), result.options.single().movedAway)
+            assertTrue("Prerequisites still met" in result.options.single().reasons)
+        }
+    }
+
+    @Test fun aStalledSummerLookupKeepsTheFallOfferingAnswer() {
+        openSchedule()
+        val index = model.index.value!!
+        val plan = model.user.value.plans.single().copy(courses = listOf(PlanCourse(fallOnly)), selectedCRNs = emptyList())
+        val degree = movePlan(fallOnly)
+        model.update { it.copy(plans = listOf(plan), degreePlans = listOf(degree)) }
+        summerResponse = CompletableDeferred()
+        runTest {
+            val result = model.scheduleMoves(plan, degree, index, listOf(fallOnly), StandardTestDispatcher(testScheduler))
+            assertTrue(result.historyKnown)
+            assertTrue("Offered in Fall 2026" in result.options.single().reasons)
+        }
     }
 
     @Test fun directScheduleEntryChecksHistoryAndPrerequisitesBeforeOfferingASwap() {

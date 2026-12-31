@@ -1924,6 +1924,28 @@ class ScheduleReorderBridgeTests {
         assertEquals(listOf("33333"), after.plans.single().selectedCRNs)
     }
 
+    @Test fun movingAnUnpinnedRepeatRemovesOnlyTheFirstPinWhenAllScheduleRowsArePinned() {
+        val base = degreePlan()
+        val repeated = listOf(planned("CS 3386"), planned("CS 3386"))
+        val degree = base.copy(terms = listOf(base.terms.first().copy(courses = repeated), base.terms.last()))
+        val option = moves(degree, "CS 3386").single()
+        val key = CourseKey("CS", "3386")
+        val index = catalog("11111" to "CS 3386", "33333" to "CS 3386")
+        for (pins in listOf(listOf("33333"), listOf("33333", "11111"))) {
+            val data = userData(degree, selected = pins)
+            val plan = data.plans.single().copy(
+                courses = pins.map { PlanCourse(key, crn = it) },
+                favoriteCombinations = pins.map { listOf(it) },
+            )
+            val before = data.copy(plans = listOf(plan))
+            val after = requireNotNull(ScheduleReorderApplication.apply(option, plan.id, before, index))
+            assertEquals(repeated.drop(1), after.degreePlans.single().terms.first().courses)
+            assertEquals(plan.courses.drop(1), after.plans.single().courses)
+            assertEquals(pins.drop(1), after.plans.single().selectedCRNs)
+            assertEquals(plan.favoriteCombinations.drop(1), after.plans.single().favoriteCombinations)
+        }
+    }
+
     @Test fun repeatedRowsDoNotCrowdOutALaterBlocker() {
         val base = degreePlan()
         val repeated = (1..5).map { planned("CS 3386") }

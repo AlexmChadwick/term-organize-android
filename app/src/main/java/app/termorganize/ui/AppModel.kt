@@ -108,6 +108,7 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -514,7 +515,8 @@ class AppModel internal constructor(
         degree: DegreePlan,
         index: CatalogIndex,
         blocking: List<CourseKey>,
-    ): ScheduleReorderResult = withContext(Dispatchers.IO) {
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): ScheduleReorderResult = withContext(dispatcher) {
         val origin = degree.sorted().termMatching(index.term)
         if (plan.termCode != index.term.code || origin == null ||
             ScheduleReorderSuggestions.candidates(blocking, origin).isEmpty()
