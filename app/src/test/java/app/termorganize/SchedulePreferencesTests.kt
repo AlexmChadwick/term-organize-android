@@ -1616,7 +1616,7 @@ class ScheduleReorderBridgeTests {
             plan, origin.id, listOf(CourseKey.parse("CS 3386")!!), history(), { PrerequisiteLookup.None }, app.termorganize.core.model.CourseEquivalences.none,
         )
         val single = found.first { it.moves.size == 1 }
-        val option = ScheduleReorderSuggestions.option(single, origin)
+        val option = ScheduleReorderSuggestions.option(single, origin, plan)
         assertEquals("Move CS 3386 to Spring 2027", option.title)
         assertEquals("Moved CS 3386 to Spring 2027", option.appliedText)
         assertEquals(listOf(CourseKey.parse("CS 3386")), option.movedAway)
@@ -1637,7 +1637,7 @@ class ScheduleReorderBridgeTests {
             plan, origin.id, listOf(CourseKey.parse("CS 3386")!!), history(), { PrerequisiteLookup.None }, app.termorganize.core.model.CourseEquivalences.none,
         )
         val swap = found.first { it.moves.size == 2 }
-        val option = ScheduleReorderSuggestions.option(swap, origin)
+        val option = ScheduleReorderSuggestions.option(swap, origin, plan)
         assertEquals(listOf(CourseKey.parse("CS 3386")), option.movedAway)
         assertEquals(listOf(CourseKey.parse("CS 4100")), option.movedIn)
         assertEquals("CS 3386 comes out of this schedule. CS 4100 will be added to it if it\u2019s offered this term.", option.scheduleEffect)
@@ -1649,7 +1649,7 @@ class ScheduleReorderBridgeTests {
         val found = app.termorganize.logic.degree.DegreePlanReordering.suggestions(
             plan, origin.id, listOf(CourseKey.parse("CS 3386")!!), history(), { PrerequisiteLookup.None }, app.termorganize.core.model.CourseEquivalences.none,
         )
-        val option = ScheduleReorderSuggestions.option(found.first(), origin)
+        val option = ScheduleReorderSuggestions.option(found.first(), origin, plan)
         assertTrue(option.addsSemester)
         val changed = option.apply(plan)
         assertEquals(2, changed.terms.size)
@@ -1673,7 +1673,7 @@ class ScheduleReorderBridgeTests {
     }
 
     @Test fun titlesThatAreNotMovesStillReadSensibly() {
-        val option = ScheduleReorderOption("x", "Something else", emptyList(), false, emptyList(), emptyList()) { it }
+        val option = ScheduleReorderOption("x", "Something else", emptyList(), false, emptyList(), emptyList(), degreePlan()) { it }
         assertEquals("Updated your degree plan", option.appliedText)
         assertEquals("", option.scheduleEffect)
     }
