@@ -85,7 +85,7 @@ class CalendarExportButtonTest {
         pick()
         provideCalendars()
         rule.onNodeWithText("Add events").performClick()
-        rule.waitUntil(10_000) { reports.isNotEmpty() }
+        rule.waitUntil(10_000) { rule.runOnIdle { reports.isNotEmpty() } }
         assertEquals(ScheduleCalendarOutcome.Added(1).toString(), reports.single())
         assertEquals(3L, resolver.insertStatements.single().contentValues.getAsLong(Events.CALENDAR_ID))
     }

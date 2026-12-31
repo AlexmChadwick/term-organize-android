@@ -42,14 +42,17 @@ class AppUiTest {
 
     @Test fun providerPathsNeverReachSharedJsonOrRestoredBackups() {
         val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
-        rule.waitUntil(timeoutMillis = 60_000) { model.index.value != null }
+        // Drain the Robolectric main looper as the catalog and each import return from IO.
+        rule.waitUntil(timeoutMillis = 60_000) { rule.runOnIdle { model.index.value != null } }
         val uri = Uri.parse("content://test.documents/document/volumeA%3Aprivate%2Farchive%2Fsource.pdf")
         assertEquals("volumeA:private/archive/source.pdf", uri.lastPathSegment)
         val resolver = shadowOf(rule.activity.contentResolver)
         val bytes = DegreePlanPdf.render(DegreePlan(name = "Sample plan"), includeStudent = false)
         resolver.registerInputStream(uri, bytes.inputStream())
         rule.runOnIdle { model.importUri(uri) }
-        rule.waitUntil(timeoutMillis = 15_000) { model.user.value.degreePlans.any { it.name == "Sample plan" } }
+        rule.waitUntil(timeoutMillis = 15_000) {
+            rule.runOnIdle { model.user.value.degreePlans.any { it.name == "Sample plan" } }
+        }
 
         fun checkExport(name: String) {
             val data = model.user.value
@@ -68,7 +71,9 @@ class AppUiTest {
         val backup = Uri.parse("content://test.documents/document/old.json")
         resolver.registerInputStream(backup, legacy.byteInputStream())
         rule.runOnIdle { model.importUser(backup) }
-        rule.waitUntil(timeoutMillis = 15_000) { model.user.value.degreePlans.singleOrNull()?.name == "Restored plan" }
+        rule.waitUntil(timeoutMillis = 15_000) {
+            rule.runOnIdle { model.user.value.degreePlans.singleOrNull()?.name == "Restored plan" }
+        }
         checkExport("Restored plan")
     }
 
