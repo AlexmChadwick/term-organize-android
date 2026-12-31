@@ -22,7 +22,7 @@ class BannerEmailTest {
 
     @Test fun bannerNeverKeepsAnAddressFragmentAfterWhitespace() {
         assertNull(email("of\u00A0fice@neu.edu"))
-        for (space in listOf("\u2009", "\u202F", "\t", "\r\n")) {
+        for (space in listOf("\u2009", "\u202F", "\t", "\r\n", "\u0085")) {
             val malformed = "of${space}fice@neu.edu"
             assertNull(email(malformed))
             assertEquals("a@NEU.edu", email("$malformed, a@NEU.edu"))

@@ -300,11 +300,11 @@ data class Instructor(
 
     companion object {
         private val allowedEmailDomains = setOf("northeastern.edu", "neu.edu")
-        private val emailSeparators = Regex("""[\s,;<>]+""")
 
         private fun isInstitutionalAddress(candidate: String): Boolean {
             val at = candidate.indexOf('@')
-            if (at < 1 || at != candidate.lastIndexOf('@') || candidate.any { it.isWhitespace() }) return false
+            if (at < 1 || at != candidate.lastIndexOf('@')) return false
+            if (candidate.any { it.isWhitespace() || it.isISOControl() }) return false
             val domain = candidate.substring(at + 1)
             if (domain.any { it.code > 0x7F }) return false
             return domain.lowercase(Locale.ROOT) in allowedEmailDomains
@@ -313,7 +313,8 @@ data class Instructor(
         fun institutionalEmail(email: String?): String? = email
             // Check the field before splitting so a separator cannot hide edge whitespace.
             ?.takeIf { it == it.trim() }
-            ?.split(emailSeparators)
+            // Keep non-ASCII spaces and control characters inside the candidate for rejection.
+            ?.split(' ', ',', ';', '<', '>')
             ?.filter(::isInstitutionalAddress)
             ?.joinToString(" ")
             ?.takeIf { it.isNotEmpty() }

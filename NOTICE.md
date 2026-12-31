@@ -126,14 +126,10 @@ Android-only changes:
 - Persistence is a Room JSON document plus export and import. CloudKit is not used.
 - Home-screen widgets use Glance. Background seat checks use WorkManager.
 
-Settings offers the corresponding source at <https://github.com/AlexmChadwick/term-organize-android>
-(`LegalText.SOURCE_CODE_URL`) and credits SearchNEU's source at
-<https://github.com/sandboxnu/searchneu>.
-
 ## Third-party software
 
-The release build includes these libraries, some of them brought in by others. They keep their
-own licenses, are not part of the AGPL grant, and are not derived from SearchNEU.
+The release build includes these libraries. They keep their own licenses, are not part of
+the AGPL grant, and are not derived from SearchNEU.
 
 | Component | Copyright | License |
 | --- | --- | --- |
@@ -147,11 +143,9 @@ own licenses, are not part of the AGPL grant, and are not derived from SearchNEU
 | SLF4J API | QOS.ch Sarl | [MIT](https://opensource.org/license/mit) |
 | Public Suffix List (inside OkHttp) | The Public Suffix List contributors | [MPL-2.0](https://mozilla.org/MPL/2.0/) |
 
-The MIT and BSD license texts and the Public Suffix List notice ship in the app as
-[`assets/legal/THIRD_PARTY_NOTICES.txt`](app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt).
-Settings shows them under **Open source licenses**, with a link for each component. Libraries
-used only to build or test the app are not listed. SF Symbols and Apple frameworks are not used.
-
-Northeastern course and catalog text remains © Northeastern University and is not covered by
-the AGPL grant. The app is unofficial and is not affiliated with Northeastern University or
-Sandbox.
+Settings lists each component under **Open source licenses** and links to its license.
+It displays the [SLF4J license](app/src/main/assets/legal/SLF4J.txt),
+[Protocol Buffers license](app/src/main/assets/legal/PROTOBUF.txt) and
+[Public Suffix List notice](app/src/main/assets/legal/PUBLIC_SUFFIX_LIST.txt).
+The app also bundles the full [Apache License 2.0](app/src/main/assets/legal/APACHE-2.0.txt).
+Libraries used only to build or test the app are not listed.

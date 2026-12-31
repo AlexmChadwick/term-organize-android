@@ -36,7 +36,7 @@ Fall 2026 (`assets/catalog/term-202710.json.gz`) and Spring 2027 (view only, `as
 
 Presets cover morning person, night owl, long weekends, and compact days (`logic/schedule/Schedule.kt`). A short description of the week ("nothing after 4pm", "Fridays off", "in person") is parsed on the device (`logic/nl/PreferencesParser.kt`, `ui/Screens.kt`). Generate builds non-overlapping combinations, scores them, and shows reasons. When nothing fits, the screen lists blockers, conflicts, and move suggestions (`logic/schedule/ScheduleEngine.kt`, `ui/Screens.kt`). A matching semester on a degree plan can fill the schedule (`ui/AppModel.kt`).
 
-**Calendar export.** Share an `.ics` file or add events to a device calendar. Export includes weekly meetings with usable times, days and dates, plus the first final per selected section if it has a valid date. Direct insertion needs access to find and write a calendar. You can also share a PNG listing up to 12 sections and copy selected CRNs to the clipboard (`logic/schedule/ScheduleExport.kt`, `ui/AppModel.kt`, `ui/Screens.kt`).
+**Calendar export.** Use **.ics** to share your schedule with a calendar app. The **Android Calendar** button requests only write access. It also needs read access to find a calendar, so a denied lookup can close the app before it adds any events. Export includes weekly meetings with usable times, days and dates, plus the first final per selected section if it has a valid date. You can also share a PNG listing up to 12 sections and copy selected CRNs to the clipboard (`logic/schedule/ScheduleExport.kt`, `ui/AppModel.kt`, `ui/Screens.kt`).
 
 **Degree plan.** Import a degree-audit "View Plan" PDF from the system picker or by opening the file in the app, edit completed and planned courses, and export a PDF in the same layout (`logic/degree/DegreePlan.kt`, `logic/degree/DegreePlanPdf.kt`, `AndroidManifest.xml`, `ui/Screens.kt`). The plan warns about a course added twice and about a missing prerequisite. On a variable-credit plan row, you can step down to zero to record an attempt that earned no credit. That attempt does not satisfy a requirement or prerequisite. Co-ops and courses offered for zero credit still count. You can record that one course counts as another, and ask for suggestions when a number looks retired (`core/model/EquivalenceSuggester.kt`, `ui/Screens.kt`).
 
@@ -57,7 +57,7 @@ Presets cover morning person, night owl, long weekends, and compact days (`logic
 
 ## Instructor emails and your data
 
-Instructor email fields with leading or trailing whitespace are discarded. Inside a field, spaces, commas, semicolons and angle brackets separate addresses. Each address must have a single `@` and an exact ASCII domain of `northeastern.edu` or `neu.edu`, ignoring case. Subdomains, trailing dots and non-ASCII lookalikes fail the check (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
+Instructor email fields with leading or trailing whitespace are discarded. Inside a field, ASCII spaces, commas, semicolons and angle brackets separate addresses. Other whitespace invalidates the affected address. Each address must have a single `@` and an exact ASCII domain of `northeastern.edu` or `neu.edu`, ignoring case. Subdomains, trailing dots and non-ASCII lookalikes fail the check (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
 
 The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). The **Export data** button in Settings includes both fields in the JSON file when present. Review either file before you share it. The app writes exports to its `cache/share` directory, where copies can remain after sharing.
 
@@ -102,9 +102,13 @@ With no `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS
 
 Copy the debug APK to the phone. In Settings, Apps, Special app access, Install unknown apps, allow the file manager. Open the APK and install it. Android Studio can also run the `app` configuration.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs two jobs on Ubuntu for each push and pull request. `android` runs lint, builds the debug APK, compiles the instrumented tests, checks the release Banner code (`tools/verify-banner-release.sh`) and the documented seat wording (`tools/verify-seat-parity.py`), runs `./gradlew test` with no outside network, and uploads the debug APK. It does not run the instrumented test.
+[GitHub Actions](.github/workflows/ci.yml) runs three jobs on Ubuntu for each push and pull request.
 
-`dashes` fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
+- `android` runs lint, compiles the instrumented tests and runs `./gradlew test` with no outside network. It checks the release Banner code, the documented seat wording and the legal texts in the release APK and app bundle. It uploads only the debug APK.
+- `device` runs the instrumented tests on an offline API 35 emulator.
+- `dashes` checks added lines and tests the guard against local Git histories.
+
+The guard fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
 
 ```bash
 python3 tools/check-dashes.py origin/main...HEAD
@@ -114,7 +118,7 @@ For pull requests the guard compares the head to the merge base with the target 
 
 Unit tests read the bundled catalogs because the test source set includes `src/main/assets` (`app/build.gradle.kts`). The loader accepts `catalog/term-<code>.json.gz` or `catalog/term-<code>.json`, and decompresses gzip bytes (`ui/AppModel.kt`).
 
-`app/src/androidTest` has one instrumented test (`AppInstrumentedTest.kt`). It needs a device:
+To run the home and search flow (`AppInstrumentedTest`) and the shared Banner address tests (`BannerEmailTest`) on a device or emulator, use the following command.
 
 ```bash
 ./gradlew :app:connectedDebugAndroidTest

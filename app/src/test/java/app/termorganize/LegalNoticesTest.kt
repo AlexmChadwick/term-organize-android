@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -41,6 +42,9 @@ class LegalNoticesTest {
         }
         rule.onNodeWithText("More").performClick()
         rule.onNodeWithText("Settings and legal").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.onAllNodes(hasText("GNU AGPL-3.0-only")).fetchSemanticsNodes().isNotEmpty()
+        }
     }
 
     private fun asset(name: String, sha256: String): String {
@@ -63,12 +67,15 @@ class LegalNoticesTest {
     @Test fun settingsDisplaysEachCompleteThirdPartyNotice() {
         openSettings()
         val notices = mapOf(
-            "SLF4J.txt" to "08e409f3073001609bdad599a9903ca900ae545506a0c811fcc909bc97cd2e44",
-            "PROTOBUF.txt" to "be0f8a47e4b8a7b909636b49866afed101865fdf7730585bbce06a2128867925",
-            "PUBLIC_SUFFIX_LIST.txt" to "8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a",
+            "SLF4J API" to asset("SLF4J.txt", "08e409f3073001609bdad599a9903ca900ae545506a0c811fcc909bc97cd2e44"),
+            "Protocol Buffers (in AppSearch, DataStore, and Glance)" to
+                asset("PROTOBUF.txt", "be0f8a47e4b8a7b909636b49866afed101865fdf7730585bbce06a2128867925"),
+            "Public Suffix List (in OkHttp)" to
+                asset("PUBLIC_SUFFIX_LIST.txt", "8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a"),
         )
-        for ((file, digest) in notices) {
-            rule.onNodeWithText(asset(file, digest).trimEnd()).performScrollTo().assertIsDisplayed()
+        for ((component, text) in notices) {
+            rule.onNodeWithText(text.trimEnd()).assert(hasAnySibling(hasText(component)))
+                .performScrollTo().assertIsDisplayed()
         }
     }
 

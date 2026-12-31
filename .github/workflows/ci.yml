@@ -52,10 +52,11 @@ jobs:
       - name: Resolve unit test dependencies, lint, and build the debug APK
         run: ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
 
-      - name: Verify fixed release Banner composition
+      - name: Verify release Banner composition and packaged licenses
         run: |
-          ./gradlew --no-daemon :app:compileReleaseKotlin
+          ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease
           tools/verify-banner-release.sh
+          python3 tools/verify-legal-assets.py
 
       - name: Cache the Robolectric SDK for offline execution
         run: |
