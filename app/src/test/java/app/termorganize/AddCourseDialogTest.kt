@@ -19,7 +19,7 @@ import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.search.CourseStats
 import app.termorganize.logic.search.SearchResult
-import app.termorganize.ui.AddCourseDialog
+import app.termorganize.ui.AddCourseContent
 import app.termorganize.ui.AddCourseSearchState
 import app.termorganize.ui.CourseInfoSnapshot
 import kotlinx.coroutines.CompletableDeferred
@@ -39,6 +39,7 @@ class AddCourseDialogTest {
     private val plan = DegreePlan(name = "Plan", terms = listOf(term))
     private val added = mutableListOf<CourseKey>()
     private val byCode = mutableListOf<CourseKey>()
+    private val visible = mutableStateOf(true)
     private val field get() = rule.onNodeWithTag("add-course-field")
     private val row get() = rule.onNodeWithTag("add-course-result")
     private val button get() = rule.onNodeWithTag("add-by-code")
@@ -48,14 +49,13 @@ class AddCourseDialogTest {
     )
 
     private fun show(search: suspend (String) -> AddCourseSearchState) {
-        val visible = mutableStateOf(true)
+        // Host the production content in one window so Espresso can idle under Robolectric.
         rule.setContent {
             if (visible.value) {
-                AddCourseDialog(
+                AddCourseContent(
                     plan, term, CourseInfoSnapshot(), search,
                     onAddCourse = { added += it.key },
                     onAddCode = { byCode += it },
-                    onDismiss = { visible.value = false },
                 )
             }
         }
@@ -115,7 +115,7 @@ class AddCourseDialogTest {
         field.performTextReplacement("CS 3520")
         field.performImeAction()
         advanceSearch()
-        rule.onNodeWithText("Done").performClick()
+        rule.runOnIdle { visible.value = false }
         gate.complete(Unit)
         advanceSearch()
         field.assertDoesNotExist()
@@ -130,6 +130,7 @@ class AddCourseDialogTest {
         field.performTextReplacement("cs3520")
         advanceSearch()
         button.performClick()
+        field.performClick()
         field.performImeAction()
         advanceSearch()
         assertEquals(List(2) { CourseKey("CS", "3520") }, byCode)

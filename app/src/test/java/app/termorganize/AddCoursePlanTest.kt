@@ -3,6 +3,8 @@
 
 package app.termorganize
 
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
@@ -21,7 +23,9 @@ import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.Term
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.ui.AddCourseContent
 import app.termorganize.ui.AppModel
+import app.termorganize.ui.DegreePlanEditor
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -50,19 +54,28 @@ class AddCoursePlanTest {
     }
 
     @get:Rule(order = 1)
-    val rule = createAndroidComposeRule<MainActivity>()
+    val rule = createAndroidComposeRule<ComponentActivity>()
 
     @After fun finishTermRequest() {
         termsReady.complete(Unit)
     }
 
     private fun loadedModel(): AppModel {
-        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        val model = rule.runOnUiThread { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        rule.setContent {
+            // Exercise the editor and search together without a second Android window.
+            Box {
+                DegreePlanEditor(model, onImportPdf = {}) { plan, term, _ ->
+                    AddCourseContent(model, plan, term)
+                }
+            }
+        }
         rule.waitUntil(60_000) { rule.runOnIdle { model.index.value != null } }
         return model
     }
 
     private fun awaitTag(tag: String) {
+        rule.mainClock.advanceTimeBy(300)
         rule.waitUntil(60_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     }
 
@@ -98,7 +111,6 @@ class AddCoursePlanTest {
             model.addDegreePlan()
             model.addTerm(model.user.value.degreePlans.single().id, PlanSeason.FALL, 2027)
         }
-        rule.onNodeWithText("Degree").performClick()
         rule.onNodeWithTag("add-course-button").performScrollTo().performClick()
         rule.onNodeWithTag("add-course-field").performTextReplacement("CS 3000")
         awaitTag("add-course-result")
@@ -124,7 +136,6 @@ class AddCoursePlanTest {
         }
         val (primary, copy) = model.user.value.degreePlans
         assertNotEquals(primary.terms.first().id, copy.terms.first().id)
-        rule.onNodeWithText("Degree").performClick()
         rule.onNodeWithText(copy.name).performScrollTo().performClick()
         val buttons = rule.onAllNodesWithTag("add-course-button")
         buttons.assertCountEquals(2)
@@ -135,7 +146,7 @@ class AddCoursePlanTest {
         fun add(text: String, tag: String) {
             field.performTextReplacement(text)
             awaitTag(tag)
-            rule.onAllNodesWithTag(tag)[0].performScrollTo().performClick()
+            rule.onAllNodesWithTag(tag)[0].performClick()
             field.assertExists()
         }
         add("CS 3000", "add-course-result")
