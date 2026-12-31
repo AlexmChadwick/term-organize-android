@@ -6,8 +6,20 @@ package app.termorganize.smoke
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import app.termorganize.core.banner.appBannerProvider
+import app.termorganize.core.model.CourseSection
+import app.termorganize.core.model.DaySet
+import app.termorganize.core.model.Meeting
+import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
+import app.termorganize.data.CatalogStore
+import app.termorganize.logic.schedule.GeneratedSchedule
+import app.termorganize.logic.schedule.ScheduleGenerationResult
+import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.ui.AppModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -21,6 +33,45 @@ class ReleaseSmokeTest {
         assertThrows(IllegalStateException::class.java) { appBannerProvider().create() }
         val model = AppModel(ApplicationProvider.getApplicationContext())
         runReleaseSmoke(model, runOnMain = { it() }, idleMain = { shadowOf(Looper.getMainLooper()).idle() })
+    }
+
+    @Test fun catalogWaitsForBothBundledTermsAfterInitialAdoption() {
+        val terms = CatalogStore.bundledTermCodes.map { Term(it, "Term $it") }
+        val current = terms.maxBy { it.code }
+        val index = CatalogIndex.build(TermCatalog(term = current))
+
+        assertFalse(catalogReady(index, "", listOf(current)))
+        assertFalse(catalogReady(index, "", listOf(current, Term("999999", "Other"))))
+        assertTrue(catalogReady(index, "", terms))
+    }
+
+    private val candidate = CourseSection(
+        "10001", "TEST", "1000",
+        meetings = listOf(Meeting(DaySet.MONDAY, 540, 600, startDate = "2027-01-11", endDate = "2027-04-19")),
+    )
+
+    private fun select(vararg schedules: GeneratedSchedule) =
+        sectionToPin(candidate, ScheduleGenerationResult(schedules.toList(), totalFound = schedules.size))
+
+    @Test fun rejectsGeneratedScheduleWithoutSections() {
+        assertThrows(AssertionError::class.java) { select(GeneratedSchedule.measured(emptyList())) }
+    }
+
+    @Test fun rejectsGeneratedScheduleForAnotherCourse() {
+        val other = candidate.copy(number = "2000")
+        assertThrows(AssertionError::class.java) { select(GeneratedSchedule.measured(listOf(other))) }
+    }
+
+    @Test fun rejectsGeneratedCrnsThatDisagreeWithSections() {
+        val schedule = GeneratedSchedule.measured(listOf(candidate))
+        assertThrows(AssertionError::class.java) { select(schedule.copy(crns = listOf("10002"))) }
+    }
+
+    @Test fun pinsADatedGeneratedSectionEvenWhenItDiffersFromTheCatalogCandidate() {
+        val undated = GeneratedSchedule.measured(listOf(candidate.copy(meetings = emptyList())))
+        val dated = candidate.copy(crn = "10002")
+        assertEquals(dated, select(undated, GeneratedSchedule.measured(listOf(dated))))
+        assertThrows(AssertionError::class.java) { select(undated) }
     }
 
     @Test fun weeklyEventRequiresAllFieldsInTheSameCompleteEvent() {

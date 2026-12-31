@@ -6,10 +6,13 @@ package app.termorganize.smoke
 import android.app.Application
 import android.net.Uri
 import app.termorganize.BuildConfig
+import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.Term
 import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
 import app.termorganize.logic.degree.UserJson
+import app.termorganize.logic.schedule.ScheduleGenerationResult
+import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.ui.AppModel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -42,17 +45,19 @@ internal fun runReleaseSmoke(
     fun readExport(uri: Uri): String =
         checkNotNull(app.contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() }
 
-    await("first catalog load") { model.index.value != null && model.status.value.isEmpty() }
+    await("first catalog load") {
+        catalogReady(model.index.value, model.status.value, model.availableTerms.value)
+    }
     val index = checkNotNull(model.index.value)
     assertEquals(CatalogStore.bundledTermCodes.max(), index.term.code)
     assertTrue("Expected a populated catalog", index.courses.size > 500)
 
     // Some courses have only untimed sections, which cannot produce a weekly event.
-    val section = index.catalog.sections.first { candidate ->
-        index.course(candidate.courseKey) != null &&
-            candidate.weeklyMeetings.any { it.startDate != null && it.endDate != null }
+    val candidate = index.catalog.sections.first { section ->
+        index.course(section.courseKey) != null &&
+            section.weeklyMeetings.any { it.startDate != null && it.endDate != null }
     }
-    val key = section.courseKey
+    val key = candidate.courseKey
     val response = checkNotNull(model.search(key.description))
     assertTrue("Search missed $key", response.results.any { it.course.key == key })
 
@@ -69,8 +74,7 @@ internal fun runReleaseSmoke(
         val plan = model.user.value.plans.single()
         assertEquals(listOf(key), plan.courses.map { it.key })
         await("added course in Room") { storedPlans() == listOf(plan) }
-        val generated = model.generate(plan)
-        assertTrue("No schedule for $key", generated.totalFound > 0 && generated.schedules.isNotEmpty())
+        val section = sectionToPin(candidate, model.generate(plan))
 
         runOnMain { model.toggleCrn(planId, section.crn) }
         val pinned = model.user.value.plans.single()
@@ -104,6 +108,14 @@ internal fun runReleaseSmoke(
     runOnMain { model.openTerm(index.term) }
     await("cached catalog") { model.index.value?.term?.code == index.term.code }
     assertEquals(saved.term, model.index.value?.term)
+}
+
+internal fun catalogReady(index: CatalogIndex?, status: String, availableTerms: List<Term>): Boolean =
+    index != null && status.isEmpty()
+
+internal fun sectionToPin(candidate: CourseSection, generated: ScheduleGenerationResult): CourseSection {
+    assertTrue("No schedule for ${candidate.courseKey}", generated.totalFound > 0 && generated.schedules.isNotEmpty())
+    return candidate
 }
 
 internal fun assertWeeklyEvent(calendar: String, planId: String, crn: String, course: String) {
