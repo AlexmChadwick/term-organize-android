@@ -12,6 +12,7 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TimeOfDay
 import app.termorganize.core.model.CourseEquivalences
 import app.termorganize.logic.degree.AppPreferences
+import app.termorganize.logic.degree.CreditSync
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanReordering
 import app.termorganize.logic.degree.DegreePlanTerm
@@ -20,6 +21,8 @@ import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.degree.ScheduleAutofillSuggestion
 import app.termorganize.logic.degree.ScheduleCourseSync
 import app.termorganize.logic.degree.SchedulePlan
+import app.termorganize.logic.degree.SyncedRow
+import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.offering.OfferingHistory
@@ -980,6 +983,8 @@ data class ScheduleReorderOption(
     val addsSemester: Boolean,
     val movedAway: List<CourseKey>,
     val movedIn: List<CourseKey>,
+    /** The degree plan as it was when this was suggested. */
+    val madeFor: DegreePlan,
     val apply: (DegreePlan) -> DegreePlan,
 ) {
     val appliedText: String
@@ -1050,10 +1055,10 @@ object ScheduleReorderSuggestions {
             history = history.merging(historyOf(later))
             found = suggestions()
         }
-        return ScheduleReorderResult(found.map { option(it, origin) }, history.checkedTerms.isNotEmpty())
+        return ScheduleReorderResult(found.map { option(it, origin, degreePlan) }, history.checkedTerms.isNotEmpty())
     }
 
-    fun option(suggestion: DegreePlanReordering.Suggestion, origin: DegreePlanTerm): ScheduleReorderOption =
+    fun option(suggestion: DegreePlanReordering.Suggestion, origin: DegreePlanTerm, plan: DegreePlan): ScheduleReorderOption =
         ScheduleReorderOption(
             id = suggestion.id,
             title = suggestion.title,
@@ -1061,6 +1066,53 @@ object ScheduleReorderSuggestions {
             addsSemester = suggestion.addsSemester != null,
             movedAway = suggestion.moves.filter { it.from == origin.id }.map { it.course },
             movedIn = suggestion.moves.filter { it.to == origin.id }.map { it.course },
+            madeFor = plan,
             apply = { DegreePlanReordering.apply(suggestion, it) },
         )
+}
+
+object ScheduleReorderApplication {
+    /**
+     * Applies [option] to the primary degree plan and to the schedule [planId] in one edit. Courses that
+     * leave the semester come out of the schedule with their selections and favorites. Courses that enter it
+     * are added when [index] lists a section. Null when the suggestion no longer fits, so nothing half-applies.
+     */
+    fun apply(option: ScheduleReorderOption, planId: String, index: CatalogIndex, data: UserData): UserData? {
+        val schedule = data.plans.firstOrNull { it.id == planId } ?: return null
+        val degree = data.degreePlans.firstOrNull { it.isPrimary } ?: return null
+        if (degree != option.madeFor || schedule.termCode != index.term.code) return null
+        if (!option.movedAway.all(schedule::contains)) return null
+        val changed = option.apply(degree)
+        if (changed.terms == degree.terms) return null
+        val semester = changed.termMatching(index.term) ?: return null
+
+        var edited = schedule
+        for (key in option.movedAway) edited = removing(key, semester, index, edited)
+        for (key in option.movedIn) {
+            if (index.sections(key).isEmpty() || !edited.admitsCourse(key, null)) continue
+            val row = semester.courses.last { it.key == key }
+            // A section chosen for the other semester does not exist in this one.
+            edited = ScheduleCourseSync.merge(edited, listOf(SyncedRow(key, null, row.credits, row.creditLow, row.creditHigh)))
+        }
+
+        val now = System.currentTimeMillis()
+        val updated = data.copy(
+            plans = data.plans.map { if (it.id == planId) edited.copy(updatedAt = now) else it },
+            degreePlans = data.degreePlans.map { if (it.id == degree.id) changed.copy(updatedAt = now) else it },
+        )
+        return CreditSync.clampSaved(updated, index.catalog)
+    }
+
+    /** Drops every row for [key], except a manual section the semester still plans separately. */
+    private fun removing(key: CourseKey, semester: DegreePlanTerm, index: CatalogIndex, plan: SchedulePlan): SchedulePlan {
+        val planned = semester.courses.filter { it.key == key }.mapNotNull { it.manualCRN }.toSet()
+        val (outgoing, kept) = plan.courses.partition { it.key == key && it.manualCRN !in planned }
+        val drop = index.sections(key).map { it.crn }.toSet() +
+            outgoing.mapNotNull { it.manualCRN } - kept.mapNotNull { it.manualCRN }.toSet()
+        return plan.copy(
+            courses = kept,
+            selectedCRNs = plan.selectedCRNs.filter { it !in drop },
+            favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in drop } },
+        )
+    }
 }

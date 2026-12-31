@@ -81,6 +81,7 @@ import app.termorganize.logic.schedule.PlanEditing
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
+import app.termorganize.logic.schedule.ScheduleReorderApplication
 import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.inputs
@@ -534,9 +535,17 @@ class AppModel internal constructor(
         ).options
     }
 
-    fun applyReorder(option: ScheduleReorderOption) {
-        val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return
-        updateDegree(degree.id) { option.apply(it) }
+    /** Changes the primary degree plan and the schedule [planId] together, or neither when [option] is stale. */
+    fun applyReorder(planId: String, option: ScheduleReorderOption): Boolean {
+        val changed = _index.value?.let { ScheduleReorderApplication.apply(option, planId, it, _user.value) }
+        if (changed == null) {
+            report("This suggestion is out of date. Generate schedules again.")
+            return false
+        }
+        update { changed }
+        publishWidget()
+        report(option.appliedText)
+        return true
     }
 
     fun updatePlan(id: String, block: (SchedulePlan) -> SchedulePlan) {

@@ -1309,7 +1309,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                         val moves by produceState<List<ScheduleReorderOption>?>(null) {
                             value = model.scheduleMoves(blocking)
                         }
-                        ScheduleMoves(moves) { model.applyReorder(it); ui.clear() }
+                        ScheduleMoves(moves) { model.applyReorder(plan.id, it); ui.clear() }
                     }
                 }
                 result.diagnostics.suggestions.forEach { Text("• $it") }

@@ -167,8 +167,9 @@ object BannerParsers {
         return root.build()?.simplified()
     }
 
-    /** Kotlin reads "80D" and "NaN" as numbers. A placement score ends in a digit. */
-    private fun score(text: String): Double? = text.takeIf { it.lastOrNull()?.isDigit() == true }?.toDoubleOrNull()
+    /** Kotlin reads "80D" and "NaN" as numbers, and "1e309" as infinity. A placement score is finite and ends in a digit. */
+    private fun score(text: String): Double? =
+        text.takeIf { it.lastOrNull()?.isDigit() == true }?.toDoubleOrNull()?.takeIf { it.isFinite() }
 
     fun corequisites(html: String, subjects: SubjectLookup): Requisite? {
         val rows = HTMLText.tableRows(html) ?: return null

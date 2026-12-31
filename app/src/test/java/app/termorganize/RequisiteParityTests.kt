@@ -141,6 +141,22 @@ class RequisiteParserTests {
         for (text in listOf("", "B", "80D", "80f", "NaN", "Infinity")) assertNull(text, score(text))
     }
 
+    @Test fun overflowingPlacementScoresAreDropped() {
+        val name = "German Placement Test"
+        for (text in listOf("1e309", "-1e309")) {
+            val parsed = parse(row(test = name, score = text))!!
+            assertEquals(text, Requisite.test(name, null), parsed)
+            assertEquals(name, parsed.summary)
+            assertNull((parsed as Requisite.TestReq).scoreText)
+            val json = AppJson.catalog.encodeToString(Requisite.serializer(), parsed)
+            assertEquals(parsed, AppJson.catalog.decodeFromString(Requisite.serializer(), json))
+
+            val cached = AppJson.catalog.decodeFromString(Requisite.serializer(), """{"test":"$name","score":$text}""")
+            assertEquals("cached $text", parsed, cached)
+            assertEquals(json, AppJson.catalog.encodeToString(Requisite.serializer(), cached))
+        }
+    }
+
     @Test fun subjectsResolveThroughSuffixesAndEntities() {
         assertEquals(
             any(course("POLS 1155"), course("CS 201M"), Requisite.course(CourseKey("Academic Writing - MMC", "101M"))),

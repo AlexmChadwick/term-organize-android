@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -225,6 +226,86 @@ class CrossListedPlanScreenTest {
         compose.onNodeWithText(empty).assert(polite)
         compose.onAllNodesWithText(checking).assertCountEquals(0)
         compose.onAllNodesWithText(title).assertCountEquals(0)
+    }
+
+    private fun AppModel.schedule(id: String) = user.value.plans.first { it.id == id }
+
+    private fun applyFromSchedule(title: String) {
+        compose.onNodeWithText("Generate schedules").performScrollTo().performClick()
+        compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(title).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(title).assertCountEquals(0)
+    }
+
+    private fun regenerateFindsSchedules() {
+        compose.onNodeWithText("Generate schedules").performScrollTo().performClick()
+        compose.waitUntil(timeoutMillis = 30_000) { compose.onAllNodesWithTag("schedule-option").fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText("Suggested moves for your degree plan").assertCountEquals(0)
+    }
+
+    @Test fun applyingAMoveTakesTheBlockerOutOfTheScheduleSoItCanBeGenerated() {
+        val model = model()
+        model.springPlan(taken)
+        fallOfferings = { setOf(needs) }
+        val algorithms = CourseKey("CS", "3000")
+        model.addToPlan(needs, "missing")
+        model.addToPlan(algorithms)
+        val id = model.user.value.plans.single { plan -> plan.contains(needs) }.id
+        model.updatePlan(id) {
+            it.copy(selectedCRNs = listOf("missing", "31308"), favoriteCombinations = listOf(listOf("31308", "missing"), listOf("31308")))
+        }
+        compose.onNodeWithText("Schedule").performClick()
+        applyFromSchedule("Move ASNS 3482 to Fall 2027")
+
+        val terms = model.user.value.degreePlans.single { it.isPrimary }.terms
+        assertEquals(listOf(emptyList(), listOf(needs)), terms.map { term -> term.courses.map { it.key } })
+        val schedule = model.schedule(id)
+        assertEquals(listOf(algorithms), schedule.courses.map { it.key })
+        assertEquals(listOf("31308"), schedule.selectedCRNs)
+        assertEquals(listOf(listOf("31308")), schedule.favoriteCombinations)
+        regenerateFindsSchedules()
+    }
+
+    @Test fun applyingASwapChangesOnlyTheOpenNonprimarySchedule() {
+        val model = model()
+        model.springPlan(taken)
+        fallOfferings = { setOf(needs) }
+        val writing = CourseKey("ENGW", "1111")
+        val degreeId = model.user.value.degreePlans.single { it.isPrimary }.id
+        // A full fall leaves room for a swap but not for a move.
+        model.updateDegree(degreeId) { plan ->
+            val (spring, fall) = plan.terms
+            plan.copy(terms = listOf(spring, fall.copy(courses = listOf(
+                DegreePlanCourse.of(writing, "", 4.0),
+                DegreePlanCourse.of(CourseKey("TEST", "9999"), "", 16.0),
+            ))))
+        }
+        model.addToPlan(needs, "missing")
+        val primary = model.user.value.plans.single { plan -> plan.contains(needs) }
+        model.createSchedule("Backup week")
+        val backup = model.user.value.plans.last()
+        assertFalse(backup.isPrimary)
+        model.updatePlan(backup.id) { it.copy(courses = primary.courses, selectedCRNs = listOf("missing")) }
+
+        compose.onNodeWithText("Schedule").performClick()
+        compose.onNodeWithText("Backup week").performScrollTo().performClick()
+        val option = runBlocking { model.scheduleMoves(listOf(needs)) }.single()
+        assertEquals(listOf(writing), option.movedIn)
+        applyFromSchedule(option.title)
+
+        val (spring, fall) = model.plan(degreeId).terms
+        assertEquals(listOf(writing), spring.courses.map { it.key })
+        assertEquals(setOf(needs, CourseKey("TEST", "9999")), fall.courses.map { it.key }.toSet())
+        val changed = model.schedule(backup.id)
+        assertEquals(listOf(writing), changed.courses.map { it.key })
+        assertTrue(changed.selectedCRNs.isEmpty())
+        assertEquals("the primary schedule is untouched", primary, model.schedule(primary.id))
+        regenerateFindsSchedules()
+
+        val before = model.user.value
+        assertFalse("a used suggestion is stale", model.applyReorder(backup.id, option))
+        assertEquals(before, model.user.value)
     }
 
     @Test fun movesCountCrossListedCourses() {

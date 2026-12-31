@@ -187,7 +187,7 @@ object RequisiteSerializer : KSerializer<Requisite> {
         if ("and" in obj) return Requisite.And(obj.getValue("and").jsonArray.map(::fromElement))
         if ("or" in obj) return Requisite.Or(obj.getValue("or").jsonArray.map(::fromElement))
         if ("test" in obj) {
-            val score = (obj["score"] as? JsonPrimitive)?.doubleOrNull
+            val score = (obj["score"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
             return Requisite.TestReq(obj.getValue("test").jsonPrimitive.content, score)
         }
         val subject = obj["s"]?.jsonPrimitive?.content ?: obj["subject"]?.jsonPrimitive?.content ?: ""
