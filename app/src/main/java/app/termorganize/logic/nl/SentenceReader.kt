@@ -258,13 +258,14 @@ internal class SentenceReader(description: String) {
         val context = text.substring(0, from)
         val floor = WISH_END.findAll(context).lastOrNull()?.let { it.range.last + 1 } ?: 0
         for (clause in context.substring(floor).split(LIST_BREAK).asReversed()) {
-            if (clause.isBlank()) continue
             val subject = clause.replace(BLOCK, " ")
-            if (SOFT_LEAD.matches(subject)) continue
-            val polarity = polarityBefore(subject)
-            if (polarity == Polarity.UNWANTED || COMMITMENT.containsMatchIn(subject)) break
+            if (subject.isBlank() || SOFT_LEAD.matches(subject)) continue
+            if (COMMITMENT.containsMatchIn(subject)) break
+            val course = CLASS_SUBJECT.findAll(subject).lastOrNull() ?: break
+            val lead = polarityBefore(subject)
+            val polarity = if (lead == Polarity.UNSTATED) polarityAfter(subject.substring(course.range.last + 1)) else lead
+            if (polarity == Polarity.UNWANTED) break
             if (polarity != Polarity.UNSTATED || SOFT_WISH.containsMatchIn(subject)) {
-                if (!CLASS_SUBJECT.containsMatchIn(subject)) break
                 return if (polarity == Polarity.INDIFFERENT) polarity else Polarity.WANTED
             }
             if (!isCourseList(subject)) break
@@ -454,8 +455,9 @@ internal class SentenceReader(description: String) {
 
     private fun readBands(preferred: MutableSet<DraftTime>, avoided: MutableSet<DraftTime>) {
         for (item in items(BAND_LIST, BAND)) {
-            // A weekday on either side qualifies the whole list, as in "no Friday mornings or evenings".
+            // A weekday can also be inside the list, as in "no mornings on Fridays or evenings".
             val group = item.group
+            if (DAY_TOKEN.containsMatchIn(text.substring(group))) continue
             if (DAY_BEFORE.containsMatchIn(text.substring(0, group.first)) || DAY_AFTER.containsMatchIn(text.substring(group.last + 1))) continue
             if (isPartOfWeek(scopeDays(group.first))) continue
             if (before(group.first).let { EXCEPT.containsMatchIn(it) && DAY_TOKEN.containsMatchIn(it) }) continue
@@ -530,9 +532,10 @@ internal class SentenceReader(description: String) {
             val days = match.groups[1] ?: return position
             val shift = BLOCK.matchAt(text, days.range.first)
             position = match.range.last + 1
-            // "Not Mondays, Saturdays 2-4" resumes at the comma. "Not Mondays 2-4" denies the hours too.
+            // "Not Mondays, Saturdays 2-4" resumes at the comma. "Or" and "nor" continue the denial.
             val comma = days.value.lastIndexOf(',')
-            if (comma >= 0 && (shift != null || OFF_AFTER.containsMatchIn(text.substring(position)))) {
+            val resumes = comma >= 0 && !ALTERNATIVE.containsMatchIn(days.value.substring(comma + 1))
+            if (resumes && (shift != null || OFF_AFTER.containsMatchIn(text.substring(position)))) {
                 return days.range.first + comma
             }
             if (shift != null) position = shift.range.last + 1
@@ -613,16 +616,21 @@ internal class SentenceReader(description: String) {
 
         /** One spelling for dashes, apostrophes, numbers and clock times, in lower case. */
         internal fun normalize(description: String): String {
-            var s = description.lowercase(Locale.US)
+            var s = description
                 .replace(Regex("[\u2018\u2019\u02BC]"), "'")
                 .replace(Regex("[\u2010-\u2015\u2212]"), "-")
                 .replace(Regex("""\s*[\n\r]+\s*"""), "; ")
                 .replace(WHITESPACE, " ")
+                // A capital can start another sentence ("10 a.m. Done by 5") or continue a shift ("5 p.m. Mondays").
+                .replace(Regex("""([aApP])\. ?[mM]\.(?= ?([A-Za-z]*))""")) {
+                    val (letter, next) = it.destructured
+                    val endsSentence = next.firstOrNull()?.isUpperCase() == true && next != "I" && !DAY_TOKEN.matches(next.lowercase(Locale.US))
+                    letter + if (endsSentence) "m." else "m"
+                }
+                .lowercase(Locale.US)
             s = s.replace(Regex("""\b(do|does|did|ca|wo|would|is|are|should)nt\b"""), "$1n't")
                 .replace(NUMBER_WORD) { (NUMBERS.indexOf(it.value) + 1).toString() }
                 .replace(Regex("""\ba couple(?: of)?(?= (?:class|hour))"""), "2")
-                // Keep the full stop in "10am. Done by 5", but allow "9 a.m. to 11 a.m." and "10 a.m. on Fridays".
-                .replace(Regex("""([ap])\.\s?m\.(?=\s*(?:[-,]|(?:to|until|till|through|on|every|or|and)\b))"""), "$1m")
                 .replace(Regex("""(\d)\s*([ap])\.?\s?m\b"""), "$1$2m")
                 .replace(Regex("""\b((?:[01]\d|2[0-4])[0-5]\d)\s*(?:hours|hrs|h)\b"""), "$1")
                 .replace(Regex("""\s*o'?clock\b"""), "")
@@ -786,7 +794,7 @@ internal class SentenceReader(description: String) {
             "i", "i'm", "i've", "i'll", "i'd", "am", "have", "had", "got", "get", "go", "to", "my", "the", "a", "an", "there's", "there", "is", "are", "be",
             "meets", "meet", "runs", "on", "every", "each", "from", "at", "also", "with", "will", "usually", "always", "in", "it's", "weekly", "need", "must",
             "do", "no", "not", "nothing", "never", "can't", "cannot", "don't", "won't", "want", "wanting", "any", "avoid", "prefer", "like", "love", "only",
-            "please", "busy", "unavailable", "available", "free", "open", "make", "for", "or", "and", "would", "ideally", "rather", "between", "just",
+            "please", "busy", "unavailable", "available", "free", "open", "make", "for", "or", "and", "&", "would", "ideally", "rather", "between", "just",
         )
         private val WINDOW = Regex("""(?:\b(?:between|from) )?\b($CLOCK)\s*(?:-|to|until|till|and)\s*($CLOCK)$NOT_A_COUNT""")
         private val WINDOW_SUBJECT = Regex("""\b(?:class(?:es)?|schedule|available|free|only|campus|nothing|anything|everything)\b""")
@@ -830,13 +838,14 @@ internal class SentenceReader(description: String) {
         // Parts of the day
 
         private val PERSONA = Regex("""\b(?:(?:early[- ])?morning|early|night|evening) (?:person|bird|owl)\b""")
-        private const val BANDS = """(?<!good )\b(?:early[- ]mornings?|early(?= (?:(?:and|or) [a-z]+ )?(?:class|start|section))|(?:late |mid-?)?mornings?|midday|mid-day|noon|afternoons?|evenings?|nights?)\b"""
+        private const val BANDS = """(?<!good )\b(?:early[- ]mornings?|early(?= (?:(?:and|or) [a-z]+ )?(?:class|start|section))|(?:late |mid-?)?mornings?|midday|mid-day|noon|(?:late )?(?:afternoons?|evenings?|nights?))\b"""
         private const val LIST_SEPARATOR = """(?: (?:class(?:es)?|courses?|sections?))?(?:\s*,\s*(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor|&)\s+|\s*/\s*)(?:(?:in|on|the|any|my|at|during)\s+){0,12}"""
+        private const val BAND_DAY = """(?: (?:class(?:es)?|courses?|sections?))?(?: on| every)? $DAY(?! (?:off|free)\b)"""
         private val BAND = Regex(BANDS)
-        private val BAND_LIST = Regex("""$BANDS(?:$LIST_SEPARATOR$BANDS){0,12}""")
+        private val BAND_LIST = Regex("""$BANDS(?:(?:$LIST_SEPARATOR|$BAND_DAY (?:or|nor) )$BANDS){0,12}""")
         private val BAND_AFTER = Regex("""^ $BANDS""")
         private val DAY_BEFORE = Regex("""$DAY $""")
-        private val DAY_AFTER = Regex("""^(?: (?:class(?:es)?|courses?|sections?))?(?: on| every)? $DAY(?! (?:off|free)\b)""")
+        private val DAY_AFTER = Regex("""^$BAND_DAY""")
 
         // Days off
 
@@ -851,6 +860,7 @@ internal class SentenceReader(description: String) {
         private val WORKING = Regex("""\b(?:work(?:ing)?|job|shifts?)\b""", RegexOption.IGNORE_CASE)
         private const val DENIAL_LEAD = """(?:(?:but|and|or|just|though|although|yet|also) ){0,4}(?:i |i'm )?"""
         private const val DENIAL = """(?:do |will )?not|never|don't|won't"""
+        private val ALTERNATIVE = Regex("""\b(?:or|nor)\b""")
         // "No Monday classes" and "no Monday mornings" are about classes, so they deny nothing.
         private const val DENIED_DAYS = """ (?:on |any |my )?($DAYS)(?! (?:(?:$FORMATS|$BANDS) ){0,2}(?:class(?:es)?|courses?|sections?)\b| $BANDS)"""
         private val COMMITMENT_DENIAL = Regex("""\)?(?:\s*[,;(-]\s*|\s+)$DENIAL_LEAD(?:$DENIAL)$DENIED_DAYS""")
