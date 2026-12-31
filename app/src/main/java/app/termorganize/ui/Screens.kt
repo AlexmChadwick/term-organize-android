@@ -375,10 +375,7 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
     HomeContent(index, user, terms, sync, status, loading, { model.openTerm(it) }, { model.refreshOpenTerm() }, open)
 }
 
-/**
- * Home without its model. The term chips, the loading or refresh line, and the counts keep their space
- * while the catalog loads, so the buttons under them stay put when it arrives.
- */
+/** Home without its model, so tests can render it. */
 @Composable
 internal fun HomeContent(
     index: CatalogIndex?,
