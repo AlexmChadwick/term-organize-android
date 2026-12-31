@@ -304,13 +304,15 @@ data class Instructor(
 
         private fun isInstitutionalAddress(candidate: String): Boolean {
             val at = candidate.indexOf('@')
-            if (at < 1 || at != candidate.lastIndexOf('@')) return false
+            if (at < 1 || at != candidate.lastIndexOf('@') || candidate.any { it.isWhitespace() }) return false
             val domain = candidate.substring(at + 1)
             if (domain.any { it.code > 0x7F }) return false
             return domain.lowercase(Locale.ROOT) in allowedEmailDomains
         }
 
         fun institutionalEmail(email: String?): String? = email
+            // Reject surrounding whitespace before splitting a list of addresses.
+            ?.takeUnless { it.firstOrNull()?.isWhitespace() == true || it.lastOrNull()?.isWhitespace() == true }
             ?.split(emailSeparators)
             ?.filter(::isInstitutionalAddress)
             ?.joinToString(" ")

@@ -68,6 +68,17 @@ class EmailScrubPathTests {
         assertEquals("e@northeastern.edu", email("e@northeastern.edu"))
     }
 
+    @Test fun surroundingWhitespaceIsNotAnAddressSeparator() {
+        for (address in listOf("office@neu.edu", "office@NORTHEASTERN.EDU")) {
+            for (space in listOf(" ", "\t", "\n", "\r\n", "\u00a0", "\u2009")) {
+                assertNull(Instructor.institutionalEmail(space + address))
+                assertNull(BannerFaculty("Office", address + space, true).toInstructor()!!.email)
+            }
+        }
+        val pair = "office@neu.edu faculty@northeastern.edu"
+        assertEquals(pair, Instructor.institutionalEmail(pair))
+    }
+
     @Test fun cachedInstructorsAreScrubbedWhenBannerReturnsNone() {
         val banner = BannerSection(courseReferenceNumber = "1", subject = "CS", courseNumber = "3000", meetingsFaculty = listOf(BannerMeetingFaculty()))
         val prior = CourseSection("1", "CS", "3000", instructors = dirty)

@@ -748,7 +748,7 @@ class AppModel internal constructor(
         addPlanned(planId, termId, DegreePlanAnalysis.courseFromDraft(course.key.description, course.title, credits, course))
     }
 
-    /** Adds a course by its code alone, when no catalog on the device lists it. */
+    /** Adds a course by its code alone, when the current search has no matches. */
     fun addCourseByCode(planId: String, termId: String, key: CourseKey) {
         addPlanned(planId, termId, DegreePlanCourse.of(key, key.description, AddCourseSearch.BY_CODE_CREDITS))
     }

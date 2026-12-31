@@ -13,7 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Ported assertion by assertion from Swift's `AddCourseSearchTests`. */
+/** Covers merge ordering and code parsing from Swift's `AddCourseSearchTests`. */
 class AddCourseSearchTests {
     private fun result(subject: String, number: String, title: String, score: Double) = SearchResult(
         course = Course(subject, number, title, minCredits = 4.0, maxCredits = 4.0, detailsLoaded = true),

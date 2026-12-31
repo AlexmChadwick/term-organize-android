@@ -38,6 +38,6 @@ object AddCourseSearch {
         return if (key.number.all { it.isDigit() }) key else null
     }
 
-    /** Credits for a course added by code, when no catalog lists it. */
+    /** Credits for a course added by code, when the current search has no matches. */
     const val BY_CODE_CREDITS: Double = 4.0
 }
