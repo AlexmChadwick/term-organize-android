@@ -3,11 +3,7 @@
 
 package app.termorganize.ui
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -107,7 +103,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -1313,19 +1308,9 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }
         }
         Text("Export", style = MaterialTheme.typography.titleMedium)
-        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
-            val granted = grants[Manifest.permission.READ_CALENDAR] == true && grants[Manifest.permission.WRITE_CALENDAR] == true
-            model.report(if (granted) model.insertCalendar(plan) else "Calendar permission is required to add every meeting.")
-        }
         ChipFlow {
             OutlinedButton(onClick = { share(context, model.exportIcs(plan), "text/calendar") }) { Text(".ics") }
-            OutlinedButton(onClick = {
-                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-                if (granted) model.report(model.insertCalendar(plan)) else calendarPermission.launch(
-                    arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
-                )
-            }) { Text("Android Calendar") }
+            CalendarExportButton(onReport = model::report) { destination -> model.insertCalendar(plan, destination) }
             OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
         }

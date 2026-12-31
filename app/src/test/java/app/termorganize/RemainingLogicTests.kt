@@ -52,6 +52,7 @@ import app.termorganize.logic.offering.OfferingFetching
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.offering.OfferingHistoryRepository
 import app.termorganize.logic.degree.SchedulePlan
+import app.termorganize.logic.schedule.CalendarDestination
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.ScheduleExportEvent
 import app.termorganize.logic.schedule.ScheduleExporter
@@ -1099,12 +1100,13 @@ class ScheduleCalendarTests {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class ScheduleCalendarPermissionTest {
+    private val destination = CalendarDestination(7L, "Test account", "Classes")
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val event = ScheduleExportEvent("uid", "CS 3000 Lecture", null, "notes", 2026, 9, 9, 600, 675, listOf(1), 2026, 12, 13)
 
     @Test fun insertIsDeniedWithoutCalendarPermission() {
         Shadows.shadowOf(context).denyPermissions(Manifest.permission.WRITE_CALENDAR)
-        val outcome = ScheduleExporter.insertAll(context, listOf(event))
+        val outcome = ScheduleExporter.insertAll(context, listOf(event), destination)
         assertEquals(ScheduleCalendarOutcome.Denied, outcome)
     }
 
@@ -1113,7 +1115,7 @@ class ScheduleCalendarPermissionTest {
         val app = Shadows.shadowOf(context)
         app.grantPermissions(Manifest.permission.WRITE_CALENDAR)
         app.denyPermissions(Manifest.permission.READ_CALENDAR)
-        val outcome = ScheduleExporter.insertAll(context, listOf(event))
+        val outcome = ScheduleExporter.insertAll(context, listOf(event), destination)
         assertEquals(ScheduleCalendarOutcome.Denied, outcome)
     }
 
@@ -1121,7 +1123,7 @@ class ScheduleCalendarPermissionTest {
         // Robolectric registers no calendar provider, so a granted insert reaches the calendar query.
         Shadows.shadowOf(context)
             .grantPermissions(Manifest.permission.WRITE_CALENDAR, Manifest.permission.READ_CALENDAR)
-        val outcome = ScheduleExporter.insertAll(context, listOf(event))
+        val outcome = ScheduleExporter.insertAll(context, listOf(event), destination)
         assertEquals(ScheduleCalendarOutcome.Failed("No calendar is available for new events."), outcome)
     }
 
@@ -1144,7 +1146,7 @@ class ScheduleCalendarPermissionTest {
         }
         Shadows.shadowOf(context.contentResolver).setCursor(CalendarContract.Calendars.CONTENT_URI, cursor)
 
-        val outcome = ScheduleExporter.insertAll(context, listOf(event))
+        val outcome = ScheduleExporter.insertAll(context, listOf(event), destination)
         assertEquals(CalendarContract.Calendars.CONTENT_URI, queriedUri)
         assertEquals(ScheduleCalendarOutcome.Denied, outcome)
     }

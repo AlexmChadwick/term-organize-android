@@ -8,6 +8,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
 import androidx.core.content.ContextCompat
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.Meeting
@@ -150,23 +151,61 @@ fun ScheduleExporter.contentValues(event: ScheduleExportEvent, calendarId: Long)
     return values
 }
 
-/** Inserts every meeting. Reading the calendar list needs READ_CALENDAR and adding events needs WRITE_CALENDAR. Recurring events use DURATION, not DTEND, which Calendar requires. */
-fun ScheduleExporter.insertAll(context: Context, events: List<ScheduleExportEvent>): ScheduleCalendarOutcome {
-    if (events.isEmpty()) return ScheduleCalendarOutcome.NothingToAdd
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) != PackageManager.PERMISSION_GRANTED ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED
-    ) {
-        return ScheduleCalendarOutcome.Denied
-    }
-    val calendarId = try {
-        primaryCalendarId(context)
+data class CalendarDestination(val id: Long, val account: String, val name: String)
+
+fun ScheduleExporter.hasCalendarAccess(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+/** Null means permission was denied. Never offer a calendar whose destination we cannot identify. */
+fun ScheduleExporter.writableCalendars(context: Context): List<CalendarDestination>? {
+    if (!hasCalendarAccess(context)) return null
+    val projection = arrayOf(
+        Calendars._ID, Calendars.ACCOUNT_NAME, Calendars.CALENDAR_DISPLAY_NAME,
+        Calendars.CALENDAR_ACCESS_LEVEL, Calendars.VISIBLE,
+    )
+    return try {
+        context.contentResolver.query(
+            Calendars.CONTENT_URI, projection,
+            "${Calendars.VISIBLE}=1 AND ${Calendars.CALENDAR_ACCESS_LEVEL}>=?",
+            arrayOf(Calendars.CAL_ACCESS_CONTRIBUTOR.toString()), null,
+        )?.use { cursor ->
+            val id = cursor.getColumnIndexOrThrow(Calendars._ID)
+            val account = cursor.getColumnIndexOrThrow(Calendars.ACCOUNT_NAME)
+            val name = cursor.getColumnIndexOrThrow(Calendars.CALENDAR_DISPLAY_NAME)
+            val access = cursor.getColumnIndexOrThrow(Calendars.CALENDAR_ACCESS_LEVEL)
+            val visible = cursor.getColumnIndexOrThrow(Calendars.VISIBLE)
+            buildList {
+                while (cursor.moveToNext()) {
+                    if (cursor.getInt(visible) != 1 || cursor.getInt(access) < Calendars.CAL_ACCESS_CONTRIBUTOR) continue
+                    val accountName = cursor.getString(account)
+                    val displayName = cursor.getString(name)
+                    if (cursor.isNull(id) || accountName.isNullOrBlank() || displayName.isNullOrBlank()) continue
+                    add(CalendarDestination(cursor.getLong(id), accountName, displayName))
+                }
+            }
+        }.orEmpty()
     } catch (_: SecurityException) {
-        return ScheduleCalendarOutcome.Denied
-    } ?: return ScheduleCalendarOutcome.Failed("No calendar is available for new events.")
+        null
+    } catch (_: RuntimeException) {
+        emptyList()
+    }
+}
+
+/** Recheck the confirmed account, name and write access. Never fall back to another calendar. */
+fun ScheduleExporter.insertAll(
+    context: Context,
+    events: List<ScheduleExportEvent>,
+    destination: CalendarDestination,
+): ScheduleCalendarOutcome {
+    if (events.isEmpty()) return ScheduleCalendarOutcome.NothingToAdd
+    val available = writableCalendars(context) ?: return ScheduleCalendarOutcome.Denied
+    if (available.isEmpty()) return ScheduleCalendarOutcome.Failed("No calendar is available for new events.")
+    if (destination !in available) return ScheduleCalendarOutcome.Failed("Calendar changed. Choose a calendar again.")
     var added = 0
     try {
         for (event in events) {
-            val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ScheduleExporter.contentValues(event, calendarId))
+            val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, ScheduleExporter.contentValues(event, destination.id))
             if (uri != null) added += 1
         }
     } catch (error: SecurityException) {
@@ -356,29 +395,6 @@ private fun zonedMillis(year: Int, month: Int, day: Int, minute: Int): Long =
 
 private fun utcMidnightMillis(date: LocalDate): Long =
     date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-
-private fun primaryCalendarId(context: Context): Long? {
-    val projection = arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.IS_PRIMARY)
-    val cursor = context.contentResolver.query(
-        CalendarContract.Calendars.CONTENT_URI,
-        projection,
-        "${CalendarContract.Calendars.VISIBLE}=1",
-        null,
-        null,
-    ) ?: return null
-    cursor.use {
-        val idColumn = it.getColumnIndex(CalendarContract.Calendars._ID)
-        val primaryColumn = it.getColumnIndex(CalendarContract.Calendars.IS_PRIMARY)
-        if (idColumn < 0) return null
-        var fallback: Long? = null
-        while (it.moveToNext()) {
-            val id = it.getLong(idColumn)
-            if (fallback == null) fallback = id
-            if (primaryColumn >= 0 && !it.isNull(primaryColumn) && it.getInt(primaryColumn) == 1) return id
-        }
-        return fallback
-    }
-}
 
 private fun escapeIcs(text: String): String {
     val normalized = text.replace("\r\n", "\n").replace('\r', '\n')

@@ -78,6 +78,7 @@ import app.termorganize.logic.offering.CourseInfoStore
 import app.termorganize.logic.offering.OfferingFetching
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.offering.OfferingHistoryRepository
+import app.termorganize.logic.schedule.CalendarDestination
 import app.termorganize.logic.schedule.PlanEditing
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
@@ -841,11 +842,10 @@ class AppModel internal constructor(
         return writeShare("$name.ics", text.toByteArray(), "text/calendar")
     }
 
-    /** Writes every weekly meeting and every final into the device calendar. */
-    fun insertCalendar(plan: SchedulePlan): String {
+    fun insertCalendar(plan: SchedulePlan, destination: CalendarDestination): String {
         val index = _index.value ?: return "Open a catalog before adding classes to the calendar."
         val (events, summary) = ScheduleExporter.events(plan, index)
-        return when (val outcome = ScheduleExporter.insertAll(getApplication(), events)) {
+        return when (val outcome = ScheduleExporter.insertAll(getApplication(), events, destination)) {
             is ScheduleCalendarOutcome.Added ->
                 "Added ${outcome.count} events (${summary.weeklyMeetings} meetings, ${summary.finalExams} finals)."
             ScheduleCalendarOutcome.NothingToAdd -> "There are no scheduled classes to export yet."

@@ -15,7 +15,7 @@ Background seat checks are on by default for watched courses. You can switch the
 
 What you choose to share
 
-JSON backups and exported degree PDFs can include names and student IDs. Review files before sending them. Sharing a file gives the receiving app access. Exports can remain in this app's cache. A calendar export can look up a calendar and write class events that your calendar provider may sync. Copying registration numbers puts them on the clipboard. Widgets and notifications can show class details to people who can see your screen.
+JSON backups and exported degree PDFs can include names and student IDs. Review files before sending them. Sharing a file gives the receiving app access. Exports can remain in this app's cache. For direct calendar export, the app shows available writable calendars by name and account. It writes events only after you choose a calendar and confirm. Class times, locations, CRNs and instructor names can sync to that account and be visible to others who share the calendar. Copying registration numbers puts them on the clipboard. Widgets and notifications can show class details to people who can see your screen.
 
 Opening a professor search sends the instructor's name to Rate My Professors through your browser. Source and license links open external sites. Those services have their own privacy policies.
 
