@@ -14,15 +14,24 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
+import app.termorganize.core.banner.BannerProvider
+import app.termorganize.core.banner.FakeBannerClient
 import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.CourseSection
+import app.termorganize.data.AppDatabase
 import app.termorganize.data.UserBackup
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanPdf
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.rooms.LegalText
 import app.termorganize.ui.AppModel
+import app.termorganize.work.runSeatCheck
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,6 +84,90 @@ class AppUiTest {
             rule.runOnIdle { model.user.value.degreePlans.singleOrNull()?.name == "Restored plan" }
         }
         checkExport("Restored plan")
+    }
+
+    @Test fun planImportsDropStudentHeadersBeforeStorageAndSharing() {
+        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        rule.waitUntil(60_000) { rule.runOnIdle { model.index.value != null } }
+        val resolver = shadowOf(rule.activity.contentResolver)
+        val pdf = Uri.parse("content://test.documents/document/plan.pdf")
+        val input = """
+            %PDF-1.4
+            stream
+            (Student: NAME_MARKER) Tj
+            (Student ID: ID_MARKER) Tj
+            (Degree Audit Plan Name: Imported) Tj
+            endstream
+        """.trimIndent()
+        resolver.registerInputStream(pdf, input.byteInputStream())
+        rule.runOnIdle { model.importUri(pdf) }
+
+        fun checkPlan(name: String) {
+            rule.waitUntil(15_000) { rule.runOnIdle { model.user.value.degreePlans.singleOrNull()?.name == name } }
+            val data = model.user.value
+            rule.runOnIdle {
+                model.exportUser()
+                model.exportPlanPdf(data.degreePlans.single())
+            }
+            val dir = File(rule.activity.cacheDir, "share")
+            val json = File(dir, "term-organize-data.json").readText()
+            val exported = dir.listFiles()!!.single { it.name.startsWith(name) && it.extension == "pdf" }
+            val text = checkNotNull(DegreePlanPdf.textFrom(exported.readBytes()))
+            assertTrue(text.contains(name))
+            assertEquals(name, UserBackup.decode(json).degreePlans.single().name)
+            for (output in listOf(UserJson.encode(data), UserBackup.encode(data), json, text)) {
+                for (fragment in listOf("NAME_MARKER", "ID_MARKER", "studentName", "studentID", "Student:")) {
+                    assertFalse(output.contains(fragment))
+                }
+            }
+        }
+        checkPlan("Imported")
+
+        val backup = Uri.parse("content://test.documents/document/backup.json")
+        val legacy = """{"degreePlans":[{"name":"Restored","studentName":"NAME_MARKER","studentID":"ID_MARKER"}]}"""
+        resolver.registerInputStream(backup, legacy.byteInputStream())
+        rule.runOnIdle { model.importUser(backup) }
+        checkPlan("Restored")
+    }
+
+    @Test fun editingAnOpenPlanPreservesWorkerResultsAndDoesNotRepeatAlerts() {
+        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        rule.waitUntil(60_000) { rule.runOnIdle { model.index.value != null } }
+        val section = CourseSection("12345", "CS", "3000", seatCapacity = 20)
+        val banner = BannerProvider {
+            object : FakeBannerClient() {
+                override suspend fun refreshCourse(term: String, key: CourseKey, previous: List<CourseSection>) =
+                    listOf(section.copy(seatsRemaining = 1, seatCapacity = 21, waitlistRemaining = 3))
+            }
+        }
+        val database = AppDatabase.create(rule.activity.application)
+        val dao = database.userDao()
+        fun stored() = runBlocking { dao.get()?.let { UserJson.decode(it.json) } }
+        var alerts = 0
+        fun checkSeats() = runBlocking { runSeatCheck(database, banner) { _, _ -> alerts++ } }
+        try {
+            rule.runOnIdle { model.watch(section, "Test course") }
+            rule.waitUntil(15_000) { stored()?.watchlist?.size == 1 }
+            checkSeats()
+            val checked = stored()!!.watchlist.single()
+            assertNotNull(checked.lastNotifiedAt)
+            assertEquals(1, alerts)
+
+            rule.runOnIdle {
+                model.createSchedule("Edited")
+                model.rememberSearch("CS 3000")
+            }
+            rule.waitUntil(15_000) { stored()?.searchHistory?.firstOrNull() == "CS 3000" }
+            assertEquals("Edited", stored()!!.plans.single().name)
+            assertEquals(checked, stored()!!.watchlist.single())
+            rule.waitUntil(15_000) { rule.runOnIdle { model.user.value.watchlist.single() == checked } }
+            checkSeats()
+            assertEquals(1, alerts)
+            rule.runOnIdle { model.removeWatch(checked.id) }
+            rule.waitUntil(15_000) { stored()?.watchlist?.isEmpty() == true }
+        } finally {
+            database.close()
+        }
     }
 
     @Test fun homeShowsTheDisclaimerAndOpensSearch() {

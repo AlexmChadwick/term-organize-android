@@ -67,6 +67,9 @@ class CalendarExportButtonTest {
             rule.onNodeWithText("Shared").assertExists()
             rule.onNodeWithText("Account A").assertExists()
             rule.onNodeWithText("Classes").assertExists()
+            val first = rule.onNodeWithText("Shared").fetchSemanticsNode().boundsInRoot
+            val second = rule.onNodeWithText("Classes").fetchSemanticsNode().boundsInRoot
+            assertTrue(second.top - first.bottom >= 8f)
             rule.onNodeWithText("Read only").assertDoesNotExist()
             rule.onNodeWithText("Hidden").assertDoesNotExist()
             rule.onNodeWithText("Add events").assertDoesNotExist()
@@ -74,6 +77,9 @@ class CalendarExportButtonTest {
             rule.onNodeWithText("Add classes to this calendar?").assertExists()
             rule.onNodeWithText("Account B").assertExists()
             rule.onNodeWithText("Classes").assertExists()
+            val account = rule.onNodeWithText("Account B").fetchSemanticsNode().boundsInRoot
+            val warning = rule.onNodeWithText("Class times,", substring = true).fetchSemanticsNode().boundsInRoot
+            assertTrue(warning.top - account.bottom >= 8f)
             assertTrue(resolver.insertStatements.isEmpty())
         }
         pick()
