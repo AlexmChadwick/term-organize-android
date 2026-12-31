@@ -105,10 +105,15 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -142,6 +147,8 @@ class AppModel internal constructor(
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
     private val courseInfoLock = Mutex()
     private val courseDetailsWrites = Mutex()
+    private val widgetWrites = Mutex()
+    private var openingTerm: Job? = null
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
     private val courseInfos by lazy {
@@ -176,7 +183,7 @@ class AppModel internal constructor(
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
                 if (catalog == null) error("No bundled catalog")
-                adopt(catalog)
+                adopt(catalog) { openingTerm == null }
                 refreshTermList()
             } catch (error: Throwable) {
                 _status.value = "Couldn’t load the catalog. ${error::class.java.simpleName}: ${error.message}"
@@ -185,14 +192,11 @@ class AppModel internal constructor(
         }
     }
 
-    /**
-     * Adopts a catalog as the open term. The index build runs on a worker thread so the
-     * largest cached catalogs never block the main thread. When [replaceOnlyIf] is given,
-     * the adoption is skipped unless that exact index is still the open one, so a slow
-     * build cannot overwrite a newer catalog. Returns whether the catalog was adopted.
-     */
-    private suspend fun adopt(catalog: TermCatalog, replaceOnlyIf: CatalogIndex? = null): Boolean {
-        if (replaceOnlyIf != null && _index.value !== replaceOnlyIf) return false
+    /** Check ownership again on the main thread before changing the saved credits or open catalog. */
+    private suspend fun adopt(catalog: TermCatalog, isCurrent: () -> Boolean): Boolean {
+        if (!isCurrent()) return false
+        val built = withContext(computation) { CatalogIndex.build(catalog) }
+        if (!isCurrent()) return false
         val clamped = CreditSync.clampSaved(_user.value, catalog)
         if (clamped !== _user.value) {
             _user.value = clamped
@@ -200,8 +204,6 @@ class AppModel internal constructor(
                 dao.upsert(UserRow(json = UserJson.encode(clamped)))
             }
         }
-        val built = withContext(computation) { CatalogIndex.build(catalog) }
-        if (replaceOnlyIf != null && _index.value !== replaceOnlyIf) return false
         _index.value = built
         _status.value = ""
         _syncLabel.value = ""
@@ -230,18 +232,23 @@ class AppModel internal constructor(
     }
 
     fun openTerm(term: Term, refresh: Boolean = false) {
-        viewModelScope.launch {
-            if (!refresh && _index.value?.term?.code == term.code && _index.value != null) return@launch
-            val cached = if (refresh) null else withContext(Dispatchers.IO) { catalogs.load(term.code) }
-            if (cached != null) {
-                adopt(cached)
-                return@launch
-            }
-            val downloaded = runCatching { withContext(Dispatchers.IO) { downloadTerm(term) } }
-            downloaded.onSuccess { adopt(it) }.onFailure {
+        openingTerm?.cancel()
+        _syncLabel.value = ""
+        if (!refresh && _index.value?.term?.code == term.code) return
+        openingTerm = viewModelScope.launch {
+            try {
+                val catalog = withContext(Dispatchers.IO) {
+                    val cached = if (refresh) null else catalogs.load(term.code)
+                    cached ?: downloadTerm(term)
+                }
+                adopt(catalog) { isActive }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ensureActive()
                 _syncLabel.value = ""
                 _status.value = ""
-                _error.value = it.message ?: "Couldn’t download ${term.name}."
+                _error.value = error.message ?: "Couldn’t download ${term.name}."
             }
         }
     }
@@ -252,23 +259,29 @@ class AppModel internal constructor(
     }
 
     private suspend fun downloadTerm(term: Term): TermCatalog {
-        _syncLabel.value = "Connecting to Banner…"
+        val request = currentCoroutineContext()
+        fun progress(message: String) {
+            request.ensureActive()
+            _syncLabel.value = message
+        }
+        progress("Connecting to Banner…")
         return banner.shared { client ->
             val downloaded = client.fetchAllSections(term.code) { fetched, total ->
-                _syncLabel.value = "Downloading sections $fetched of $total"
+                progress("Downloading sections $fetched of $total")
             }
             val sections = runCatching {
                 client.attachFaculty(term.code, downloaded) { done, total ->
-                    _syncLabel.value = "Loading instructors $done of $total"
+                    progress("Loading instructors $done of $total")
                 }
             }.getOrDefault(downloaded)
             val subjects = runCatching { client.fetchSubjects(term.code) }.getOrNull()
             val campuses = runCatching { client.fetchCampuses(term.code) }.getOrNull()
             val attributes = runCatching { client.fetchAttributes(term.code) }.getOrNull()
-            _syncLabel.value = "Saving catalog…"
+            progress("Saving catalog…")
             val existing = catalogs.load(term.code)
             val knowledge = knowledgeExcept(term.code)
             val merged = CatalogBuilder.merge(existing, sections, term, subjects, campuses, attributes, knowledge)
+            request.ensureActive()
             catalogs.save(merged)
             merged
         }
@@ -427,8 +440,8 @@ class AppModel internal constructor(
         }
     }
 
-    fun search(text: String, filters: SearchFilters = SearchFilters()) =
-        _index.value?.let { SearchEngine.search(SearchQuery(text, filters), it) }
+    fun search(text: String, filters: SearchFilters = SearchFilters(), index: CatalogIndex? = _index.value) =
+        index?.let { SearchEngine.search(SearchQuery(text, filters), it) }
 
     fun course(key: CourseKey): Course? = _index.value?.course(key)
     fun sections(key: CourseKey): List<CourseSection> = _index.value?.sections(key).orEmpty()
@@ -516,8 +529,8 @@ class AppModel internal constructor(
         publishWidget()
     }
 
-    fun generate(plan: SchedulePlan): ScheduleGenerationResult {
-        val index = _index.value ?: return ScheduleGenerationResult()
+    fun generate(plan: SchedulePlan, index: CatalogIndex? = _index.value): ScheduleGenerationResult {
+        if (index == null) return ScheduleGenerationResult()
         val inputs = ScheduleCourseInput.inputs(plan, index)
         val preferences = plan.preferences ?: SchedulePreferences()
         val result = ScheduleGenerator.generate(inputs, plan.filters, preferences)
@@ -956,7 +969,7 @@ class AppModel internal constructor(
                     beforeCourseDetailsSave?.invoke()
                     if (_index.value !== current) return@withLock
                     withContext(Dispatchers.IO) { catalogs.save(catalog) }
-                    adopt(catalog, replaceOnlyIf = current)
+                    adopt(catalog) { _index.value === current }
                 }
             } finally {
                 loadingCourseDetails.remove(request)
@@ -964,31 +977,36 @@ class AppModel internal constructor(
         }
     }
 
-    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>) -> Unit) {
-        val term = _index.value?.term?.code ?: return
+    /** A null result means the refresh failed or its catalog was superseded. */
+    fun refreshCourse(key: CourseKey, onDone: (List<CourseSection>?) -> Unit) {
+        val term = _index.value?.term?.code ?: return onDone(null)
         val previous = sections(key)
         viewModelScope.launch {
-            val fresh = runCatching {
-                withContext(Dispatchers.IO) {
-                    banner.create().let { client ->
-                        try {
-                            val sections = client.refreshCourse(term, key, previous)
-                            CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
-                        } finally {
-                            client.close()
-                        }
+            var applied: List<CourseSection>? = null
+            try {
+                val fresh = withContext(Dispatchers.IO) {
+                    val client = banner.create()
+                    try {
+                        val sections = client.refreshCourse(term, key, previous)
+                        CpsRestriction.apply(sections, client.fetchRestrictions(term, sections.map { it.crn }))
+                    } finally {
+                        client.close()
                     }
                 }
-            }
-            fresh.onSuccess { sections ->
-                val applied = courseDetailsWrites.withLock {
-                    val current = _index.value ?: return@withLock false
-                    val next = current.replacingCourse(key, null, sections).catalog
+                courseDetailsWrites.withLock {
+                    val current = _index.value ?: return@withLock
+                    if (current.term.code != term) return@withLock
+                    val next = current.replacingCourse(key, null, fresh).catalog
                     withContext(Dispatchers.IO) { catalogs.save(next) }
-                    adopt(next, replaceOnlyIf = current)
+                    if (adopt(next) { _index.value === current }) applied = fresh
                 }
-                if (applied) onDone(sections)
-            }.onFailure { _error.value = it.message ?: "Couldn’t refresh seats" }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _error.value = error.message ?: "Couldn’t refresh seats"
+            } finally {
+                onDone(applied)
+            }
         }
     }
 
@@ -1007,36 +1025,45 @@ class AppModel internal constructor(
     }
 
     fun publishWidget() {
-        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
-        val index = _index.value ?: return
         viewModelScope.launch {
-            withContext(widgetIo) {
-                val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
-                    section.weeklyMeetings.flatMap { meeting ->
-                        meeting.days.indices.map { day ->
-                            WidgetMeeting(
-                                "${section.crn}-$day-${meeting.start}",
-                                section.crn,
-                                section.courseKey.description,
-                                section.title,
-                                meeting.locationLabel,
-                                section.classType,
-                                day,
-                                meeting.start ?: 0,
-                                meeting.end ?: 0,
-                                plan.courses.firstOrNull { it.key == section.courseKey }?.colorIndex ?: 0,
-                                meeting.startDate,
-                                meeting.endDate,
-                            )
-                        }
-                    }
+            val changed = widgetWrites.withLock {
+                val index = _index.value ?: return@launch
+                val plan = _user.value.plans.firstOrNull {
+                    it.termCode == index.term.code && it.isPrimary && it.selectedCRNs.isNotEmpty()
                 }
-                val data = WidgetScheduleData(System.currentTimeMillis(), plan.termCode, index.term.name, plan.name, meetings = meetings)
-                WidgetFiles.save(getApplication(), data)
+                withContext(widgetIo) {
+                    WidgetFiles.save(getApplication(), plan?.let { widgetData(it, index) })
+                }
             }
-            UpNextWidget().updateAll(getApplication())
-            AgendaWidget().updateAll(getApplication())
+            if (changed) {
+                UpNextWidget().updateAll(getApplication())
+                AgendaWidget().updateAll(getApplication())
+            }
         }
+    }
+
+    private fun widgetData(plan: SchedulePlan, index: CatalogIndex): WidgetScheduleData {
+        val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
+            section.weeklyMeetings.flatMap { meeting ->
+                meeting.days.indices.map { day ->
+                    WidgetMeeting(
+                        "${section.crn}-$day-${meeting.start}",
+                        section.crn,
+                        section.courseKey.description,
+                        section.title,
+                        meeting.locationLabel,
+                        section.classType,
+                        day,
+                        meeting.start ?: 0,
+                        meeting.end ?: 0,
+                        plan.courses.firstOrNull { it.key == section.courseKey }?.colorIndex ?: 0,
+                        meeting.startDate,
+                        meeting.endDate,
+                    )
+                }
+            }
+        }
+        return WidgetScheduleData(System.currentTimeMillis(), plan.termCode, index.term.name, plan.name, meetings = meetings)
     }
 
     private fun writeShare(name: String, bytes: ByteArray, unusedType: String): Uri {

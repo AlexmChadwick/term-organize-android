@@ -171,11 +171,14 @@ import app.termorganize.logic.schedule.SchedulePreset
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchFilters
+import app.termorganize.logic.search.SearchQuery
 import app.termorganize.logic.search.SearchResponse
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
@@ -265,6 +268,7 @@ fun TermOrganizeRoot(
     val route = nav.route
     val backRoute = nav.backRoute
     val scheduleUi = remember { ScheduleUiState() }
+    val scheduleScope = rememberCoroutineScope()
     val isDetail = { r: String -> RouteState.isDetail(r) }
     val navigate: (String) -> Unit = nav::navigate
     val closeDetail = nav::closeDetail
@@ -348,7 +352,7 @@ fun TermOrganizeRoot(
                         route.startsWith("room/") -> RoomRoute(route.removePrefix("room/"), model) { nav.route = "more/rooms" }
                         tab == Tab.Home -> HomeScreen(model, status, index == null, navigate)
                         tab == Tab.Search -> SearchScreen(model, queryOf(route), navigate, listDetail = wideSearch)
-                        tab == Tab.Schedule -> ScheduleScreen(model, scheduleUi, navigate)
+                        tab == Tab.Schedule -> ScheduleScreen(model, scheduleUi, scheduleScope, navigate)
                         tab == Tab.Degree -> DegreeScreen(model, onImportPdf)
                         else -> MoreScreen(route, model, onImportJson, navigate)
                     }
@@ -474,8 +478,7 @@ internal fun SectionSeatsText(section: CourseSection) {
 
 /** The last finished search and the inputs it answered, so a keystroke never blocks composition. */
 private data class SettledSearch(
-    val text: String,
-    val filters: SearchFilters,
+    val query: SearchQuery,
     val index: CatalogIndex?,
     val response: SearchResponse?,
 )
@@ -483,30 +486,33 @@ private data class SettledSearch(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Unit, listDetail: Boolean = false) {
-    val index by model.index.collectAsState()
+    val index = model.index.collectAsState().value
     val user by model.user.collectAsState()
     var text by remember(initial) { mutableStateOf(initial) }
     var filters by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
     var settled by remember { mutableStateOf<SettledSearch?>(null) }
-    LaunchedEffect(text, filters, index) {
-        val current = index
-        val found = if (current == null) null else withContext(model.computation) { model.search(text, filters) }
-        settled = SettledSearch(text, filters, current, found)
+    val query = remember(text, filters) { SearchQuery(text, filters) }
+    var previousText by remember { mutableStateOf(initial) }
+    LaunchedEffect(query, index) {
+        val typing = previousText != query.text && query.text.isNotBlank()
+        previousText = query.text
+        if (typing && index != null) delay(150)
+        val found = index?.let {
+            withContext(model.computation) { model.search(query.text, query.filters, it) }
+        }
+        settled = SettledSearch(query, index, found)
     }
     val lastSettled = settled
-    val pending = index != null &&
-        (lastSettled == null || lastSettled.text != text || lastSettled.filters != filters || lastSettled.index !== index)
+    val pending = index != null && (lastSettled == null || lastSettled.query != query || lastSettled.index !== index)
     val response = lastSettled?.response
-    var indexed by remember { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
-    LaunchedEffect(text, filters, settled) {
-        val current = settled
-        val missed = !pending && current != null && current.text == text && current.filters == filters &&
-            text.isNotBlank() && filters.isEmpty && current.response != null &&
-            current.response.results.isEmpty() && current.response.crnMatch == null
-        indexed = if (!missed) emptyList() else withContext(Dispatchers.IO) { model.courseIndexHits(text) }
+    var indexed by remember(query, index) { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
+    LaunchedEffect(query, index, pending, response) {
+        val missed = !pending && query.text.isNotBlank() && query.filters.isEmpty &&
+            response != null && response.results.isEmpty() && response.crnMatch == null
+        indexed = if (!missed) emptyList() else withContext(Dispatchers.IO) { model.courseIndexHits(query.text) }
     }
-    val browsing = response == null || (text.isBlank() && filters.isEmpty)
+    val browsing = text.isBlank() && filters.isEmpty
     val catalogRows = remember(response) { response?.results?.take(80).orEmpty() }
     val rows = remember(catalogRows, indexed, index) {
         if (catalogRows.isNotEmpty()) {
@@ -519,7 +525,8 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
             indexed.map { CourseResultRow(it.code, it.title, "From the AppSearch index", it.subject, it.number) }
         }
     }
-    var selected by remember(rows) { mutableIntStateOf(0) }
+    val codes = remember(rows) { rows.map { it.code } }
+    var selected by remember(codes) { mutableIntStateOf(0) }
     val safeSelected = if (rows.isEmpty()) 0 else selected.coerceIn(0, rows.lastIndex)
     val listPane: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
@@ -546,6 +553,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                         user.searchHistory.forEach { item -> AssistChip(onClick = { text = item }, label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
                     }
                 }
+                response == null || (pending && rows.isEmpty()) -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 else -> Column(Modifier.weight(1f).fillMaxWidth()) {
                     if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val crn = response.crnMatch
@@ -579,7 +587,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     )
-                    if (rows.isEmpty() && !pending) {
+                    if (rows.isEmpty()) {
                         Text(
                             "No courses match. Loosen a filter or try a shorter query.",
                             style = MaterialTheme.typography.bodyLarge,
@@ -587,7 +595,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     } else {
-                        if (catalogRows.isEmpty()) {
+                        if (catalogRows.isEmpty() && indexed.isNotEmpty()) {
                             Text(
                                 "Nothing in the main search. The on-device index found:",
                                 style = MaterialTheme.typography.bodyLarge,
@@ -629,7 +637,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
     if (showFilters && index != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState) {
-            FilterSheet(index!!, filters, { filters = it }, { showFilters = false })
+            FilterSheet(index, filters, { filters = it }, { showFilters = false })
         }
     }
 }
@@ -991,10 +999,8 @@ private fun SectionRoute(route: String, model: AppModel, back: () -> Unit) {
 @Composable
 private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, highlight: String? = null, embedded: Boolean = false) {
     val index by model.index.collectAsState()
-    val sections = model.sections(course.key)
-    var live by remember(course.key) { mutableStateOf<List<CourseSection>?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
-    val shown = live ?: sections
+    val shown = index?.sections(course.key).orEmpty()
+    var refreshing by remember(course.key, index?.term?.code) { mutableStateOf(false) }
     val older by model.olderNote.collectAsState()
     LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
     val body: @Composable ColumnScope.() -> Unit = {
@@ -1018,11 +1024,9 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
             OutlinedButton(
                 onClick = {
                     refreshing = true
-                    model.refreshCourse(course.key) {
-                        live = it
-                        refreshing = false
-                    }
+                    model.refreshCourse(course.key) { refreshing = false }
                 },
+                enabled = !refreshing,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(if (refreshing) "Refreshing…" else "Refresh seats") }
             OutlinedButton(onClick = { model.checkOlderTerms(course.key) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Older terms") }
@@ -1139,6 +1143,7 @@ internal class RouteState(start: String) {
 /** Schedule tab state held above the route switch, so opening a course and coming back keeps the user's place. */
 internal class ScheduleUiState {
     var selectedId by mutableStateOf<String?>(null)
+    var generating by mutableStateOf(false)
     private var generated by mutableStateOf<ScheduleGenerationResult?>(null)
     private var generatedFor by mutableStateOf<ScheduleStamp?>(null)
     var sentence by mutableStateOf("")
@@ -1169,7 +1174,7 @@ internal data class ScheduleStamp(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) -> Unit) {
+private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, scope: CoroutineScope, open: (String) -> Unit) {
     val user by model.user.collectAsState()
     val index by model.index.collectAsState()
     val term = index?.term?.code
@@ -1180,8 +1185,8 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
     var name by ui::name
     val context = LocalContext.current
     val offering by model.offering.collectAsState()
-    val scope = rememberCoroutineScope()
-    var generating by remember { mutableStateOf(false) }
+    val courseInfo by model.courseInfo.collectAsState()
+    var generating by ui::generating
     Column(
         Modifier.fillMaxSize().verticalScroll(ui.scroll).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1299,10 +1304,11 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         SettingSwitch("Include online", plan.filters.includeOnline) { model.setFilters(plan.id, plan.filters.copy(includeOnline = it)) }
         Button(
             onClick = {
+                val catalog = index
                 generating = true
                 scope.launch {
                     try {
-                        val generated = withContext(model.computation) { model.generate(plan) }
+                        val generated = withContext(model.computation) { model.generate(plan, catalog) }
                         ui.store(stamp, generated)
                     } finally {
                         generating = false
@@ -1321,7 +1327,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 analysis?.blockers?.options?.forEach { option ->
                     Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
                 }
-                val moves = remember(result, user, index, offering) {
+                val moves = remember(result, user, index, offering, courseInfo) {
                     analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
                 }
                 moves.forEach { option ->

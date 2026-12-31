@@ -103,6 +103,7 @@ class BackgroundWorkTest {
         rule.setContent { TermOrganizeRoot(model, route, {}, {}) }
         finishLatest()
         assertEquals("202730", model.term()?.code)
+        finishWrites()
     }
 
     @After fun close() {
@@ -117,6 +118,12 @@ class BackgroundWorkTest {
         awaitWork()
         rule.runOnIdle { work.tasks.removeLast().run() }
         rule.waitForIdle()
+    }
+
+    private fun finishWrites() {
+        while (writes.tasks.isNotEmpty()) {
+            rule.runOnIdle { writes.tasks.removeLast().run() }
+        }
     }
 
     @Test fun wideSearchKeepsTheSelectedCourseWhenItsRestrictionNoteArrives() {
@@ -233,9 +240,7 @@ class BackgroundWorkTest {
             val id = model.ensurePlan().id
             crns.forEach { model.toggleCrn(id, it) }
         }
-        while (writes.tasks.isNotEmpty()) {
-            rule.runOnIdle { writes.tasks.removeLast().run() }
-        }
+        finishWrites()
         val saved = requireNotNull(WidgetFiles.load(rule.activity))
         assertEquals(crns.toSet(), saved.meetings.map { it.crn }.toSet())
     }
@@ -244,10 +249,21 @@ class BackgroundWorkTest {
         val crn = model.index.value!!.catalog.sections.first { it.weeklyMeetings.isNotEmpty() }.crn
         val id = rule.runOnIdle { model.ensurePlan().id }
         rule.runOnIdle { model.toggleCrn(id, crn) }
-        while (writes.tasks.isNotEmpty()) rule.runOnIdle { writes.tasks.removeLast().run() }
+        finishWrites()
         assertTrue(WidgetFiles.load(rule.activity) != null)
         rule.runOnIdle { model.toggleCrn(id, crn) }
-        while (writes.tasks.isNotEmpty()) rule.runOnIdle { writes.tasks.removeLast().run() }
+        finishWrites()
+        assertNull(WidgetFiles.load(rule.activity))
+    }
+
+    @Test fun widgetDoesNotPairAnotherTermsPrimaryPlanWithTheOpenCatalog() {
+        val crn = model.index.value!!.catalog.sections.first { it.weeklyMeetings.isNotEmpty() }.crn
+        rule.runOnIdle { model.toggleCrn(model.ensurePlan().id, crn) }
+        finishWrites()
+        assertEquals("202730", WidgetFiles.load(rule.activity)?.termCode)
+        rule.runOnIdle { model.openTermCode("202710") }
+        finishLatest()
+        finishWrites()
         assertNull(WidgetFiles.load(rule.activity))
     }
 
