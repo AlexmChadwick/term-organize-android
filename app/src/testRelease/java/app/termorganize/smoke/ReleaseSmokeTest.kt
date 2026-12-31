@@ -40,6 +40,8 @@ class ReleaseSmokeTest {
         val current = terms.maxBy { it.code }
         val index = CatalogIndex.build(TermCatalog(term = current))
 
+        assertFalse(catalogReady(null, "", terms))
+        assertFalse(catalogReady(index, "Loading", terms))
         assertFalse(catalogReady(index, "", listOf(current)))
         assertFalse(catalogReady(index, "", listOf(current, Term("999999", "Other"))))
         assertTrue(catalogReady(index, "", terms))
@@ -51,7 +53,7 @@ class ReleaseSmokeTest {
     )
 
     private fun select(vararg schedules: GeneratedSchedule) =
-        sectionToPin(candidate, ScheduleGenerationResult(schedules.toList(), totalFound = schedules.size))
+        sectionToPin(candidate.courseKey, ScheduleGenerationResult(schedules.toList(), totalFound = schedules.size))
 
     @Test fun rejectsGeneratedScheduleWithoutSections() {
         assertThrows(AssertionError::class.java) { select(GeneratedSchedule.measured(emptyList())) }
@@ -68,7 +70,8 @@ class ReleaseSmokeTest {
     }
 
     @Test fun pinsADatedGeneratedSectionEvenWhenItDiffersFromTheCatalogCandidate() {
-        val undated = GeneratedSchedule.measured(listOf(candidate.copy(meetings = emptyList())))
+        val noDates = candidate.copy(meetings = listOf(Meeting(DaySet.MONDAY, 540, 600)))
+        val undated = GeneratedSchedule.measured(listOf(noDates))
         val dated = candidate.copy(crn = "10002")
         assertEquals(dated, select(undated, GeneratedSchedule.measured(listOf(dated))))
         assertThrows(AssertionError::class.java) { select(undated) }
