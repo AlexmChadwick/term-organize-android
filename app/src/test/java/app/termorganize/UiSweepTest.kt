@@ -79,7 +79,6 @@ private class FreshDatabase(private val name: String) : TestRule {
 
 private fun sweep(rule: AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>, form: String) =
     withSweepOutputDirectory { outputDir ->
-        println("Sweep screenshots: ${outputDir.absolutePath}")
         runSweep(rule, form, outputDir)
     }
 
@@ -256,6 +255,7 @@ private fun runSweep(
             scrollTo(rule, "Option 1")
             rule.onNodeWithText("Option 1").performClick()
             rule.waitForIdle()
+            rule.onNodeWithText("Option 1").assertExists()
             scrollTo(rule, "New plan")
         }
         capture("$form-light", "schedule-picked")
