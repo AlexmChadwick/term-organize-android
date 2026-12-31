@@ -193,6 +193,18 @@ class PreferencesSentenceTests {
         assertBands("No mornings and no evening classes on Fridays", avoided = listOf(MORNING))
     }
 
+    @Test fun aWeekdayQualifiesEarlyAndLateBandsTogether() {
+        for (band in listOf("evenings", "afternoons", "nights")) {
+            assertUntouched("No early mornings or late $band on Fridays")
+        }
+        assertBands("No early mornings or late evenings", avoided = listOf(EARLY_MORNING, EVENING))
+    }
+
+    @Test fun aWeekdayBetweenRefusedBandsQualifiesBoth() {
+        assertUntouched("No mornings on Fridays or evenings", "No mornings on Fridays nor evenings")
+        assertBands("No mornings on Fridays but I prefer evenings", preferred = listOf(EVENING))
+    }
+
     @Test fun aWeekdayAppliesToAllConnectedLimitsInEitherDirection() {
         assertUntouched(
             "On Fridays nothing before 10 or after 4",
@@ -295,6 +307,38 @@ class PreferencesSentenceTests {
         }
         assertUntouched("Nothing before 10 a.m. on Fridays")
         assertBlocks("I work Tuesdays 9 a.m. to 11 a.m.", listOf("Work", DaySet.TUESDAY, 9 * 60, 11 * 60))
+    }
+
+    @Test fun dottedTimesKeepTheWorkdayAfterARange() {
+        assertBlocks("I work 9 a.m. to 5 p.m. Mondays", listOf("Work", DaySet.MONDAY, 9 * 60, 17 * 60))
+    }
+
+    @Test fun aSharedDottedMeridiemKeepsTheFollowingWeekday() {
+        assertBlocks("I have choir 6-8 p.m. Tuesdays", listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60))
+    }
+
+    @Test fun dottedTimesKeepTheFollowingCommitmentName() {
+        assertBlocks("Tuesdays 6 p.m. to 8 p.m. I have choir", listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60))
+    }
+
+    @Test fun aWeekdayAfterADottedTimeKeepsTheCutoffLocal() {
+        assertUntouched("Nothing after 4 p.m. Fridays", "Nothing after 4 P.M. fridays")
+    }
+
+    @Test fun aWeekdayAfterADottedWindowLimitsTheExclusion() {
+        assertBlocks("No classes between 12 p.m. and 1 p.m. Fridays", listOf("Blocked time", DaySet.FRIDAY, 12 * 60, 13 * 60))
+    }
+
+    @Test fun aDeniedWorkdayStaysWithTheDottedShift() {
+        val text = "I work Fridays 1 p.m. to 3 p.m. but not Mondays"
+        assertBlocks(text, listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60))
+        assertDaysOff(text)
+    }
+
+    @Test fun aCourseWishCanFollowDottedTimes() {
+        val text = "Morning courses Tuesdays 9 a.m. to 11 a.m. preferred"
+        assertBlocks(text)
+        assertBands(text, preferred = listOf(MORNING))
     }
 
     @Test fun aContrastStopsWeekdaysFromSpreadingInEitherDirection() {
@@ -427,10 +471,25 @@ class PreferencesSentenceTests {
     @Test fun aDeniedDayDoesNotConsumeTheNextShift() {
         for (text in listOf(
             "I work Fridays 1-3, not Mondays, Saturdays 2-4",
+            "I work Fridays 1-3, not Mondays, and Saturdays 2-4",
             "I work Fridays 1-3, not Mondays, not Wednesdays, Saturdays 2-4",
             "I work Fridays 1-3, not Mondays 2-4, Saturdays 2-4",
         )) {
             assertBlocks(text, listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60), listOf("Work", DaySet.SATURDAY, 14 * 60, 16 * 60))
+            assertDaysOff(text)
+        }
+    }
+
+    @Test fun aFinalOrKeepsTheHoursInTheDeniedList() {
+        val text = "I work Tuesdays 1-3, not Mondays, Wednesdays, or Fridays 2-4"
+        assertBlocks(text, listOf("Work", DaySet.TUESDAY, 13 * 60, 15 * 60))
+        assertDaysOff(text)
+    }
+
+    @Test fun deniedWorkdaysStayTogetherWithoutASerialComma() {
+        for (join in listOf("or", "nor")) {
+            val text = "I work Tuesdays 1-3, not Mondays, Wednesdays $join Fridays 2-4"
+            assertBlocks(text, listOf("Work", DaySet.TUESDAY, 13 * 60, 15 * 60))
             assertDaysOff(text)
         }
     }
@@ -527,6 +586,24 @@ class PreferencesSentenceTests {
         val text = "I want morning courses, preferably Tuesdays 9-11"
         assertBands(text, preferred = listOf(MORNING))
         assertBlocks(text)
+    }
+
+    @Test fun aCourseWishCarriesAcrossASecondTimedDay() {
+        val text = "I want online courses Tuesdays 1-3 and Thursdays 1-3, morning courses Fridays 9-11"
+        assertBlocks(text)
+        assertFormat(text, FormatPreference.ONLINE)
+        assertBands(text, preferred = listOf(MORNING))
+    }
+
+    @Test fun indifferenceCarriesAcrossASecondTimedDay() {
+        assertUntouched("I don't mind online courses Tuesdays 1-3 and Wednesdays 1-3 and morning courses Thursdays 9-11")
+    }
+
+    @Test fun aWishAfterTheCourseWordsCarriesToTheNextClause() {
+        val text = "Online courses are great, preferably Tuesdays 1-3"
+        assertBlocks(text)
+        assertFormat(text, FormatPreference.ONLINE)
+        assertUntouched("Online courses are fine, preferably Tuesdays 1-3")
     }
 
     @Test fun indifferenceCarriesAcrossTimedCourseBandsAndFormats() {
@@ -643,6 +720,14 @@ class PreferencesSentenceTests {
     }
 
     // Commitments
+
+    @Test fun shiftsJoinedByAnAmpersandShareTheirLabel() {
+        assertBlocks(
+            "I work Tuesdays 1-5 & Thursdays 2-6",
+            listOf("Work", DaySet.TUESDAY, 13 * 60, 17 * 60),
+            listOf("Work", DaySet.THURSDAY, 14 * 60, 18 * 60),
+        )
+    }
 
     @Test fun commitmentsShareDaysAndMeridiems() {
         val tuesday = DaySet.TUESDAY
