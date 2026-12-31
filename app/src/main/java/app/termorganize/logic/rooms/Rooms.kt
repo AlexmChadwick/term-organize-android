@@ -233,12 +233,13 @@ object LegalText {
 
     val OSS_NOTICES = listOf(
         OssNotice("AndroidX (Compose, Activity, Lifecycle, Navigation, Room, WorkManager, Glance, DataStore, AppSearch, Core)", "The Android Open Source Project", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
-        OssNotice("Kotlin, kotlinx.coroutines, kotlinx.serialization, and kotlinx-io", "JetBrains s.r.o. and the Kotlin project", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
+        OssNotice("Kotlin, kotlinx.coroutines, kotlinx.serialization, kotlinx-io, and JetBrains Java Annotations", "JetBrains s.r.o. and the Kotlin project", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
         OssNotice("Ktor", "JetBrains s.r.o.", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
         OssNotice("OkHttp and Okio", "Square, Inc.", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
         OssNotice("Guava ListenableFuture and AutoService annotations", "Google LLC and the project authors", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
         OssNotice("JSpecify", "The JSpecify Authors", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
-        OssNotice("Protocol Buffers (in AppSearch, DataStore, and Glance)", "Google Inc.", "BSD 3-Clause License", "https://opensource.org/license/bsd-3-clause", "PROTOBUF.txt"),
+        OssNotice("Protocol Buffers (in AppSearch)", "Google Inc.", "BSD 3-Clause License", "https://opensource.org/license/bsd-3-clause", "PROTOBUF.txt"),
+        OssNotice("Protocol Buffers (in DataStore and Glance)", "Google Inc.", "BSD 3-Clause License", "https://github.com/protocolbuffers/protobuf/blob/v28.2/LICENSE", "PROTOBUF-4.28.2.txt"),
         OssNotice("SLF4J API", "QOS.ch Sarl", "MIT License", "https://opensource.org/license/mit", "SLF4J.txt"),
         OssNotice("Public Suffix List (in OkHttp)", "The Public Suffix List contributors", "Mozilla Public License 2.0", "https://mozilla.org/MPL/2.0/", "PUBLIC_SUFFIX_LIST.txt"),
     )
