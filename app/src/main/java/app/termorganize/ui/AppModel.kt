@@ -105,6 +105,7 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -119,6 +120,8 @@ import java.util.zip.GZIPInputStream
 class AppModel internal constructor(
     app: Application,
     private val banner: BannerProvider,
+    internal val computation: CoroutineDispatcher = Dispatchers.Default,
+    private val widgetIo: CoroutineDispatcher = Dispatchers.IO,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, appBannerProvider())
 
@@ -197,7 +200,7 @@ class AppModel internal constructor(
                 dao.upsert(UserRow(json = UserJson.encode(clamped)))
             }
         }
-        val built = withContext(Dispatchers.Default) { CatalogIndex.build(catalog) }
+        val built = withContext(computation) { CatalogIndex.build(catalog) }
         if (replaceOnlyIf != null && _index.value !== replaceOnlyIf) return false
         _index.value = built
         _status.value = ""
@@ -1007,7 +1010,7 @@ class AppModel internal constructor(
         val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
         val index = _index.value ?: return
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
+            withContext(widgetIo) {
                 val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
                     section.weeklyMeetings.flatMap { meeting ->
                         meeting.days.indices.map { day ->

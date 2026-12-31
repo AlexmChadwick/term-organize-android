@@ -491,7 +491,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
     var settled by remember { mutableStateOf<SettledSearch?>(null) }
     LaunchedEffect(text, filters, index) {
         val current = index
-        val found = if (current == null) null else withContext(Dispatchers.Default) { model.search(text, filters) }
+        val found = if (current == null) null else withContext(model.computation) { model.search(text, filters) }
         settled = SettledSearch(text, filters, current, found)
     }
     val lastSettled = settled
@@ -1302,7 +1302,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 generating = true
                 scope.launch {
                     try {
-                        val generated = withContext(Dispatchers.Default) { model.generate(plan) }
+                        val generated = withContext(model.computation) { model.generate(plan) }
                         ui.store(stamp, generated)
                     } finally {
                         generating = false

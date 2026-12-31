@@ -86,21 +86,3 @@ jobs:
           name: term-organize-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-      - name: Compare main and PR search code on one runner
-        run: |
-          set -euo pipefail
-          base=6c826c35c2989a1db2689b4da4bd142fa9cf0da3
-          git fetch --depth=1 origin "$base"
-          lscpu | grep -E '^Model name:|^CPU\(s\):'
-          for revision in "$base" HEAD; do
-            echo "Measuring $revision"
-            git restore --source="$revision" --worktree app/src/main/java/app/termorganize/logic/search
-            sudo --preserve-env=HOME,PATH,JAVA_HOME,ANDROID_HOME,ANDROID_SDK_ROOT \
-              unshare --net bash -eu -c '
-                ip link set lo up
-                exec setpriv --reuid="$1" --regid="$2" --init-groups \
-                  ./gradlew --offline --no-daemon :app:testDebugUnitTest --tests app.termorganize.PerformanceBenchmarkTests
-              ' _ "$(id -u)" "$(id -g)"
-            grep -o 'BENCH [^<]*' app/build/test-results/testDebugUnitTest/TEST-app.termorganize.PerformanceBenchmarkTests.xml
-          done
