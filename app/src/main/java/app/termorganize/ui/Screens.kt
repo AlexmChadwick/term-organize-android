@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -2184,18 +2185,40 @@ private fun WatchScreen(model: AppModel) {
 }
 
 @Composable
+private fun BundledLicense(title: String, fileName: String) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Read $title offline")
+    }
+    if (open) {
+        val paragraphs = remember(fileName) {
+            context.assets.open("legal/$fileName").bufferedReader().use { it.readText() }.split("\n\n")
+        }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(paragraphs) { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
 private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
     val user by model.user.collectAsState()
     val prefs = user.preferences
     val context = LocalContext.current
-    var license by remember { mutableStateOf("") }
     var thirdPartyNotices by remember { mutableStateOf("") }
     var privacyPolicy by remember { mutableStateOf("") }
     var showPrivacy by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         privacyPolicy = context.assets.open("legal/PRIVACY.txt").bufferedReader().use { it.readText() }
-        license = runCatching { context.assets.open("legal/LICENSE.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
-        thirdPartyNotices = runCatching { context.assets.open("legal/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() } }.getOrDefault("")
+        thirdPartyNotices = context.assets.open("legal/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
@@ -2239,16 +2262,15 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
             onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(LegalText.SOURCE_CODE_URL))) },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text("View source code") }
-        if (license.isNotBlank()) {
-            Text("GNU AGPL-3.0-only", style = MaterialTheme.typography.titleSmall)
-            Text(license.take(1800) + if (license.length > 1800) "…" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        BundledLicense("GNU AGPL-3.0-only", "LICENSE.txt")
         Text("Open source licenses", style = MaterialTheme.typography.titleSmall)
         Text(
             "These libraries keep their own licenses. They are not part of the AGPL grant.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        BundledLicense("Apache License 2.0", "APACHE-2.0.txt")
+        BundledLicense("Mozilla Public License 2.0", "MPL-2.0.txt")
         LegalText.OSS_NOTICES.forEach { notice ->
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(notice.name, style = MaterialTheme.typography.titleSmall)

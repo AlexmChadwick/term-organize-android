@@ -81,9 +81,11 @@ android {
 
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            excludes += "META-INF/LICENSE.md"
-            excludes += "META-INF/LICENSE-notice.md"
+            // Preserve dependency notices alongside the offline copies in assets/legal.
+            merges += setOf(
+                "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/LICENSE.md",
+                "META-INF/LICENSE-notice.md", "META-INF/NOTICE.txt",
+            )
         }
     }
 

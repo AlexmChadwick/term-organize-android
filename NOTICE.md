@@ -16,7 +16,7 @@ This program is distributed in the hope that it will be useful, but **WITHOUT AN
 WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. The full
 license text is in [`LICENSE`](LICENSE). The same text ships inside the app as
-`assets/legal/LICENSE.txt`, and **Settings** shows the beginning of it.
+`assets/legal/LICENSE.txt`, and **Settings** displays it in full offline.
 
 If you distribute this app you must make its complete corresponding source code available to
 recipients under the same license (AGPL-3.0 §6). Settings shows the source address from
@@ -147,10 +147,16 @@ own licenses, are not part of the AGPL grant, and are not derived from SearchNEU
 | SLF4J API | QOS.ch Sarl | [MIT](https://opensource.org/license/mit) |
 | Public Suffix List (inside OkHttp) | The Public Suffix List contributors | [MPL-2.0](https://mozilla.org/MPL/2.0/) |
 
-The MIT and BSD license texts and the Public Suffix List notice ship in the app as
-[`assets/legal/THIRD_PARTY_NOTICES.txt`](app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt).
-Settings shows them under **Open source licenses**, with a link for each component. Libraries
-used only to build or test the app are not listed. SF Symbols and Apple frameworks are not used.
+Settings offers the full [Apache License 2.0](app/src/main/assets/legal/APACHE-2.0.txt)
+and [Mozilla Public License 2.0](app/src/main/assets/legal/MPL-2.0.txt) offline under
+**Open source licenses**. The [bundled third-party notices](app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt)
+include the MIT and BSD texts, Public Suffix List notice and upstream attributions for
+[coroutines](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/license/NOTICE.txt),
+[serialization](https://github.com/Kotlin/kotlinx.serialization/blob/v1.9.0/license/NOTICE.txt)
+and [kotlinx-io](https://github.com/Kotlin/kotlinx-io/blob/0.7.0/NOTICE).
+They also include the ThreeTen Backport and Boost texts for
+[Kotlin standard library code](https://github.com/JetBrains/kotlin/blob/v2.2.20/license/README.md).
+Libraries used only to build or test the app are not listed. SF Symbols and Apple frameworks are not used.
 
 Northeastern course and catalog text remains © Northeastern University and is not covered by
 the AGPL grant. The app is unofficial and is not affiliated with Northeastern University or

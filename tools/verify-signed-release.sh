@@ -28,6 +28,14 @@ grep -F "package: name='app.termorganize' versionCode='3' versionName='1.1.0'" "
 grep -F '# compiler: R8' "$mapping"
 grep -F 'app.termorganize.work.SeatCheckWorker -> app.termorganize.work.SeatCheckWorker:' "$mapping"
 grep -F 'app.termorganize.data.AppDatabase_Impl -> app.termorganize.data.AppDatabase_Impl:' "$mapping"
-unzip -p "$apk" assets/legal/LICENSE.txt | cmp - LICENSE
-unzip -p "$bundle" base/assets/legal/PRIVACY.txt | cmp - app/src/main/assets/legal/PRIVACY.txt
-unzip -p "$bundle" base/assets/legal/THIRD_PARTY_NOTICES.txt | cmp - app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt
+legal=app/src/main/assets/legal
+cmp LICENSE "$legal/LICENSE.txt"
+for name in LICENSE.txt APACHE-2.0.txt MPL-2.0.txt PRIVACY.txt THIRD_PARTY_NOTICES.txt; do
+    test -s "$legal/$name" || { echo "Missing legal asset: $name" >&2; exit 1; }
+done
+for asset in "$legal"/*; do
+    path="assets/legal/${asset##*/}"
+    unzip -p "$apk" "$path" | cmp - "$asset"
+    unzip -p "$bundle" "base/$path" | cmp - "$asset"
+    echo "Verified $path in APK and AAB"
+done

@@ -113,6 +113,15 @@ class SettingsRowTest {
         rule.onNodeWithText("Theme, backups, and the license").assertDoesNotExist()
     }
 
+    @Test fun settingsOpensTheBundledApacheLicense() {
+        openMore()
+        rule.onNodeWithText("Settings and legal").performClick()
+        rule.onNodeWithText("Read Apache License 2.0 offline").performScrollTo().performClick()
+        rule.onNodeWithText("Version 2.0, January 2004", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Close").performClick()
+        rule.onNodeWithText("Version 2.0, January 2004", substring = true).assertDoesNotExist()
+    }
+
     @Test fun settingsShowsAndOpensTheAndroidSourceOffer() {
         openMore()
         rule.onNodeWithText("Settings and legal").performClick()
