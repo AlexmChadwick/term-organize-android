@@ -55,8 +55,14 @@ class PdfViewIntentTest {
     private fun ActivityScenario<MainActivity>.waitFor(condition: (AppModel) -> Boolean) =
         rule.waitUntil(timeoutMillis = 60_000) { model(condition) }
 
-    private fun ActivityScenario<MainActivity>.open(intent: Intent) = onActivity {
-        InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, intent)
+    private fun ActivityScenario<MainActivity>.open(intent: Intent) = onActivity { activity ->
+        val launchIntent = activity.intent
+        try {
+            InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(activity, intent)
+        } finally {
+            // ActivityScenario matches lifecycle events by launch intent when recreating or closing.
+            activity.intent = launchIntent
+        }
     }
 
     /** Gives a second, unwanted read time to finish before the count is checked. */
