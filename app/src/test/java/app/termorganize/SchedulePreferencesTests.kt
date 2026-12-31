@@ -425,13 +425,9 @@ class SchedulePreferencesFilterTests {
         assertTrue(reason.detail.orEmpty().contains("under 15 minutes"))
         val blockers = ScheduleGenerator.analyzeBlockers(courses, ScheduleFilters(), prefs, diagnostics)
         assertEquals(2, blockers.options.size)
-        for (option in blockers.options) {
-            val detail = ScheduleNoResultsText.detail(option, blockers, "Fall")
-            assertTrue(detail.contains("walking time"))
-            assertFalse(detail.contains("overlaps"))
-        }
         val onlyOverlap = generate(listOf(a, b.copy(excludedCRNs = setOf("B2"))), prefs).diagnostics
         assertEquals(ConflictReason.OVERLAP, onlyOverlap.conflictingPairs.single().reason)
+        assertEquals("A 1 and B 1 always overlap", ScheduleNoResultsText.reasons(onlyOverlap, "Fall").single().title)
     }
 
     @Test fun aDailyLimitDoesNotImplyATimeConflict() {
@@ -1603,18 +1599,22 @@ class ScheduleBlockerTests {
         val missing = course("B", "1", emptyList())
         val early = course("C", "1", listOf(section("C1", "C", "1", listOf(2), 8.0, 9.0)))
         val viable = course("D", "1", listOf(section("D1", "D", "1", listOf(2), 10.0, 11.0)))
-        val analysis = ScheduleGenerator.analyzeBlockers(
-            listOf(pinned, missing, early, viable), ScheduleFilters(earliestStart = 540),
-        )
+        val courses = listOf(pinned, missing, early, viable)
+        val filters = ScheduleFilters(earliestStart = 540)
+        val diagnostics = generate(courses, filters = filters).diagnostics
+        val analysis = ScheduleGenerator.analyzeBlockers(courses, filters, diagnostics = diagnostics)
         assertEquals(listOf(pinned.key), analysis.unavailable)
         assertEquals(listOf(missing.key), analysis.notOffered)
         assertEquals(listOf(early.key), analysis.filteredOut)
         assertEquals(listOf(missing.key, pinned.key, early.key), analysis.unschedulable)
         val option = analysis.options.single()
         assertEquals(listOf(pinned.key, missing.key, early.key), option.courses)
-        val detail = ScheduleNoResultsText.detail(option, analysis, "Fall")
-        assertTrue(detail.contains("A 1's chosen section is unavailable"))
-        assertFalse(detail.contains("A 1 isn’t offered"))
+        val reasons = ScheduleNoResultsText.reasons(diagnostics, "Fall")
+        assertEquals(
+            listOf("CRN 12345 is unavailable", "B 1 isn’t offered in Fall", "No C 1 sections left"),
+            reasons.map { it.title },
+        )
+        assertTrue(reasons.first().detail.orEmpty().contains("A 1"))
     }
 
     @Test fun findsTheCourseThatAlwaysClashes() {

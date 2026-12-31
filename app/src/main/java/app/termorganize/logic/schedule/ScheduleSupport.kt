@@ -560,8 +560,7 @@ data class ScheduleBlockerAnalysis(
     val isIncomplete: Boolean = false,
     val unavailable: List<CourseKey> = emptyList(),
 ) {
-    fun clashes(key: CourseKey, reason: ConflictReason? = null): List<CourseKey> = conflictingPairs.mapNotNull { pair ->
-        if (reason != null && pair.reason != reason) return@mapNotNull null
+    fun clashes(key: CourseKey): List<CourseKey> = conflictingPairs.mapNotNull { pair ->
         when (key) {
             pair.first -> pair.second
             pair.second -> pair.first
@@ -727,25 +726,6 @@ object ScheduleNoResultsText {
 
     fun summary(suggestion: ScheduleSuggestion): String =
         "${suggestion.relaxation.title} · ${count(suggestion.scheduleCount, suggestion.isLowerBound)}"
-
-    fun detail(option: ScheduleBlockerOption, blockers: ScheduleBlockerAnalysis, termName: String): String {
-        val parts = arrayListOf(summary(option))
-        for (key in option.courses) {
-            when (key) {
-                in blockers.unavailable -> parts += "${key.description}'s chosen section is unavailable"
-                in blockers.notOffered -> parts += "${key.description} isn’t offered in $termName"
-                in blockers.filteredOut -> parts += "your rules rule out every ${key.description} section"
-            }
-        }
-        if (option.courses.size == 1) {
-            val key = option.courses.single()
-            val overlaps = blockers.clashes(key, ConflictReason.OVERLAP)
-            val walks = blockers.clashes(key, ConflictReason.TRAVEL_TIME)
-            if (overlaps.isNotEmpty()) parts += "overlaps ${list(overlaps)}"
-            if (walks.isNotEmpty()) parts += "too little walking time between ${key.description} and ${list(walks)}"
-        }
-        return parts.joinToString(" · ")
-    }
 
     const val UNKNOWN_HISTORY =
         "Some offering history is unavailable. Check when these courses are taught before you move them."
@@ -1138,6 +1118,8 @@ object ScheduleReorderApplication {
         val remains = degree.terms.any { term -> term.id == originId && term.courses.any { it.key == move.course } }
         if (remains) {
             val pin = move.crn?.trim()?.takeIf { it.isNotEmpty() }
+            // With no degree pin, removeCourse prefers an unpinned row, then the first matching pin.
+            if (pin == null) return PlanEditing.removeCourse(plan, move.course, sectionsOfCourse = sections)
             val siblings = plan.courses.filter { it.key == move.course }
             val target = siblings.firstOrNull { it.manualCRN == pin }
                 ?: siblings.firstOrNull { it.manualCRN == null } ?: return plan

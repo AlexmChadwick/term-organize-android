@@ -524,7 +524,11 @@ class AppModel internal constructor(
 
         val loaded = listOf(index)
         val planned = (degree.completed + degree.terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
-        val info = lookupOrDefault(CourseInfoSnapshot()) {
+        val info = lookupOrDefault(fallback = {
+            val known = courseInfos.infosSnapshot()
+            val equivalents = courseInfos.derivedEquivalences(known.values, loaded)
+            CourseInfoSnapshot(known, equivalents.merging(degree.declaredEquivalences))
+        }) {
             courseInfoLock.withLock {
                 courseInfos.load(planned, loaded)
                 CourseInfoSnapshot(courseInfos.infosSnapshot(), courseInfos.equivalences(degree))
@@ -533,8 +537,9 @@ class AppModel internal constructor(
         val result = ScheduleReorderSuggestions.load(
             blocking, degree, index.term,
             historyOf = { keys ->
-                lookupOrDefault(OfferingHistory(checkedKeys = emptySet())) {
-                    offeringLock.withLock { courseInfos.offeringHistory(keys, loaded) }
+                var partial = OfferingHistory(checkedKeys = emptySet())
+                lookupOrDefault(fallback = { partial }) {
+                    offeringLock.withLock { courseInfos.offeringHistory(keys, loaded) { partial = it } }
                 }
             },
             prerequisites = { info.prerequisite(it, index) },
@@ -547,11 +552,14 @@ class AppModel internal constructor(
         } else ScheduleReorderResult()
     }
 
-    private suspend fun <T> lookupOrDefault(fallback: T, lookup: suspend () -> T): T = try {
-        withTimeoutOrNull(30_000) { lookup() } ?: fallback
-    } catch (error: Exception) {
-        currentCoroutineContext().ensureActive()
-        fallback
+    private suspend fun <T : Any> lookupOrDefault(fallback: () -> T, lookup: suspend () -> T): T {
+        val result = try {
+            withTimeoutOrNull(30_000) { lookup() }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        return result ?: fallback()
     }
 
     /** The screen passes the same snapshots it used to obtain the suggestion. */
@@ -650,8 +658,11 @@ class AppModel internal constructor(
 
     fun setFilters(planId: String, filters: ScheduleFilters) = updatePlan(planId) { it.copy(filters = filters) }
 
-    fun selectCombination(planId: String, crns: List<String>) = updatePlan(planId) { plan ->
-        PlanEditing.applyCombination(crns, plan) { crn -> _index.value?.section(crn)?.courseKey }
+    fun selectCombination(plan: SchedulePlan, catalog: CatalogIndex?, crns: List<String>): SchedulePlan? {
+        if (catalog == null || catalog !== _index.value || plan !in _user.value.plans) return null
+        val selected = PlanEditing.applyCombination(crns, plan) { crn -> catalog.section(crn)?.courseKey }
+        updatePlan(plan.id) { selected }
+        return selected
     }
 
     fun applyAutofill(planId: String, suggestion: ScheduleAutofillSuggestion) {
@@ -894,7 +905,7 @@ class AppModel internal constructor(
         return writeShare("$name.ics", text.toByteArray(), "text/calendar")
     }
 
-    /** Writes every weekly meeting and every final into the device calendar. */
+    /** Uses the same dated weekly meetings and first final per section as the calendar file. */
     fun insertCalendar(plan: SchedulePlan): String {
         val index = _index.value ?: return "Open a catalog before adding classes to the calendar."
         val (events, summary) = ScheduleExporter.events(plan, index)

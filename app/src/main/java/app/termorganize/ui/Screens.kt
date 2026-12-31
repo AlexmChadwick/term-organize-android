@@ -113,10 +113,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -1130,7 +1132,7 @@ internal class ScheduleUiState {
 
     fun clear() { generated = null; generatedFor = null }
 
-    /** The kept result, or null once the plan or term it was generated for has changed. */
+    /** Only choosing an option carries the result forward to a new selection. */
     fun resultFor(stamp: ScheduleStamp): ScheduleGenerationResult? = generated.takeIf { generatedFor == stamp }
 }
 
@@ -1223,7 +1225,8 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             TextButton(onClick = { model.duplicateSchedule(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
             TextButton(onClick = { model.deleteSchedule(plan.id); ui.selectedId = null; ui.clear() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete plan", color = MaterialTheme.colorScheme.error) }
         }
-        val stamp = ScheduleStamp.of(plan, term, index)
+        val catalog = index
+        val stamp = ScheduleStamp.of(plan, term, catalog)
         val resolved = ResolvedPlan(plan, index)
         ScheduleNotices.make(resolved, index?.term?.name ?: "this term", catalogUnavailable = index == null).forEach { notice ->
             val color = when (notice.severity) {
@@ -1305,7 +1308,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         SettingSwitch("Include online", plan.filters.includeOnline) { model.setFilters(plan.id, plan.filters.copy(includeOnline = it)) }
         Button(onClick = { ui.store(stamp, model.generate(plan)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Generate schedules") }
         ui.lastMove?.takeIf { it.updatedSchedule == plan && it.updatedDegree == degree }?.let { undo ->
-            Text(undo.message)
+            Text(undo.message, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             TextButton(onClick = {
                 if (model.undoReorder(undo)) ui.clear()
                 ui.lastMove = null
@@ -1328,13 +1331,18 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     }
                 }
                 val blocking = analysis?.blockers?.allBlockingCourses.orEmpty()
-                val catalog = index
                 if (catalog != null && degree != null && blocking.isNotEmpty()) {
                     var moves by remember(plan, degree, catalog, blocking) { mutableStateOf<ScheduleReorderResult?>(null) }
                     LaunchedEffect(plan, degree, catalog, blocking) {
                         moves = model.scheduleMoves(plan, degree, catalog, blocking)
                     }
-                    if (moves == null) Text("Checking course offerings and prerequisites…")
+                    val status = when (val count = moves?.options?.size) {
+                        null -> "Checking course offerings and prerequisites…"
+                        0 -> "No moves suggested."
+                        1 -> "1 move suggested."
+                        else -> "$count moves suggested."
+                    }
+                    Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     if (moves?.historyKnown == false) {
                         Text(ScheduleNoResultsText.UNKNOWN_HISTORY, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -1351,7 +1359,11 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 }
             }
             result.schedules.take(12).forEachIndexed { indexNumber, schedule ->
-                Card(Modifier.fillMaxWidth().testTag("schedule-option").clickable { model.selectCombination(plan.id, schedule.crns) }) {
+                Card(Modifier.fillMaxWidth().testTag("schedule-option").clickable {
+                    model.selectCombination(plan, catalog, schedule.crns)?.let { selected ->
+                        ui.store(stamp.copy(selectedCRNs = selected.selectedCRNs), result)
+                    }
+                }) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Option ${indexNumber + 1}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(

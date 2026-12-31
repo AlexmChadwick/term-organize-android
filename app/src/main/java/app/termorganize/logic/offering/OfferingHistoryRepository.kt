@@ -7,6 +7,8 @@ import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.Term
 import app.termorganize.logic.degree.TermCalendar
 import app.termorganize.logic.search.CatalogIndex
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -35,12 +37,21 @@ class OfferingHistoryRepository(
     private var didLoad = false
     private var dirty = false
 
-    suspend fun history(keys: List<CourseKey>, indexes: List<CatalogIndex> = emptyList()): OfferingHistory {
+    suspend fun history(
+        keys: List<CourseKey>,
+        indexes: List<CatalogIndex> = emptyList(),
+        onProgress: ((OfferingHistory) -> Unit)? = null,
+    ): OfferingHistory {
         loadIfNeeded()
         val unique = LinkedHashSet(keys).toList()
         if (unique.isEmpty()) return OfferingHistory.empty
         val terms = ArrayList<Term>()
-        val remote = runCatching { fetcher.terms() }.getOrDefault(emptyList())
+        val remote = try {
+            fetcher.terms()
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            emptyList()
+        }
         terms += remote.filter { it.college == Term.College.NEU }
         for (index in indexes) {
             if (index.term.college == Term.College.NEU && terms.none { it.code == index.term.code }) terms += index.term
@@ -50,18 +61,18 @@ class OfferingHistoryRepository(
             ?: return OfferingHistory(checkedKeys = unique.toSet())
         val indexByTerm = HashMap<String, CatalogIndex>()
         for (index in indexes) indexByTerm.putIfAbsent(index.term.code, index)
-        val answers = HashMap<String, Set<CourseKey>>()
+        val checked = ArrayList<String>()
+        val offerings = HashMap<CourseKey, MutableSet<String>>()
+        val checkedKeys = unique.toSet()
+        fun snapshot() = OfferingHistory(checked.toList(), offerings.mapValues { it.value.toSet() }, checkedKeys)
         for (term in window) {
             val offered = offered(unique, term.code, term.code == newest, indexByTerm[term.code]) ?: continue
-            answers[term.code] = offered
+            checked += term.code
+            for (key in offered) offerings.getOrPut(key) { mutableSetOf() }.add(term.code)
+            onProgress?.invoke(snapshot())
         }
         saveIfNeeded()
-        val checked = window.map { it.code }.filter { answers[it] != null }
-        val offered = HashMap<CourseKey, MutableSet<String>>()
-        for (code in checked) {
-            for (key in answers[code].orEmpty()) offered.getOrPut(key) { mutableSetOf() }.add(code)
-        }
-        return OfferingHistory(checked, offered.mapValues { it.value.toSet() }, unique.toSet())
+        return snapshot()
     }
 
     fun clear() {
@@ -86,6 +97,7 @@ class OfferingHistoryRepository(
                 for (key in batch) row[key.description] = OfferingCacheEntry(stamp, key in found)
                 dirty = true
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 return null
             }
         }

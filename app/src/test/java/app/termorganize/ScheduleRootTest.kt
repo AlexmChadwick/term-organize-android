@@ -252,7 +252,7 @@ class ScheduleRootTest {
         openSchedule()
         val response = CompletableDeferred<Unit>()
         summerResponse = response
-        val plan = model.user.value.plans.single().copy(courses = listOf(PlanCourse(fallOnly)), selectedCRNs = emptyList())
+        val plan = model.user.value.plans.single().let { it.copy(courses = it.courses + PlanCourse(fallOnly)) }
         model.update { it.copy(plans = listOf(plan), degreePlans = listOf(movePlan(fallOnly))) }
         rule.waitForIdle()
         try {
