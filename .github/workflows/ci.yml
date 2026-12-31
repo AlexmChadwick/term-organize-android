@@ -55,8 +55,9 @@ jobs:
           done
 
       - name: Run unit tests with loopback only
+        timeout-minutes: 6
         run: |
-          sudo --preserve-env=HOME,PATH,JAVA_HOME,ANDROID_HOME,ANDROID_SDK_ROOT \
+          sudo --preserve-env=HOME,PATH,JAVA_HOME,ANDROID_HOME,ANDROID_SDK_ROOT,GITHUB_ACTIONS \
             unshare --net bash -eu -c '
               ip link set lo up
               test -z "$(ip route show)"

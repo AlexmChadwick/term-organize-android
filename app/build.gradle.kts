@@ -1,6 +1,5 @@
 import com.android.build.api.variant.HasHostTestsBuilder
 import com.android.build.api.variant.HostTestBuilder
-import java.time.Duration
 
 plugins {
     id("com.android.application")
@@ -110,9 +109,8 @@ tasks.withType<Test>().configureEach {
     // One test process loads the bundled catalogs for many activities, which can exceed the 512 MB default.
     maxHeapSize = "1536m"
     if (providers.environmentVariable("GITHUB_ACTIONS").isPresent) {
-        // Identify a stalled test before the runner reaches its six-hour job limit.
+        // Show which test started last if the offline step times out.
         testLogging.events("started", "failed", "skipped")
-        timeout.set(Duration.ofMinutes(5))
     }
     providers.systemProperty("termorganize.screenshot.dir").orNull?.let {
         systemProperty("termorganize.screenshot.dir", it)
