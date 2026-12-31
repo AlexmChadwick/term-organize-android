@@ -76,7 +76,8 @@ class AddCourseDialogTest {
         field.performTextReplacement("CS 3000")
         advanceSearch()
         val oldClick = row.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        field.performTextReplacement("CS 3520").performImeAction().performImeAction()
+        field.performTextReplacement("CS 3520")
+        repeat(2) { field.performImeAction() }
         row.assertDoesNotExist()
         rule.runOnIdle { oldClick() }
         advanceSearch()
@@ -88,7 +89,8 @@ class AddCourseDialogTest {
         advanceSearch()
         rule.onNodeWithText("Add CS 3520 to Spring 2027 for 4 credits.").assertExists()
         assertEquals(listOf(CourseKey("CS", "3520")), byCode)
-        field.performTextReplacement("CS 3000").performImeAction()
+        field.performTextReplacement("CS 3000")
+        field.performImeAction()
         advanceSearch()
         button.assertDoesNotExist()
         assertEquals(1, byCode.size)
@@ -102,14 +104,16 @@ class AddCourseDialogTest {
             if (it == "CS 3520") gate.await()
             AddCourseSearchState(hasCatalogs = true)
         }
-        field.performTextReplacement("CS 3520").performImeAction()
+        field.performTextReplacement("CS 3520")
+        field.performImeAction()
         advanceSearch()
         field.performTextReplacement("CS 4999")
         advanceSearch()
         button.assertExists()
         assertTrue(byCode.isEmpty())
 
-        field.performTextReplacement("CS 3520").performImeAction()
+        field.performTextReplacement("CS 3520")
+        field.performImeAction()
         advanceSearch()
         rule.onNodeWithText("Done").performClick()
         gate.complete(Unit)
@@ -129,7 +133,8 @@ class AddCourseDialogTest {
         field.performImeAction()
         advanceSearch()
         assertEquals(List(2) { CourseKey("CS", "3520") }, byCode)
-        field.performTextReplacement("Algorithms").performImeAction()
+        field.performTextReplacement("Algorithms")
+        field.performImeAction()
         advanceSearch()
         button.assertDoesNotExist()
         assertEquals(2, byCode.size)
