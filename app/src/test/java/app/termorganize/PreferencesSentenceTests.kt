@@ -293,6 +293,8 @@ class PreferencesSentenceTests {
             val text = "On Fridays, nothing before $time. Done by 5"
             assertEquals(text, SchedulePreferences(latestEnd = TimeLimit(17 * 60, PreferenceStrength.REQUIRED)), parse(text))
         }
+        assertUntouched("Nothing before 10 a.m. on Fridays")
+        assertBlocks("I work Tuesdays 9 a.m. to 11 a.m.", listOf("Work", DaySet.TUESDAY, 9 * 60, 11 * 60))
     }
 
     @Test fun aContrastStopsWeekdaysFromSpreadingInEitherDirection() {
@@ -423,9 +425,14 @@ class PreferencesSentenceTests {
     }
 
     @Test fun aDeniedDayDoesNotConsumeTheNextShift() {
-        val text = "I work Fridays 1-3, not Mondays, Saturdays 2-4"
-        assertBlocks(text, listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60), listOf("Work", DaySet.SATURDAY, 14 * 60, 16 * 60))
-        assertDaysOff(text)
+        for (text in listOf(
+            "I work Fridays 1-3, not Mondays, Saturdays 2-4",
+            "I work Fridays 1-3, not Mondays, not Wednesdays, Saturdays 2-4",
+            "I work Fridays 1-3, not Mondays 2-4, Saturdays 2-4",
+        )) {
+            assertBlocks(text, listOf("Work", DaySet.FRIDAY, 13 * 60, 15 * 60), listOf("Work", DaySet.SATURDAY, 14 * 60, 16 * 60))
+            assertDaysOff(text)
+        }
     }
 
     @Test fun aDeniedDayAfterATimedShiftLeavesTheNextDayOff() {
