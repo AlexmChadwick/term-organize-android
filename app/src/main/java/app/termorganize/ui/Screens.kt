@@ -1896,10 +1896,10 @@ internal fun AddCourseDialog(
                     )
                 }
                 when {
-                    query.isBlank() -> AddCourseSuggestions(plan, term, state, courseInfo, addResult)
+                    query.isBlank() -> if (state.hasCatalogs) AddCourseSuggestions(plan, term, state, courseInfo, addResult)
                     state.results.isNotEmpty() -> {
                         state.results.take(100).forEach { result ->
-                            AddCourseResultRow(plan, term, result.course, courseInfo, addResult)
+                            AddCourseResultRow(plan, term, result.course, state.searchIndex, courseInfo, addResult)
                         }
                         if (state.results.size > 100) {
                             Text(
@@ -1954,11 +1954,11 @@ private fun AddCourseSuggestions(
     }
     if (state.saved.isNotEmpty()) {
         Text("Saved", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-        state.saved.forEach { course -> AddCourseResultRow(plan, term, course, courseInfo, onAdd) }
+        state.saved.forEach { course -> AddCourseResultRow(plan, term, course, state.searchIndex, courseInfo, onAdd) }
     }
     if (state.recent.isNotEmpty()) {
         Text("Recently viewed", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-        state.recent.forEach { course -> AddCourseResultRow(plan, term, course, courseInfo, onAdd) }
+        state.recent.forEach { course -> AddCourseResultRow(plan, term, course, state.searchIndex, courseInfo, onAdd) }
     }
 }
 
@@ -1968,10 +1968,11 @@ private fun AddCourseResultRow(
     plan: DegreePlan,
     term: DegreePlanTerm,
     course: Course,
+    index: CatalogIndex?,
     courseInfo: CourseInfoSnapshot,
     onAdd: (Course) -> Unit,
 ) {
-    val missing = missingPrerequisite(course, plan, term, courseInfo.equivalences)
+    val missing = missingPrerequisite(course, plan, term, courseInfo.equivalences) { courseInfo.offeredForZero(it, index) }
     val note = planNote(course, plan, term)
     Column(
         Modifier

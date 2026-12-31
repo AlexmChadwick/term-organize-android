@@ -149,6 +149,17 @@ class DegreePlanCatalogTests {
         assertNull(missingPrerequisite(withPrereq.copy(detailsLoaded = false), plan, springTerm, CourseEquivalences.none))
     }
 
+    @Test fun zeroCreditAttemptsAndCatalogLabsUseTheSameRulesAsThePlan() {
+        val lab = course("CS", "2501", "Lab")
+        val followUp = course("CS", "3500", "Follow up", Requisite.CourseReq(lab.key))
+        val term = semester(PlanSeason.SPRING, 2027)
+        val attempt = DegreePlanCourse.of(lab.key, lab.title, 0.0)
+        val plan = DegreePlan(name = "Plan", completed = listOf(attempt), terms = listOf(term))
+        assertTrue(missingPrerequisite(followUp, plan, term, CourseEquivalences.none) is DegreePlanAnalysis.PrerequisiteStatus.Missing)
+        assertNull(missingPrerequisite(followUp, plan, term, CourseEquivalences.none) { it == lab.key })
+        assertEquals("Already in your completed courses. Adding it again keeps both copies.", planNote(lab, plan, term))
+    }
+
     @Test fun planNoteNamesWhereTheCourseAlreadySits() {
         val algorithms = course("CS", "3000", "Algorithms")
         val fall2026 = semester(PlanSeason.FALL, 2026, "CS 3000")

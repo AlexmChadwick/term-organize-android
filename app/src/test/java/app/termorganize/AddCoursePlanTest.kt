@@ -62,6 +62,10 @@ class AddCoursePlanTest {
         return model
     }
 
+    private fun awaitTag(tag: String) {
+        rule.waitUntil(60_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     @Test fun fallUsesItsOwnBundleEvenBeforeBannerReturns() {
         val model = loadedModel()
         val fall = DegreePlanTerm(season = PlanSeason.FALL, year = 2026)
@@ -87,6 +91,27 @@ class AddCoursePlanTest {
         assertEquals(1, model.degreePlanSnapshot().terms.count { it.code == "202710" })
     }
 
+    @Test fun openQuerySwitchesFromMergedResultsToANewlyLoadedSemester() {
+        termsReady.complete(Unit)
+        val model = loadedModel()
+        rule.runOnIdle {
+            model.addDegreePlan()
+            model.addTerm(model.user.value.degreePlans.single().id, PlanSeason.FALL, 2027)
+        }
+        rule.onNodeWithText("Degree").performClick()
+        rule.onNodeWithTag("add-course-button").performScrollTo().performClick()
+        rule.onNodeWithTag("add-course-field").performTextReplacement("CS 3000")
+        awaitTag("add-course-result")
+        rule.onNodeWithText("The Fall 2027 catalog is unavailable.", substring = true).assertExists()
+
+        // The fake Banner response has no courses. The same query should now allow a manual add.
+        rule.runOnIdle { model.openTerm(Term("202810", "Fall 2027 Semester")) }
+        awaitTag("add-by-code")
+        rule.onNodeWithTag("add-course-result").assertDoesNotExist()
+        rule.onNodeWithText("Add CS 3000").assertExists()
+        rule.onNodeWithText("The Fall 2027 catalog is unavailable.", substring = true).assertDoesNotExist()
+    }
+
     @Test fun bothAddActionsStayInTheDuplicateUntilItsSemesterDisappears() {
         termsReady.complete(Unit)
         val model = loadedModel()
@@ -109,7 +134,7 @@ class AddCoursePlanTest {
         val field = rule.onNodeWithTag("add-course-field")
         fun add(text: String, tag: String) {
             field.performTextReplacement(text)
-            rule.waitUntil(60_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+            awaitTag(tag)
             rule.onAllNodesWithTag(tag)[0].performScrollTo().performClick()
             field.assertExists()
         }

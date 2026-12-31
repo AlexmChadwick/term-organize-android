@@ -70,10 +70,13 @@ class AddCourseDialogTest {
     @Test fun editInvalidatesTheRowAndDoneWaitsForTheMatchingLookupOnce() {
         val lookup = CompletableDeferred<AddCourseSearchState>()
         show { if (it == "CS 3520") lookup.await() else match }
+        advanceSearch()
+        rule.onNodeWithText("Try a code like CS 3000", substring = true).assertExists()
+        rule.onNodeWithText("recently viewed", substring = true, ignoreCase = true).assertDoesNotExist()
         field.performTextReplacement("CS 3000")
         advanceSearch()
         val oldClick = row.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
-        field.performTextReplacement("CS 3520").performImeAction()
+        field.performTextReplacement("CS 3520").performImeAction().performImeAction()
         row.assertDoesNotExist()
         rule.runOnIdle { oldClick() }
         advanceSearch()
@@ -119,7 +122,7 @@ class AddCourseDialogTest {
         show { AddCourseSearchState() }
         advanceSearch()
         rule.onNodeWithText("No course catalogs", substring = true).assertExists()
-        rule.onNodeWithText("recently viewed", substring = true, ignoreCase = true).assertDoesNotExist()
+        rule.onNodeWithText("Algorithms", substring = true).assertDoesNotExist()
         field.performTextReplacement("cs3520")
         advanceSearch()
         button.performClick()

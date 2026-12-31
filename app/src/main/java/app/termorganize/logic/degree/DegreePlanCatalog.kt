@@ -89,13 +89,14 @@ fun missingPrerequisite(
     plan: DegreePlan,
     term: DegreePlanTerm,
     equivalences: CourseEquivalences,
+    offeredForZero: (CourseKey) -> Boolean = { false },
 ): DegreePlanAnalysis.PrerequisiteStatus? {
     if (!course.detailsLoaded) return null
     val position = plan.terms.indexOfFirst { it.id == term.id }
     if (position < 0) return null
     val status = DegreePlanAnalysis.status(
         course.prereqs,
-        DegreePlanAnalysis.coursesBefore(position, plan),
+        DegreePlanAnalysis.coursesBefore(position, plan, offeredForZero),
         equivalences,
     )
     return if (status.isMissing) status else null
@@ -107,7 +108,11 @@ fun planNote(course: Course, plan: DegreePlan, term: DegreePlanTerm): String? {
     if (term.courses.any { it.key == key }) {
         return "Already in ${term.name}. Adding it again keeps both copies."
     }
-    if (key in plan.completedKeys) return "Already in your completed courses. Each copy still counts."
+    fun repeatNote(rows: List<DegreePlanCourse>): String =
+        if (course.minCredits <= 0 || rows.any { it.key == key && it.credits <= 0 }) {
+            "Adding it again keeps both copies."
+        } else "Each copy still counts."
+    if (key in plan.completedKeys) return "Already in your completed courses. ${repeatNote(plan.completed)}"
     val other = plan.terms.firstOrNull { it.id != term.id && it.courses.any { row -> row.key == key } }
-    return if (other != null) "Already planned in ${other.name}. Each copy still counts." else null
+    return if (other != null) "Already planned in ${other.name}. ${repeatNote(other.courses)}" else null
 }

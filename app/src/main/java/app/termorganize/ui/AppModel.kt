@@ -412,7 +412,7 @@ class AppModel internal constructor(
             results = found?.results ?: emptyList(),
             isMerged = own == null,
             hasCatalogs = snapshot.hasData,
-            searchTermCode = code,
+            searchIndex = searchIndex,
             saved = saved,
             recent = recent,
         )
@@ -1150,11 +1150,13 @@ data class AddCourseSearchState(
     /** True when the semester's own catalog is missing and every loaded catalog was searched. */
     val isMerged: Boolean = false,
     val hasCatalogs: Boolean = false,
-    /** The term code of the catalog behind the saved and recent suggestions. */
-    val searchTermCode: String? = null,
+    /** The semester's index, or the newest index for merged searches. */
+    val searchIndex: CatalogIndex? = null,
     val saved: List<Course> = emptyList(),
     val recent: List<Course> = emptyList(),
-)
+) {
+    val searchTermCode: String? get() = searchIndex?.term?.code
+}
 
 /** Prerequisites learned for courses the open term does not list, plus equivalences from that lookup. */
 data class CourseInfoSnapshot(
