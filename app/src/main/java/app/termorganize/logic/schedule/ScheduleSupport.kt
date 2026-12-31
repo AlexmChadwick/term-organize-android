@@ -567,8 +567,8 @@ data class ScheduleBlockerAnalysis(
     val unschedulable: List<CourseKey> get() = notOffered + filteredOut
     val blockingCourses: List<CourseKey> get() = options.firstOrNull()?.courses.orEmpty()
 
-    // Removing the only course leaves no schedule to count, but a swap can bring another course in.
-    val reorderCandidates: List<CourseKey> get() = blockingCourses.ifEmpty { unschedulable }
+    // If removing every required course leaves no schedule to count, a swap can still bring a course in.
+    val reorderCandidates: List<CourseKey> get() = allBlockingCourses.take(4).ifEmpty { unschedulable }
 
     val allBlockingCourses: List<CourseKey>
         get() {

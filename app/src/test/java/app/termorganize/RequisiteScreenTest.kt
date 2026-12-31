@@ -31,6 +31,7 @@ import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.ui.AppModel
 import app.termorganize.ui.DependentList
 import app.termorganize.ui.RequisiteTree
@@ -272,11 +273,14 @@ class CrossListedPlanScreenTest {
         val model = model()
         model.springPlan(taken)
         fallOfferings = { setOf(needs) }
-        val section = model.index.value!!.sections(needs).first { it.weeklyMeetings.isNotEmpty() }
+        val section = model.sections(needs).first { it.weeklyMeetings.isNotEmpty() }
         model.addToPlan(needs, section.crn)
         val primary = model.user.value.plans.single { it.isPrimary }
+        val earlier = SchedulePlan(name = "Fall", termCode = "202710", isPrimary = true)
+        model.update { it.copy(plans = listOf(earlier) + it.plans) }
         model.publishWidget()
         val before = requireNotNull(WidgetFiles.load(compose.activity))
+        assertEquals(primary.termCode, before.termCode)
         assertEquals(setOf(section.crn), before.meetings.map { it.crn }.toSet())
 
         val move = runBlocking { model.scheduleMoves(listOf(needs)) }.single()

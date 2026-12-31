@@ -1015,8 +1015,8 @@ class AppModel internal constructor(
     }
 
     fun publishWidget() {
-        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
         val index = _index.value ?: return
+        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.termCode == index.term.code } ?: return
         val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
             section.weeklyMeetings.flatMap { meeting ->
                 meeting.days.indices.map { day ->
