@@ -44,6 +44,7 @@ import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
+import app.termorganize.logic.schedule.ScheduleBlockerOption
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.SchedulePreferencesContext
 import app.termorganize.logic.schedule.ScheduleReorderOption
@@ -51,6 +52,7 @@ import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.analyzeBlockers
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.core.model.Term
+import app.termorganize.ui.hasScheduleBlocker
 import kotlinx.coroutines.runBlocking
 import app.termorganize.logic.schedule.ScheduleFilterReason
 import app.termorganize.logic.schedule.ScheduleFilters
@@ -1474,9 +1476,17 @@ class ScheduleBlockerTests {
         assertEquals(3, analysis.requiredCount)
         assertEquals(setOf(listOf("A 1"), listOf("B 1")), analysis.options.map { it.courses.map { course -> course.description } }.toSet())
         assertEquals(setOf("A 1", "B 1"), analysis.allBlockingCourses.map { it.description }.toSet())
-        assertEquals(analysis.options.first().courses, analysis.reorderCandidates)
+        assertEquals(analysis.options.first().courses, analysis.blockingCourses)
         assertEquals(listOf(CourseKey("B", "1")), analysis.clashes(CourseKey("A", "1")))
         assertTrue(analysis.options.all { it.scheduleCount == 1 })
+    }
+
+    @Test fun reorderingChecksTheFirstFourDistinctBlockersInOptionOrder() {
+        val keys = (1..5).map { CourseKey("CS", "300$it") }
+        val analysis = ScheduleBlockerAnalysis(options = keys.drop(1).map {
+            ScheduleBlockerOption(listOf(keys.first(), it), scheduleCount = 1, isLowerBound = false)
+        })
+        assertEquals(keys.take(4), analysis.reorderCandidates)
     }
 
     @Test fun aMissingPinOnTheOnlyCourseCanStillBeSwapped() {
@@ -1667,6 +1677,25 @@ class ScheduleReorderBridgeTests {
         val changed = option.apply(plan)
         assertEquals(2, changed.terms.size)
         assertEquals(listOf("CS 3386"), changed.terms.last().courses.map { it.key?.description })
+    }
+
+    @Test fun onlyTheSecondConflictOptionIsInTheDegreeSemester() = runBlocking {
+        val first = course("CS", "3000", listOf(section("A1", "CS", "3000", listOf(1), 9.0, 10.0)))
+        val second = course("CS", "3386", listOf(section("B1", "CS", "3386", listOf(1), 9.5, 10.5)))
+        val analysis = ScheduleGenerator.analyzeBlockers(listOf(first, second), ScheduleFilters())
+        assertEquals(listOf(listOf(first.key), listOf(second.key)), analysis.options.map { it.courses })
+
+        val plan = degreePlan()
+        val term = Term("202710", "Fall 2026 Semester")
+        assertTrue(plan.hasScheduleBlocker(term, analysis.reorderCandidates))
+        val moves = ScheduleReorderSuggestions.load(
+            analysis.reorderCandidates, plan, term, emptyList(),
+            historyOf = { keys ->
+                assertEquals(listOf(second.key), keys)
+                history()
+            },
+        )
+        assertEquals(listOf("Move CS 3386 to Spring 2027"), moves.options.map { it.title })
     }
 
     @Test fun nothingIsLookedUpWhenNoBlockingCourseIsInTheSemester() = runBlocking {

@@ -27,6 +27,7 @@ import app.termorganize.core.model.CourseInfo
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.PrerequisiteRole
 import app.termorganize.core.model.Requisite
+import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
@@ -265,6 +266,25 @@ class CrossListedPlanScreenTest {
         assertEquals(listOf("31308"), schedule.selectedCRNs)
         assertEquals(listOf(listOf("31308")), schedule.favoriteCombinations)
         regenerateFindsSchedules()
+    }
+
+    @Test fun movingTheOnlySelectedCourseClearsSavedWidgetMeetings() {
+        val model = model()
+        model.springPlan(taken)
+        fallOfferings = { setOf(needs) }
+        val section = model.index.value!!.sections(needs).first { it.weeklyMeetings.isNotEmpty() }
+        model.addToPlan(needs, section.crn)
+        val primary = model.user.value.plans.single { it.isPrimary }
+        model.publishWidget()
+        val before = requireNotNull(WidgetFiles.load(compose.activity))
+        assertEquals(setOf(section.crn), before.meetings.map { it.crn }.toSet())
+
+        val move = runBlocking { model.scheduleMoves(listOf(needs)) }.single()
+        assertTrue(model.applyReorder(primary.id, move))
+        assertTrue(model.schedule(primary.id).selectedCRNs.isEmpty())
+        val after = requireNotNull(WidgetFiles.load(compose.activity))
+        assertEquals(primary.termCode, after.termCode)
+        assertTrue(after.meetings.isEmpty())
     }
 
     @Test fun applyingASwapChangesOnlyTheOpenNonprimarySchedule() {
