@@ -4,8 +4,9 @@
 University courses, building class schedules, planning degrees, and getting seat alerts.
 It is a modified version of the iPhone, iPad and Mac app Term Organize.
 
-Copyright (C) 2026 Term Organize contributors. Source code for this Android version:
-<https://github.com/AlexmChadwick/term-organize-android>. The Apple apps it was ported from:
+Copyright (C) 2026 Term Organize contributors.
+Settings offers the corresponding source at <https://github.com/AlexmChadwick/term-organize-android>.
+The Apple apps it was ported from:
 <https://github.com/AlexmChadwick/Northeastern-Term-Organize>.
 
 This program is free software: you can redistribute it and/or modify it under the terms
@@ -126,14 +127,10 @@ Android-only changes:
 - Persistence is a Room JSON document plus export and import. CloudKit is not used.
 - Home-screen widgets use Glance. Background seat checks use WorkManager.
 
-Settings offers the corresponding source at <https://github.com/AlexmChadwick/term-organize-android>
-(`LegalText.SOURCE_CODE_URL`) and credits SearchNEU's source at
-<https://github.com/sandboxnu/searchneu>.
-
 ## Third-party software
 
-The release build includes these libraries, some of them brought in by others. They keep their
-own licenses, are not part of the AGPL grant, and are not derived from SearchNEU.
+The release build includes these libraries. They keep their own licenses, are not part of
+the AGPL grant, and are not derived from SearchNEU.
 
 | Component | Copyright | License |
 | --- | --- | --- |
@@ -147,17 +144,18 @@ own licenses, are not part of the AGPL grant, and are not derived from SearchNEU
 | SLF4J API | QOS.ch Sarl | [MIT](https://opensource.org/license/mit) |
 | Public Suffix List (inside OkHttp) | The Public Suffix List contributors | [MPL-2.0](https://mozilla.org/MPL/2.0/) |
 
+Settings lists each component under **Open source licenses** and links to its license.
+It displays the [SLF4J license](app/src/main/assets/legal/SLF4J.txt),
+[Protocol Buffers license](app/src/main/assets/legal/PROTOBUF.txt) and
+[Public Suffix List notice](app/src/main/assets/legal/PUBLIC_SUFFIX_LIST.txt).
+
 Settings offers the full [Apache License 2.0](app/src/main/assets/legal/APACHE-2.0.txt)
 and [Mozilla Public License 2.0](app/src/main/assets/legal/MPL-2.0.txt) offline under
 **Open source licenses**. The [bundled third-party notices](app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt)
-include the MIT and BSD texts, Public Suffix List notice and upstream attributions for
+include upstream attributions for
 [coroutines](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/license/NOTICE.txt),
 [serialization](https://github.com/Kotlin/kotlinx.serialization/blob/v1.9.0/license/NOTICE.txt)
 and [kotlinx-io](https://github.com/Kotlin/kotlinx-io/blob/0.7.0/NOTICE).
 They also include the ThreeTen Backport and Boost texts for
 [Kotlin standard library code](https://github.com/JetBrains/kotlin/blob/v2.2.20/license/README.md).
 Libraries used only to build or test the app are not listed. SF Symbols and Apple frameworks are not used.
-
-Northeastern course and catalog text remains © Northeastern University and is not covered by
-the AGPL grant. The app is unofficial and is not affiliated with Northeastern University or
-Sandbox.

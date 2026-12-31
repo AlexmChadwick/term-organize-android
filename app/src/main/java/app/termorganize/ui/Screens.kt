@@ -113,6 +113,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -172,6 +173,7 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
@@ -2185,16 +2187,13 @@ private fun WatchScreen(model: AppModel) {
 }
 
 @Composable
-private fun BundledLicense(title: String, fileName: String) {
-    val context = LocalContext.current
+private fun BundledLicense(title: String, body: String) {
     var open by remember { mutableStateOf(false) }
     TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
         Text("Read $title offline")
     }
     if (open) {
-        val paragraphs = remember(fileName) {
-            context.assets.open("legal/$fileName").bufferedReader().use { it.readText() }.split("\n\n")
-        }
+        val paragraphs = remember(body) { body.split("\n\n") }
         AlertDialog(
             onDismissRequest = { open = false },
             title = { Text(title) },
@@ -2213,12 +2212,22 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
     val user by model.user.collectAsState()
     val prefs = user.preferences
     val context = LocalContext.current
-    var thirdPartyNotices by remember { mutableStateOf("") }
-    var privacyPolicy by remember { mutableStateOf("") }
     var showPrivacy by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        privacyPolicy = context.assets.open("legal/PRIVACY.txt").bufferedReader().use { it.readText() }
-        thirdPartyNotices = context.assets.open("legal/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
+    var legalTexts by remember { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(context) {
+        val assets = context.applicationContext.assets
+        legalTexts = withContext(Dispatchers.IO) {
+            val files = LegalText.OSS_NOTICES.mapNotNull { it.noticeAsset } + listOf(
+                "LICENSE.txt", "APACHE-2.0.txt", "MPL-2.0.txt", "THIRD_PARTY_NOTICES.txt", "PRIVACY.txt",
+            )
+            files.associateWith { file ->
+                try {
+                    assets.open("legal/$file").bufferedReader().use { it.readText().trimEnd() }
+                } catch (_: IOException) {
+                    "Could not load this document."
+                }
+            }
+        }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
@@ -2247,7 +2256,7 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
             Text(if (showPrivacy) "Hide privacy policy" else "Privacy policy")
         }
         if (showPrivacy) {
-            Text(privacyPolicy, style = MaterialTheme.typography.bodyMedium)
+            legalTexts["PRIVACY.txt"]?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
         Text(
             "Term Organize is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and watchlist rules are derived from SearchNEU. Course data is published by Northeastern University and is not covered by that license. This app is unofficial and is not affiliated with Northeastern University or Sandbox.",
@@ -2262,27 +2271,33 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
             onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(LegalText.SOURCE_CODE_URL))) },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text("View source code") }
-        BundledLicense("GNU AGPL-3.0-only", "LICENSE.txt")
-        Text("Open source licenses", style = MaterialTheme.typography.titleSmall)
+        legalTexts["LICENSE.txt"]?.let { BundledLicense("GNU AGPL-3.0-only", it) }
+        Text("Open source licenses", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text(
             "These libraries keep their own licenses. They are not part of the AGPL grant.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        BundledLicense("Apache License 2.0", "APACHE-2.0.txt")
-        BundledLicense("Mozilla Public License 2.0", "MPL-2.0.txt")
+        legalTexts["APACHE-2.0.txt"]?.let { BundledLicense("Apache License 2.0", it) }
+        legalTexts["MPL-2.0.txt"]?.let { BundledLicense("Mozilla Public License 2.0", it) }
+        legalTexts["THIRD_PARTY_NOTICES.txt"]?.let { BundledLicense("additional third-party notices", it) }
         LegalText.OSS_NOTICES.forEach { notice ->
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(notice.name, style = MaterialTheme.typography.titleSmall)
+            Column(
+                modifier = Modifier.semantics { isTraversalGroup = true },
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(notice.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
                 Text(notice.holder, style = MaterialTheme.typography.bodyMedium)
                 TextButton(
                     onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(notice.url))) },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = 48.dp).semantics {
+                        contentDescription = "${notice.license} for ${notice.name}"
+                    },
                 ) { Text(notice.license) }
+                notice.noticeAsset?.let { legalTexts[it] }?.let { body ->
+                    Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
-        }
-        if (thirdPartyNotices.isNotBlank()) {
-            Text(thirdPartyNotices.trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text("Version ${app.termorganize.BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

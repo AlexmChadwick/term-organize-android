@@ -121,6 +121,9 @@ class SettingsRowTest {
     @Test fun settingsOpensTheBundledApacheLicense() {
         openMore()
         rule.onNodeWithText("Settings and legal").performClick()
+        rule.waitUntil(timeoutMillis = 10_000) {
+            rule.onAllNodes(hasText("Read Apache License 2.0 offline")).fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithText("Read Apache License 2.0 offline").performScrollTo().performClick()
         rule.onNodeWithText("Version 2.0, January 2004", substring = true).assertIsDisplayed()
         rule.onNodeWithText("Close").performClick()

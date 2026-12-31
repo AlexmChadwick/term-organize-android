@@ -4,7 +4,7 @@
 
 | Step | Status | Evidence or remaining action |
 | --- | --- | --- |
-| 1. Review existing work | done | [Draft #44](https://github.com/AlexmChadwick/term-organize-android/pull/44) includes [#39](https://github.com/AlexmChadwick/term-organize-android/pull/39) through [74ae9b5](https://github.com/AlexmChadwick/term-organize-android/commit/74ae9b5122dceb892fb6c14d0b93c4abd8445e75). Review #39 first. |
+| 1. Review existing work | done | [Draft #44](https://github.com/AlexmChadwick/term-organize-android/pull/44) includes [#39](https://github.com/AlexmChadwick/term-organize-android/pull/39) through [3bde564](https://github.com/AlexmChadwick/term-organize-android/commit/3bde5640d0623efc9ddefba7d82ff959aa070447). Review #39 first. |
 | 2. Check app identity | done | `app.termorganize`, version 1.1.0, code 3, min SDK 26, compile and target SDK 36. The existing GitHub draft `v1.1.0-rc.1` used code 2. Do not ship its files. |
 | 3. Confirm Play history | needs Alex | Check every track and App Bundle Explorer for the package, highest used code and signing identity. If 3 is taken or too low, increment it in Gradle, the verifier, changelog filename, F-Droid metadata and docs. Rerun all checks. |
 | 4. Check sources and notices | done | Settings displays the AGPL-3.0 source offer and opens the [Android repository](https://github.com/AlexmChadwick/term-organize-android). `SettingsRowTest` checks the text and browser intent. `LegalNoticesTest` checks the exact URL, the offer in [NOTICE.md](../NOTICE.md) and the full AGPL-3.0-only, Apache 2.0 and MPL 2.0 texts. Settings opens these licenses offline. Keep the notices, license and original catalogs intact. |
@@ -22,15 +22,11 @@
 
 ## Recheck the candidate
 
-Run from the repository root in Bash on the shared Linux builder. Use JDK 17, Android SDK platform 36 and Build Tools 36.0.0, platform tools, OpenSSL, Python 3, ShellCheck and GitHub CLI. Point `JAVA_HOME` and `ANDROID_HOME` at installed tools. Keep temporary data under `/tmp`. The builder's shared lock is the only file used under `/workspace`.
+Run from the repository root in Bash. Use JDK 17, Android SDK platform 36 and Build Tools 36.0.0, platform tools, OpenSSL, Python 3, ShellCheck and GitHub CLI. Point `JAVA_HOME` and `ANDROID_HOME` at installed tools.
 
 ```bash
 set -euo pipefail
-export TMPDIR=/tmp
-export GRADLE_USER_HOME="${GRADLE_USER_HOME:-/tmp/term-organize-gradle}"
-export ANDROID_USER_HOME="${ANDROID_USER_HOME:-/tmp/term-organize-android}"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/36.0.0:$PATH"
-lock=/workspace/.native-build.lock
 git status --short
 git rev-parse HEAD
 gh pr view 44 --json isDraft,baseRefName,baseRefOid,headRefOid
@@ -48,22 +44,22 @@ cmp LICENSE app/src/main/assets/legal/LICENSE.txt
 if grep -rn 'FakeBannerClient' app/src/main; then exit 1; fi
 ```
 
-Check for a clean tree and successful push and pull request runs on the same head. If #39 moves, merge the updated `origin/docs/android-parity-and-dash-guard` into the draft and repeat verification. On the shared builder, use CI if the lock is busy or less than 5 GB is free. Leave all signing inputs unset for the unsigned and test-key builds.
+Check for a clean tree and successful push and pull request runs on the same head. If #39 moves, merge the updated `origin/docs/android-parity-and-dash-guard` into the draft and repeat verification. Leave all signing inputs unset for the unsigned and test-key builds.
 
 ```bash
 unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
-flock -n "$lock" ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:lintRelease :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin
-flock -n "$lock" tools/verify-banner-release.sh
-flock -n "$lock" ./gradlew --no-daemon :app:test
-flock -n "$lock" tools/check-release.sh --no-daemon --max-workers=2
+./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:lintRelease :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:compileReleaseKotlin
+tools/verify-banner-release.sh
+./gradlew --no-daemon :app:test
+tools/check-release.sh --no-daemon --max-workers=2
 ```
 
 CI preloads the Robolectric SDK and restricts the test JVM to loopback in [ci.yml](../.github/workflows/ci.yml). The local command can fetch missing dependencies. Release host tests are disabled because the Compose test host is debug-only. The signing test rejects partial inputs, builds unsigned, then uses an ephemeral PKCS12 with a random password. It verifies R8 mapping, Room and WorkManager names, package and version, APK signer, ZIP alignment, bundle structure and signer, and every file in `assets/legal` in both artifacts. Test outputs live under `app/build/signing-test/`. The script removes the key and signed copies on exit.
 
-For a clean KVM runner with the Android 35 Google APIs x86_64 image, emulator, adb and avdmanager installed, use the following command in place of the last line. It creates an isolated AVD, disables connectivity, checks the catalog and disclaimer on the release home screen and runs the debug test with a Banner fixture.
+For a clean KVM runner with the Android 35 Google APIs x86_64 image, emulator, adb and avdmanager installed, use the following command in place of the last line. It creates an isolated AVD, disables connectivity, checks the catalog and disclaimer on the release home screen and runs the debug search and Banner address tests.
 
 ```bash
-flock -n "$lock" tools/check-release.sh --emulator --no-daemon --max-workers=2
+tools/check-release.sh --emulator --no-daemon --max-workers=2
 ```
 
 ## Sign only in a trusted environment
@@ -83,15 +79,15 @@ Inspect names only. Run the rest **only after Alex approves the exact source and
 gh secret list --json name --jq '.[] | select(.name | startswith("ANDROID_")) | .name'
 set +x
 umask 077
-flock "$lock" ./gradlew --no-daemon --no-configuration-cache -PrequireReleaseSigning :app:assembleRelease :app:validateReleaseBundle
-flock "$lock" tools/verify-signed-release.sh
+./gradlew --no-daemon --no-configuration-cache -PrequireReleaseSigning :app:assembleRelease :app:validateReleaseBundle
+tools/verify-signed-release.sh
 out=app/build/outputs
 apk="$out/apk/release/app-release.apk"
 aab="$out/bundle/release/app-release.aab"
 sha256sum "$apk" "$aab" "$out/mapping/release/mapping.txt"
 unzip -p "$aab" BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map | sha256sum
 aapt dump permissions "$apk"
-flock "$lock" ./gradlew --no-daemon :app:dependencies --configuration releaseRuntimeClasspath
+./gradlew --no-daemon :app:dependencies --configuration releaseRuntimeClasspath
 unset ANDROID_KEYSTORE_PATH ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD
 ```
 
@@ -107,13 +103,13 @@ Use a dedicated test phone, with no student data. Set `ANDROID_SERIAL` to the se
 
 ```bash
 adb devices -l
-flock "$lock" adb -s "$ANDROID_SERIAL" install -r "$apk"
-flock "$lock" adb -s "$ANDROID_SERIAL" shell am start -W -n app.termorganize/.MainActivity
-flock "$lock" adb -s "$ANDROID_SERIAL" shell getconf PAGE_SIZE
+adb -s "$ANDROID_SERIAL" install -r "$apk"
+adb -s "$ANDROID_SERIAL" shell am start -W -n app.termorganize/.MainActivity
+adb -s "$ANDROID_SERIAL" shell getconf PAGE_SIZE
 # Open each screen on the test phone and check for personal details before capture.
 screens=$(mktemp -d)
 adb -s "$ANDROID_SERIAL" exec-out screencap -p > "$screens/home.png"
-flock "$lock" adb -s "$ANDROID_SERIAL" shell am start -W -a android.intent.action.VIEW -d 'termorganize://search?q=CS3000' -p app.termorganize
+adb -s "$ANDROID_SERIAL" shell am start -W -a android.intent.action.VIEW -d 'termorganize://search?q=CS3000' -p app.termorganize
 # Wait until the search results are visible.
 adb -s "$ANDROID_SERIAL" exec-out screencap -p > "$screens/search.png"
 ```

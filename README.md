@@ -57,7 +57,7 @@ Presets cover morning person, night owl, long weekends, and compact days (`logic
 
 ## Instructor emails and your data
 
-Instructor email fields with leading or trailing whitespace are discarded. Inside a field, spaces, commas, semicolons and angle brackets separate addresses. Each address must have a single `@` and an exact ASCII domain of `northeastern.edu` or `neu.edu`, ignoring case. Subdomains, trailing dots and non-ASCII lookalikes fail the check (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
+Instructor email fields with leading or trailing whitespace are discarded. Inside a field, ASCII spaces, commas, semicolons and angle brackets separate addresses. Other whitespace invalidates the affected address. Each address must have a single `@` and an exact ASCII domain of `northeastern.edu` or `neu.edu`, ignoring case. Subdomains, trailing dots and non-ASCII lookalikes fail the check (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
 
 The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). The **Export data** button in Settings includes both fields in the JSON file when present. Review either file before you share it. The app writes exports to its `cache/share` directory, where copies can remain after sharing.
 
@@ -82,7 +82,7 @@ From `app/build.gradle.kts` and `build.gradle.kts`:
 
 GitHub Actions (`.github/workflows/ci.yml`) uses Temurin 17 and installs `platforms;android-36` and `build-tools;36.0.0`.
 
-Set the paths to the installed JDK and SDK. On the shared Linux builder, wrap native commands in `flock /workspace/.native-build.lock` as `docs/RELEASE_CHECKLIST.md` does.
+Set the paths to the installed JDK and SDK.
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
@@ -106,7 +106,7 @@ Copy the debug APK to the phone. In Settings, Apps, Special app access, Install 
 
 GitHub Actions (`.github/workflows/ci.yml`) runs three jobs on Ubuntu for each push and pull request. `android` runs lint, builds the debug APK, compiles the instrumented tests, checks the release Banner code (`tools/verify-banner-release.sh`) and the documented seat wording (`tools/verify-seat-parity.py`), runs `./gradlew test` with no outside network, and uploads the debug APK.
 
-`release` checks that partial signing fails, builds an unsigned release, then uses a disposable PKCS12 to verify the minified APK and Android App Bundle. It validates the bundle with bundletool. On an isolated API 35 emulator, CI checks that the offline release opens the bundled catalog with its disclaimer, then runs the debug instrumented test. Run `flock /workspace/.native-build.lock tools/check-release.sh --no-daemon` on the shared Linux builder without a device. Add `--emulator` before `--no-daemon` on a clean runner with the API 35 Google APIs x86_64 image and KVM. The script uses `app/build/signing-test/` and removes the temporary key and signed outputs. CI does not use production credentials or publish release artifacts.
+`release` checks that partial signing fails, builds an unsigned release, then uses a disposable PKCS12 to verify the minified APK and Android App Bundle. It validates the bundle with bundletool and checks every legal asset in both packages. On an isolated API 35 emulator, CI checks that the offline release opens the bundled catalog with its disclaimer, then runs the debug search and Banner address tests. Run `tools/check-release.sh --no-daemon` to check packaging without a device. Add `--emulator` before `--no-daemon` on a clean runner with the API 35 Google APIs x86_64 image and KVM. The script uses `app/build/signing-test/` and removes the temporary key and signed outputs. CI does not use production credentials or publish release artifacts.
 
 `dashes` checks the Play text and shell scripts. It also fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
 
@@ -118,7 +118,7 @@ For pull requests the guard compares the head to the merge base with the target 
 
 Unit tests read the bundled catalogs because the test source set includes `src/main/assets` (`app/build.gradle.kts`). The loader accepts `catalog/term-<code>.json.gz` or `catalog/term-<code>.json`, and decompresses gzip bytes (`ui/AppModel.kt`).
 
-`app/src/androidTest` has one instrumented test (`AppInstrumentedTest.kt`). It needs a device:
+To run the home and search flow (`AppInstrumentedTest`) and the shared Banner address tests (`BannerEmailTest`) on a device or emulator, use the following command.
 
 ```bash
 ./gradlew :app:connectedDebugAndroidTest

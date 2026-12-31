@@ -19,7 +19,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Constraint generator, sampler, weight table, ranking reasons, no-result suggestions | `ScheduleEngine`, `ScheduleScoring.Weights`, `SchedulePreferenceRules` | Ported. Exhaustive DFS, then the stratified sampler when the leaf, node, or time budget is hit. The weight table matches `ScheduleScoring.swift` (base 100, days, gaps, comfort, full sections, seats, days off, back-to-back, travel, lunch, bands, soft limits, format, campus, instructor). Reasons are up to 4 benefits and 2 caveats. |
 | Natural-language preferences | `logic/nl/PreferencesParser.kt` | Ported as a deterministic parser. It does not call Apple Intelligence and it does not send the sentence off the device. It is always available. |
 | Export `.ics` | `ScheduleExporter.events`, `calendarText` | Ported. One VEVENT per weekly meeting with usable days, times and dates, plus the first final in each section if dated. Recurrence is `RRULE` with `BYDAY` and `UNTIL` (UTC for timed events, a date for all-day). Final exams are separate VEVENTs (timed with `TZID`, or `VALUE=DATE` with a next-day `DTEND`). The calendar carries a VTIMEZONE, and every line is folded at 75 octets (not characters) without splitting a character. |
-| Android Calendar | `ScheduleExporter.insertAll` | Partial. The exporter queries calendars before inserting events. It needs both `READ_CALENDAR` and `WRITE_CALENDAR`. Write permission alone does not guarantee that the lookup will succeed. Recurring rows use `DURATION` and `RRULE`. |
+| Android Calendar | `ScheduleExporter.insertAll` | The app requests `READ_CALENDAR` and `WRITE_CALENDAR`. Choose a visible writable calendar by account and name, then confirm before adding events. Recurring rows use `DURATION` and `RRULE`. |
 | Share image, copy CRNs | `AppModel` | Partial. The PNG lists up to 12 sections. Copy CRNs puts the selected numbers on the clipboard, separated by commas. |
 | Degree-plan PDF import (picker and Open with) | SAF `OpenDocument`, VIEW `application/pdf`, `DegreePlanPdf.textFrom` | Partial. The reader extracts literal text from uncompressed PDF streams. Scanned documents and compressed streams are unsupported. |
 | Edit plan, prerequisite checks, repeat checks, totals | Degree screen, `DegreePlanAnalysis` | Ported. Duplicate makes a copy named “name copy”, with new ids for the plan, semesters, and courses, and row substitutions follow their copied rows. A zero-credit attempt stays in the plan but does not meet a prerequisite, show as completed, or absorb a scheduled retake (stricter than Swift). Co-ops and courses the catalog offers for zero credit still count. The Hours field names the choices a variable-credit course offers and rejects others, and the credit buttons on a plan row can go down to zero and back. |
@@ -29,14 +29,14 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Offering history and semester-move suggestions | `OfferingHistory`, `OfferingHistoryRepository`, `DegreePlanReordering` | Ported. The degree screen loads two years of NEU terms (summers included), says when a course is usually taught, and offers moves, swaps, and a new semester when a course is not offered then. |
 | Equivalences, renumbered courses, older terms | `CourseEquivalences`, `EquivalenceSuggester`, `CourseInfoStore`, `CourseTitleMatcher`, `checkOlderTerms` | Ported. Older terms query Banner. The degree screen’s Suggest equivalences button uses the same listed-together and similar-title rules as `EquivalenceSuggester` against the open catalog. Opening a degree plan calls `CourseInfoStore.load` and `loadAttributes`: prerequisites, Banner equivalents, and NUpath attributes for courses the open term does not list come from the disk cache, then from Banner. |
 | Seat alerts | `SeatCheckWorker`, `WatchlistComparison` | Ported. Unique periodic work `seat-alerts`, 15 minutes, notification channel `seat-alerts`. A section with a waitlist queue (`waitCount > 0`) is not open, even with seats, so it does not trigger a seat alert. |
-| Waitlist display | `CourseSection.openSeats`, `waitlistLabel`, `SectionSeatsText` | Ported. A positive Banner `waitCount` makes `openSeats` zero even when seats remain or seat capacity is unknown. Search counts, sorting, schedule filters, scoring and alerts use that count. The row uses the tertiary color for a queue. It shows "Waitlist 7/10" or "Waitlist 0/10" only for positive `waitCapacity`, "Waitlist 7" for a queue without capacity, and no waitlist text otherwise. Missing wait fields default to zero. Cross-listed sections keep their own queue counts. |
+| Waitlist display | `CourseSection.openSeats`, `waitlistLabel`, `SectionSeatsText` | Ported with different schedule preferences. When capacity is unknown, Android treats a queued section as full for seat filters. Swift ignores the queue in that case. A positive Banner `waitCount` makes `openSeats` zero even when seats remain or seat capacity is unknown. Search counts, sorting, schedule filters, scoring and alerts use that count. The row uses the tertiary color for a queue. It shows "Waitlist 7/10" or "Waitlist 0/10" only for positive `waitCapacity`, "Waitlist 7" for a queue without capacity, and no waitlist text otherwise. Missing wait fields default to zero. Cross-listed sections keep their own queue counts. |
 | Free rooms | `RoomAvailability`, Rooms screen | Ported |
 | Professors and teaching calendar | `ProfessorPage`, professor route | Ported, including a Rate My Professors search link |
 | Widgets: Up next, daily agenda | Glance `UpNextWidget`, `AgendaWidget` | Ported |
 | Deep links `termorganize://` and `neuclasssearch://` | `MainActivity.route` | Ported for search, schedule, next, course, and section |
 | Siri / App Intents | `res/xml/shortcuts.xml` | Ported as static shortcuts: Search courses, My schedule, Next class |
 | AppSearch course index | `logic/search/CourseAppSearch.kt` | Ported. Opening a catalog indexes courses locally and attempts to publish them to platform storage. For nonblank, unfiltered searches, the app queries local AppSearch when `SearchEngine` finds neither courses nor a CRN. |
-| Settings, disclaimer, license, export/import | Settings screen, Room, JSON | Ported. Dynamic color and dark mode are included. The source link opens this repository. Settings shows the start of the AGPL text; the whole text is in the APK. |
+| Settings, disclaimer, license, export/import | Settings screen, Room, JSON | Ported. Dynamic color and dark mode are included. The source link opens this repository. Settings opens the full AGPL-3.0-only, Apache 2.0 and MPL 2.0 texts offline in dialogs alongside the bundled third-party notices. |
 | Whole-plan reorganization with per-change accept | None | Not ported. Android offers single moves, swaps, and a new semester (see offering history). |
 | Degree plan Add Course search | Code, title, and hours fields on the degree screen | Partial. A course is added by typing its code. There is no catalog search in that form. |
 | Local MCP server (`term-organize-mcp`) | None | Not ported |
@@ -72,7 +72,7 @@ Area names follow the Swift layout at the time of the port. Much of the shared c
 | `Logic/WidgetSchedule` | `logic/widget/WidgetSchedule.kt` | Ported |
 | `Logic/UserData`, plans, preferences | `logic/degree/UserData.kt`, Room `data/Store.kt` | Ported locally |
 | `Logic/CloudSync` | None | Not ported |
-| `Logic/DegreePlan/DegreePlanReorganization` | None | Not ported. See the feature row. |
+| `Logic/DegreePlan/DegreePlanReorganization` | None | Not ported. |
 | `MCP` server | None | Not ported |
 | `Logic/Settings/LegalText` | `res/values/strings.xml`, Settings, `assets/legal/LICENSE.txt` | Ported. Disclaimer text is the unofficial / not affiliated wording. |
 | `DesignSystem` | `ui/Theme.kt` Material 3, dynamic color | Ported in Material 3 (teal and copper seed, paper background) rather than a pixel copy of the Swift tokens |
@@ -80,17 +80,15 @@ Area names follow the Swift layout at the time of the port. Much of the shared c
 | Mac SwiftUI windows | same screens, `NavigationSuiteScaffold` | Partial. No separate Mac menu bar or multi-window. |
 | Widgets extension | `widget/Widgets.kt`, manifest receivers | Ported |
 | App Intents | `res/xml/shortcuts.xml` | Ported as shortcuts |
-| Spotlight | `CourseAppSearch` | Ported as AndroidX AppSearch. See the feature row. |
+| Spotlight | `CourseAppSearch` | Ported as AndroidX AppSearch. |
 
 ## Tests
-
-Ported assertion-by-assertion, unless a row says otherwise:
 
 | Swift suite | Android |
 | --- | --- |
 | `CoreModelTests`, `BannerParserTests`, `SearchEngineTests` | `LogicTests` |
 | `ScheduleGeneratorTests`, `ScheduleLogicTests` | `LogicTests` |
-| `SchedulePreferencesTests` weight table, filters, ranking, reasons, sampler, summary, presets, lenient JSON, draft grounding, blockers, survey context, reorder bridge | `SchedulePreferencesTests` (`ScheduleScoringTests`, `SchedulePreferencesFilterTests`, `SchedulePreferencesRankingTests`, `ScheduleReasonTests`, `SchedulePreferencesModelTests`, `ScheduleDraftTests`, `ScheduleBlockerTests`, `SchedulePreferencesContextTests`, `ScheduleReorderBridgeTests`, `SchedulePreferencesCatalogTests`) |
+| `SchedulePreferencesTests` weight table, filters, ranking, reasons, sampler, summary, presets, lenient JSON, draft grounding, blockers, survey context, reorder bridge | `SchedulePreferencesTests` (`ScheduleScoringTests`, `SchedulePreferencesFilterTests`, `SchedulePreferencesRankingTests`, `ScheduleReasonTests`, `SchedulePreferencesModelTests`, `ScheduleDraftTests`, `ScheduleBlockerTests`, `SchedulePreferencesContextTests`, `ScheduleReorderBridgeTests`, `SchedulePreferencesCatalogTests`). Android tests queues even when capacity is unknown. With the open-only preference, Swift always awards "All sections open". Android requires every section to have an open seat and no queue. |
 | `DegreeRequirementsTests`, `DegreeNUpathTests`, `DegreeAuditMatchingTests` | `DegreeAuditTests` |
 | `DegreePlanTests` parse, format, PDF round-trip, prerequisites, autofill | `LogicTests` |
 | `ShellSupportTests` watchlist and rooms, preferences sentence, widgets, active term | `LogicTests` |
@@ -106,17 +104,15 @@ Ported assertion-by-assertion, unless a row says otherwise:
 
 Not ported, or only partly covered:
 
-- `DegreePlanReorganizationTests`, `MCPTests`, `PlanMergeTests`, `AddCourseSearchTests`, and `CloudSyncDiagnosticsTests`. Android does not have those features.
+- `DegreePlanReorganizationTests`, `MCPTests`, `PlanMergeTests`, and `CloudSyncDiagnosticsTests`. Android does not have those features.
 - `CloudSyncTests` (CloudKit record merge, fingerprints, and account state). There is no CloudKit client. Local Room storage plus JSON export/import is the replacement. The merge rules were not reimplemented.
 - `SchedulePreferencesTests` sentences that only an on-device Apple Intelligence model would fill. The deterministic parser covers the ported draft cases (times, bands, firmness, other languages, the block cap, and failure messages). It does not call a language model.
 - `DegreePlanMacSupportTests` and `ShellSupportTests` cases that only assert Mac window and menu structure.
 - `CatalogSupportTests` cases that only assert Apple file-presenter and LZFSE archive bytes. `CoreModelTests.catalogArchiveRoundTrip` is the same gap: the bundled catalog is gzip JSON, not an LZFSE archive.
-- `CourseAppSearch` on the JVM cannot load AndroidX AppSearch’s native Icing library. On a device the APK loads it. The unit test accepts a quiet empty result when the library is missing.
+- `CourseAppSearchTest` checks that a missing Icing native library does not throw and does not invent hits. The library loads from the APK on a device. The JVM unit-test runner has no Android `liblog`.
 
-`CourseAppSearchTest` checks that a missing Icing native library does not throw and does not invent hits. The library loads from the APK on a device; the JVM unit-test runner has no Android `liblog`.
+Live Banner supplies the term list, term downloads and refreshes, seat and restriction updates, background seat checks, older terms, offering history, course details and section attributes. Term refresh can display an error while a background check with no live results requests a retry. Unit tests use fixtures and local data.
 
-Live Banner supplies the term list, term downloads and refreshes, seat and restriction updates, background seat checks, older terms, offering history, course details and section attributes. Failure handling varies. For example, term refresh can display an error while a background check with no live results requests a retry. Unit tests use fixtures and local data.
-
-Run `./gradlew :app:connectedDebugAndroidTest` on a device or emulator to check the home disclaimer and CS 3000 search. The test uses UiAutomator because the Compose test rule can wait indefinitely for the loading indicator to become idle. CI compiles the device test and runs the Robolectric version of that flow.
+Run `./gradlew :app:connectedDebugAndroidTest` on a device or emulator to check the home disclaimer and CS 3000 search. The test uses UiAutomator because the Compose test rule can wait indefinitely for the loading indicator to become idle. CI runs this flow on an offline API 35 emulator and with Robolectric. `BannerEmailTest` exercises the same instructor address fixtures on the emulator and host JVM.
 
 See [web SeatText parity](docs/PARITY.md) for Android and web seat display differences.

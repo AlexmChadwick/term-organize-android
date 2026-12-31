@@ -223,7 +223,13 @@ object LegalText {
     val SEARCH_NEU_SUMMARY =
         "This app is an independent $PLATFORM_NAME adaptation of SearchNEU, the course search built by Sandbox at Northeastern University (sandboxnu). Portions of this app — including the Banner scraping logic, requisite parsing and schedule generation — are derived from SearchNEU's source code."
 
-    data class OssNotice(val name: String, val holder: String, val license: String, val url: String)
+    data class OssNotice(
+        val name: String,
+        val holder: String,
+        val license: String,
+        val url: String,
+        val noticeAsset: String? = null,
+    )
 
     val OSS_NOTICES = listOf(
         OssNotice("AndroidX (Compose, Activity, Lifecycle, Navigation, Room, WorkManager, Glance, DataStore, AppSearch, Core)", "The Android Open Source Project", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
@@ -232,8 +238,8 @@ object LegalText {
         OssNotice("OkHttp and Okio", "Square, Inc.", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
         OssNotice("Guava ListenableFuture and AutoService annotations", "Google LLC and the project authors", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
         OssNotice("JSpecify", "The JSpecify Authors", "Apache License 2.0", "https://www.apache.org/licenses/LICENSE-2.0"),
-        OssNotice("Protocol Buffers (in AppSearch, DataStore, and Glance)", "Google Inc.", "BSD 3-Clause License", "https://opensource.org/license/bsd-3-clause"),
-        OssNotice("SLF4J API", "QOS.ch Sarl", "MIT License", "https://opensource.org/license/mit"),
-        OssNotice("Public Suffix List (in OkHttp)", "The Public Suffix List contributors", "Mozilla Public License 2.0", "https://mozilla.org/MPL/2.0/"),
+        OssNotice("Protocol Buffers (in AppSearch, DataStore, and Glance)", "Google Inc.", "BSD 3-Clause License", "https://opensource.org/license/bsd-3-clause", "PROTOBUF.txt"),
+        OssNotice("SLF4J API", "QOS.ch Sarl", "MIT License", "https://opensource.org/license/mit", "SLF4J.txt"),
+        OssNotice("Public Suffix List (in OkHttp)", "The Public Suffix List contributors", "Mozilla Public License 2.0", "https://mozilla.org/MPL/2.0/", "PUBLIC_SUFFIX_LIST.txt"),
     )
 }

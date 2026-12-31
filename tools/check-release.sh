@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Term Organize contributors.
 # SPDX-License-Identifier: AGPL-3.0-only
-# Run from the repo root under the native build lock. No release credentials needed.
+# Run from the repo root. No release credentials needed.
 set -euo pipefail
 umask 077
 export LC_ALL=C

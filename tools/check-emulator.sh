@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Term Organize contributors.
 # SPDX-License-Identifier: AGPL-3.0-only
-# Called by check-release.sh inside the build lock on a clean Linux runner.
+# Called by check-release.sh on a clean Linux runner.
 set -euo pipefail
 apk=${1:?Missing release APK}
 shift
@@ -28,6 +28,24 @@ adb shell wm dismiss-keyguard
 adb shell cmd connectivity airplane-mode enable
 adb shell svc wifi disable
 adb shell svc data disable
+adb shell settings get global airplane_mode_on | grep -qx 1
+# Radio shutdown is asynchronous. Check Android's per-network routing tables too.
+# The emulator keeps discard routes on dummy0 even with both radios off.
+for attempt in {1..30}; do
+  routes=$(adb shell 'ip -4 route show table all type unicast && ip -6 route show table all type unicast')
+  networks=$(adb shell dumpsys connectivity | sed -n '/Active default network:/p; /^[[:space:]]*NetworkAgentInfo/p')
+  if ! grep -Ev '(^$| dev (lo|dummy0)( |$))' <<< "$routes" &&
+      grep -Eq 'Active default network: (none|null)$' <<< "$networks" &&
+      ! grep -Ei '(WIFI|MOBILE)[ ,/]+CONNECTED' <<< "$networks"; then
+    break
+  fi
+  if (( attempt == 30 )); then
+    echo "Could not confirm offline emulator: $networks" >&2
+    exit 1
+  fi
+  sleep 1
+done
+echo "$networks"
 adb install "$apk"
 adb shell am start -W -n app.termorganize/.MainActivity
 for _ in {1..30}; do
@@ -37,6 +55,10 @@ for _ in {1..30}; do
         echo "Minified app loaded the bundled catalog and disclaimer offline."
         adb uninstall app.termorganize
         "$@"
+        results=app/build/signing-test/outputs/androidTest-results/connected/debug
+        for test in bannerNeverKeepsAnAddressFragmentAfterWhitespace bannerRejectsPaddedFieldsButKeepsAddressLists homeShowsTheDisclaimerAndFindsAlgorithms; do
+          grep -rF --include='*.xml' "name=\"$test\"" "$results"
+        done
         exit 0
     fi
     sleep 2

@@ -38,14 +38,11 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platforms;android-36 build-tools;36.0.0 platform-tools emulator system-images;android-35;google_apis;x86_64'
-      - name: Check R8, signing, release startup and the instrumented test
+      - name: Check R8, signing, packaged licenses, release startup and instrumented tests
         timeout-minutes: 30
         run: |
           sudo chown "$USER" /dev/kvm
-          sudo mkdir -p /workspace
-          sudo touch /workspace/.native-build.lock
-          sudo chown "$USER" /workspace/.native-build.lock
-          flock /workspace/.native-build.lock tools/check-release.sh --emulator --no-daemon --max-workers=2
+          tools/check-release.sh --emulator --no-daemon --max-workers=2
 
   android:
     runs-on: ubuntu-latest
@@ -64,12 +61,6 @@ jobs:
       - name: Install SDK 36
         run: yes | sdkmanager --licenses >/dev/null; sdkmanager --install "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Prepare native build lock
-        run: |
-          sudo mkdir -p /workspace
-          sudo touch /workspace/.native-build.lock
-          sudo chown "$USER" /workspace/.native-build.lock
-
       - name: Ensure FakeBannerClient does not appear in production source
         run: |
           if grep -rn "FakeBannerClient" app/src/main; then
@@ -81,12 +72,12 @@ jobs:
         run: python3 tools/verify-seat-parity.py
 
       - name: Resolve unit test dependencies, lint, and build the debug APK
-        run: flock /workspace/.native-build.lock ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:lintRelease :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
+        run: ./gradlew --no-daemon :app:prepareDebugUnitTests :app:lint :app:lintRelease :app:assembleDebug :app:compileDebugAndroidTestKotlin --stacktrace
 
-      - name: Verify fixed release Banner composition
+      - name: Verify release Banner composition
         run: |
-          flock /workspace/.native-build.lock ./gradlew --no-daemon :app:compileReleaseKotlin
-          flock /workspace/.native-build.lock tools/verify-banner-release.sh
+          ./gradlew --no-daemon :app:compileReleaseKotlin
+          tools/verify-banner-release.sh
 
       - name: Cache the Robolectric SDK for offline execution
         run: |
@@ -116,8 +107,20 @@ jobs:
               test -z "$(ip route show)"
               test -z "$(ip -6 route show default)"
               exec setpriv --reuid="$1" --regid="$2" --init-groups \
-                flock /workspace/.native-build.lock ./gradlew --offline --no-daemon test --stacktrace
+                ./gradlew --offline --no-daemon test --stacktrace
             ' _ "$(id -u)" "$(id -g)"
+
+      - name: Report JVM test results
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          suites = [ET.parse(path).getroot() for path in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")]
+          if not suites:
+              raise SystemExit("Missing JVM test reports")
+          for key in ("tests", "skipped", "failures", "errors"):
+              print(key, sum(int(s.get(key, 0)) for s in suites))
+          PY
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
