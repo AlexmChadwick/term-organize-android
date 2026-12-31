@@ -22,9 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
 import org.junit.rules.TestRule
-import org.junit.runner.Description
 import org.junit.runner.RunWith
-import org.junit.runners.model.Statement
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -56,25 +54,6 @@ class UiSweepTabletTest {
         .around(compose)
 
     @Test fun lightAndDark() = sweep(compose, "tablet")
-}
-
-private class FreshDatabase(private val name: String) : TestRule {
-    override fun apply(base: Statement, description: Description): Statement = object : Statement() {
-        override fun evaluate() {
-            val previousFreshDb = System.setProperty("termorganize.freshdb", "1")
-            val previousDbName = System.setProperty("termorganize.dbname", name)
-            try {
-                base.evaluate()
-            } finally {
-                restoreProperty("termorganize.freshdb", previousFreshDb)
-                restoreProperty("termorganize.dbname", previousDbName)
-            }
-        }
-    }
-
-    private fun restoreProperty(key: String, value: String?) {
-        if (value == null) System.clearProperty(key) else System.setProperty(key, value)
-    }
 }
 
 private fun sweep(rule: AndroidComposeTestRule<ActivityScenarioRule<MainActivity>, MainActivity>, form: String) =

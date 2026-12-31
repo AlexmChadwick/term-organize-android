@@ -34,16 +34,22 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = TermOrganizeApp::class, qualifiers = "w411dp-h840dp-mdpi")
 class AddCoursePlanTest {
     private val termsReady = CompletableDeferred<Unit>()
 
+    // AppModel restores saved plans on startup and writes edits asynchronously.
     @get:Rule(order = 0)
+    val database: TestRule = FreshDatabase("add-course-${UUID.randomUUID()}.db")
+
+    @get:Rule(order = 1)
     val banner = FakeBannerRule {
         object : FakeBannerClient() {
             override suspend fun fetchTerms(): List<Term> {
@@ -53,7 +59,7 @@ class AddCoursePlanTest {
         }
     }
 
-    @get:Rule(order = 1)
+    @get:Rule(order = 2)
     val rule = createAndroidComposeRule<ComponentActivity>()
 
     @After fun finishTermRequest() {
@@ -71,6 +77,7 @@ class AddCoursePlanTest {
             }
         }
         rule.waitUntil(60_000) { rule.runOnIdle { model.index.value != null } }
+        assertTrue("Each test must start without saved plans", model.user.value.degreePlans.isEmpty())
         return model
     }
 
@@ -119,6 +126,7 @@ class AddCoursePlanTest {
         // The fake Banner response has no courses. The same query should now allow a manual add.
         rule.runOnIdle { model.openTerm(Term("202810", "Fall 2027 Semester")) }
         awaitTag("add-by-code")
+        assertEquals("202810", model.index.value?.term?.code)
         rule.onNodeWithTag("add-course-result").assertDoesNotExist()
         rule.onNodeWithText("Add CS 3000").assertExists()
         rule.onNodeWithText("The Fall 2027 catalog is unavailable.", substring = true).assertDoesNotExist()
