@@ -106,6 +106,9 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    // Robolectric hosts the degree screen and both bundled catalog indexes in the test JVM.
+    maxHeapSize = "1536m"
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     providers.systemProperty("termorganize.screenshot.dir").orNull?.let {
         systemProperty("termorganize.screenshot.dir", it)
     }
