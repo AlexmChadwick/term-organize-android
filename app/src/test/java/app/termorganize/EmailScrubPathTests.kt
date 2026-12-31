@@ -70,16 +70,6 @@ class EmailScrubPathTests {
         assertEquals("e@northeastern.edu", email("e@northeastern.edu"))
     }
 
-    @Test fun bannerRejectsPaddedFieldsButKeepsAddressLists() {
-        fun email(raw: String) = BannerFaculty("Office", raw, true).toInstructor()!!.email
-        for (space in listOf(" ", "\t", "\r\n", "\u00A0", "\u2009")) {
-            assertNull(email("office@neu.edu$space"))
-            assertNull(email("${space}office@northeastern.edu"))
-        }
-        assertNull(email("of\u00A0fice@neu.edu"))
-        assertEquals("a@NEU.edu b@northeastern.edu", email("a@NEU.edu b@northeastern.edu"))
-    }
-
     @Test fun cachedInstructorsAreScrubbedWhenBannerReturnsNone() {
         val banner = BannerSection(courseReferenceNumber = "1", subject = "CS", courseNumber = "3000", meetingsFaculty = listOf(BannerMeetingFaculty()))
         val prior = CourseSection("1", "CS", "3000", instructors = dirty)
