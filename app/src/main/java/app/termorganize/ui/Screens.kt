@@ -94,8 +94,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -1546,8 +1548,11 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     val index by model.index.collectAsState()
     val program by model.program.collectAsState()
     val programs by model.programs.collectAsState()
-    var selected by remember(user.degreePlans) { mutableStateOf(user.degreePlans.firstOrNull { it.isPrimary }?.id ?: user.degreePlans.firstOrNull()?.id) }
+    var selected by remember { mutableStateOf<String?>(null) }
     val plan = user.degreePlans.firstOrNull { it.id == selected }
+        ?: user.degreePlans.firstOrNull { it.isPrimary }
+        ?: user.degreePlans.firstOrNull()
+    if (selected != plan?.id) SideEffect { selected = plan?.id }
     var code by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var credits by remember { mutableStateOf<String?>(null) }
@@ -1555,7 +1560,9 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var equivA by remember { mutableStateOf("") }
     var equivB by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
-    var addingToTermId by remember { mutableStateOf<String?>(null) }
+    var addingToTermId by remember(plan?.id) { mutableStateOf<String?>(null) }
+    val addingTerm = plan?.terms?.firstOrNull { it.id == addingToTermId }
+    if (addingToTermId != null && addingTerm == null) SideEffect { addingToTermId = null }
     val offering by model.offering.collectAsState()
     val context = LocalContext.current
     val courseInfo by model.courseInfo.collectAsState()
@@ -1577,7 +1584,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         }
         ChipFlow {
             user.degreePlans.forEach { item ->
-                FilterChip(selected = item.id == selected, onClick = { selected = item.id }, label = { Text(item.name.ifBlank { "Untitled" } + if (item.isPrimary) " · primary" else "") })
+                FilterChip(selected = item.id == plan?.id, onClick = { selected = item.id }, label = { Text(item.name.ifBlank { "Untitled" } + if (item.isPrimary) " · primary" else "") })
             }
         }
         if (plan == null) {
@@ -1610,7 +1617,9 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 TextButton(
                     onClick = { addingToTermId = term.id },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("add-course-button"),
-                ) { Text("Add course") }
+                ) {
+                    Text("Add course", Modifier.clearAndSetSemantics { contentDescription = "Add course to ${term.name}" })
+                }
             }
             term.courses.forEach { course ->
                 CourseRow(plan, course, model, index, courseInfo, termIndex = plan.terms.indexOf(term))
@@ -1782,9 +1791,10 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             }
         }
     }
-    val addingTerm = plan?.terms?.firstOrNull { it.id == addingToTermId }
     if (plan != null && addingTerm != null) {
-        AddCourseDialog(model, plan, addingTerm, onDismiss = { addingToTermId = null })
+        key(plan.id, addingTerm.id) {
+            AddCourseDialog(model, plan, addingTerm, onDismiss = { addingToTermId = null })
+        }
     }
 }
 
@@ -1801,7 +1811,10 @@ private fun AddCourseDialog(model: AppModel, plan: DegreePlan, term: DegreePlanT
     var searching by remember { mutableStateOf(true) }
     val courseInfo by model.courseInfo.collectAsState()
 
-    LaunchedEffect(query, term.id, plan.id, plan.updatedAt) {
+    val index by model.index.collectAsState()
+    val availableTerms by model.availableTerms.collectAsState()
+    val otherTerms by model.otherTerms.collectAsState()
+    LaunchedEffect(query, term.season, term.year, index, availableTerms, otherTerms) {
         searching = true
         delay(180)
         val next = withContext(Dispatchers.IO) { model.addCourseSearchState(query, term) }

@@ -378,7 +378,8 @@ class AppModel internal constructor(
             add(index)
         }
         val indexes = built.filter { it.term.college == Term.College.NEU }.sortedByDescending { it.term.code }
-        val terms = (_otherTerms.value + _availableTerms.value + listOfNotNull(open?.term)).distinctBy { it.code }
+        // Banner may still be loading while several local catalogs are already searchable.
+        val terms = (_otherTerms.value + _availableTerms.value + indexes.map { it.term }).distinctBy { it.code }
         return DegreePlanCatalogSnapshot(indexes, terms, open?.term?.code)
     }
 
