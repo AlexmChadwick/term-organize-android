@@ -1134,18 +1134,23 @@ internal class ScheduleUiState {
     fun resultFor(stamp: ScheduleStamp): ScheduleGenerationResult? = generated.takeIf { generatedFor == stamp }
 }
 
-/** What a generated result depends on: the plan id and term, its courses and pins, filters, and preferences. */
+/** Keep the relevant catalog sections so a same-term refresh can invalidate old combinations. */
 internal data class ScheduleStamp(
     val planId: String,
     val term: String?,
     val planTerm: String,
     val selectedCRNs: List<String>,
+    val sections: List<List<CourseSection>>,
     val courses: List<PlanCourse>,
     val filters: ScheduleFilters,
     val preferences: SchedulePreferences?,
 ) {
     companion object {
-        fun of(plan: SchedulePlan, term: String?) = ScheduleStamp(plan.id, term, plan.termCode, plan.selectedCRNs, plan.courses, plan.filters, plan.preferences)
+        fun of(plan: SchedulePlan, term: String?, index: CatalogIndex? = null) = ScheduleStamp(
+            plan.id, term, plan.termCode, plan.selectedCRNs,
+            plan.courses.map { index?.sections(it.key).orEmpty() },
+            plan.courses, plan.filters, plan.preferences,
+        )
     }
 }
 
@@ -1218,7 +1223,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             TextButton(onClick = { model.duplicateSchedule(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
             TextButton(onClick = { model.deleteSchedule(plan.id); ui.selectedId = null; ui.clear() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete plan", color = MaterialTheme.colorScheme.error) }
         }
-        val stamp = ScheduleStamp.of(plan, term)
+        val stamp = ScheduleStamp.of(plan, term, index)
         val resolved = ResolvedPlan(plan, index)
         ScheduleNotices.make(resolved, index?.term?.name ?: "this term", catalogUnavailable = index == null).forEach { notice ->
             val color = when (notice.severity) {

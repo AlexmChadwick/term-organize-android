@@ -36,6 +36,7 @@ import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.rules.ExternalResource
@@ -224,6 +225,33 @@ class ScheduleRootTest {
         rule.waitForIdle()
         assertEquals(plan, model.user.value.plans.single())
         assertEquals(degree, model.user.value.degreePlans.single())
+        assertPlansSaved()
+    }
+
+    @Test fun movesFromAnOlderScheduleOrDegreePlanCannotOverwriteEdits() {
+        openSchedule()
+        val index = model.index.value!!
+        val plan = model.user.value.plans.single().let { it.copy(courses = it.courses + PlanCourse(fallOnly)) }
+        val degree = DegreePlan(
+            name = "Degree", isPrimary = true,
+            terms = listOf(
+                DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(DegreePlanCourse.of(fallOnly, "Fall", 3.0))),
+                DegreePlanTerm(season = PlanSeason.FALL, year = 2027),
+            ),
+        )
+        model.update { it.copy(plans = listOf(plan), degreePlans = listOf(degree)) }
+        val option = runBlocking { model.scheduleMoves(plan, degree, index, listOf(fallOnly)) }.options.single()
+        assertEquals(listOf(listOf(fallOnly)), requests.distinct())
+        model.updatePlan(plan.id) { it.copy(courses = it.courses.dropLast(1)) }
+        val edited = model.user.value
+        assertNull(model.applyReorder(plan, degree, index, option))
+        assertEquals(edited, model.user.value)
+        assertPlansSaved()
+
+        model.update { it.copy(plans = listOf(plan), degreePlans = listOf(degree.copy(name = "Edited"))) }
+        val renamed = model.user.value
+        assertNull(model.applyReorder(plan, degree, index, option))
+        assertEquals(renamed, model.user.value)
         assertPlansSaved()
     }
 

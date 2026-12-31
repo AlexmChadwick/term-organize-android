@@ -54,6 +54,7 @@ import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.analyzeBlockers
 import app.termorganize.logic.schedule.analyzeEmptyResult
+import app.termorganize.logic.schedule.favorites
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.logic.search.CatalogIndex
@@ -105,10 +106,17 @@ class ScheduleScoringTests {
             SchedulePreset.LONG_WEEKENDS.apply(compact) to (100.0 - 14 - 2 - 9 - 12 - 2 - 7.5),
             base.copy(dayLayout = DayLayout.SPREAD_OUT) to 96.5,
         )
+        val term = Term("202710", "Fall 2026 Semester")
+        val index = CatalogIndex.build(TermCatalog(term = term, sections = sections))
         for ((prefs, expected) in cases) {
             val generated = generate(courses, prefs).schedules.single()
             assertEquals(prefs.summary(), expected, generated.score, 0.000001)
-            assertEquals(GeneratedSchedule.measured(sections, prefs), generated)
+            val plan = SchedulePlan(
+                name = "Saved", termCode = term.code, courses = courses.map { PlanCourse(it.key) },
+                preferences = prefs, favoriteCombinations = listOf(generated.sortedCRNs),
+            )
+            val saved = UserJson.decode(UserJson.encode(UserData(plans = listOf(plan)))).plans.single()
+            assertEquals(generated, GeneratedSchedule.favorites(saved, index, saved.preferences!!).single())
             assertEquals(1, generated.daysOnCampus)
             assertEquals(2, generated.classDays)
             assertEquals(30, generated.totalGapMinutes)
