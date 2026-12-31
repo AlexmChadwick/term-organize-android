@@ -26,7 +26,9 @@ import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseInfo
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.CourseKey
+import app.termorganize.data.AppDatabase
 import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanCourse
@@ -34,7 +36,9 @@ import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
-import org.junit.Before
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.rules.ExternalResource
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +55,20 @@ class ScheduleRootTest {
     private val requests = java.util.concurrent.CopyOnWriteArrayList<List<CourseKey>>()
 
     @get:Rule(order = 0)
+    val database: ExternalResource = object : ExternalResource() {
+        private val property = "termorganize.dbname"
+        private val previous = System.getProperty(property)
+
+        override fun before() {
+            System.setProperty(property, "schedule-root.db")
+        }
+
+        override fun after() {
+            if (previous == null) System.clearProperty(property) else System.setProperty(property, previous)
+        }
+    }
+
+    @get:Rule(order = 1)
     val fakeBannerRule = FakeBannerRule {
         object : FakeBannerClient(
             listOf(Term("202730", "Spring 2027 Semester"), Term("202710", "Fall 2026 Semester"), Term("202650", "Summer Full 2026 Semester")),
@@ -66,14 +84,22 @@ class ScheduleRootTest {
         }
     }
 
-    @get:Rule(order = 1)
+    @get:Rule(order = 2)
     val rule = createAndroidComposeRule<MainActivity>()
 
     private lateinit var model: AppModel
 
-    @Before fun freshDatabase() {
-        System.setProperty("termorganize.freshdb", "1")
-        System.setProperty("termorganize.dbname", "schedule-root.db")
+    private fun assertPlansSaved() {
+        val expected = model.user.value
+        val db = AppDatabase.create(rule.activity)
+        try {
+            rule.waitUntil(timeoutMillis = 10_000) {
+                val saved = runBlocking(Dispatchers.IO) { db.userDao().get()?.let { UserJson.decode(it.json) } }
+                saved != null && saved.plans == expected.plans && saved.degreePlans == expected.degreePlans
+            }
+        } finally {
+            db.close()
+        }
     }
 
     private fun hasNode(matcher: SemanticsMatcher) = rule.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
@@ -135,7 +161,14 @@ class ScheduleRootTest {
         val later = DegreePlanTerm(season = PlanSeason.WINTER, year = term.calendarYear + 1)
         val planId = model.user.value.plans.single().id
         model.update { it.copy(degreePlans = listOf(DegreePlan(name = "Degree", isPrimary = true, terms = listOf(origin, later)))) }
-        model.updatePlan(planId) { it.copy(courses = it.courses + PlanCourse(blocked)) }
+        model.updatePlan(planId) {
+            it.copy(
+                courses = it.courses + PlanCourse(blocked, crn = "00000"),
+                selectedCRNs = it.selectedCRNs + "00000",
+                favoriteCombinations = listOf(listOf("35746", "00000"), listOf("35746")),
+            )
+        }
+        val before = model.user.value
         rule.waitForIdle()
         rule.onNodeWithText("Generate schedules").performScrollTo().performClick()
         rule.waitUntil(timeoutMillis = 10_000) { hasNode(hasText(ScheduleNoResultsText.UNKNOWN_HISTORY)) }
@@ -148,7 +181,15 @@ class ScheduleRootTest {
             model.user.value.plans.single().courses.map { it.key },
         )
         assertEquals(listOf(blocked), model.user.value.degreePlans.single().terms.last().courses.map { it.key })
+        assertEquals(listOf("35746"), model.user.value.plans.single().selectedCRNs)
+        assertEquals(listOf(listOf("35746")), model.user.value.plans.single().favoriteCombinations)
+        assertPlansSaved()
         generate()
+        rule.onNodeWithText("Undo move").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(before, model.user.value)
+        assertEquals(0, options())
+        assertPlansSaved()
     }
 
     @Test fun directScheduleEntryChecksHistoryAndPrerequisitesBeforeOfferingASwap() {
@@ -178,6 +219,12 @@ class ScheduleRootTest {
         rule.waitForIdle()
         assertEquals(listOf(unavailable, CourseKey("CS", "3000"), partner), model.user.value.plans.single().courses.map { it.key })
         assertEquals(listOf(unavailable, partner), model.user.value.degreePlans.single().terms.first().courses.map { it.key })
+        assertPlansSaved()
+        rule.onNodeWithText("Undo move").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(plan, model.user.value.plans.single())
+        assertEquals(degree, model.user.value.degreePlans.single())
+        assertPlansSaved()
     }
 
     @Test fun untimedRowBackReturnsToScheduleWithPlanStateKept() {

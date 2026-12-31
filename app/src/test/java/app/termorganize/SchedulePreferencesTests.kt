@@ -49,6 +49,7 @@ import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.SchedulePreferencesContext
 import app.termorganize.logic.schedule.ScheduleReorderApplication
+import app.termorganize.logic.schedule.ScheduleReorderUndo
 import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.analyzeBlockers
@@ -1847,6 +1848,24 @@ class ScheduleReorderBridgeTests {
         assertEquals(listOf("CS 4100", "CS 3386"), after.degreePlans.single().terms[1].courses.map { it.key?.description })
         assertNull(ScheduleReorderApplication.apply(option, "schedule", after, index))
         assertNull(ScheduleReorderApplication.apply(option, "missing", before, index))
+    }
+
+    @Test fun staleMovesAndUndoLeaveTheCurrentPlansIntact() {
+        val degree = degreePlan()
+        val option = moves(degree, "CS 3386").single()
+        val before = userData(degree, "CS 3386", "CS 3800")
+        val plan = before.plans.single()
+        val index = catalog("11111" to "CS 3386")
+        for (stale in listOf(plan.copy(termCode = "202730"), plan.copy(courses = plan.courses.drop(1)))) {
+            val data = before.copy(plans = listOf(stale))
+            assertNull(ScheduleReorderApplication.apply(option, plan.id, data, index))
+        }
+        val after = ScheduleReorderApplication.apply(option, plan.id, before, index)!!
+        val undo = ScheduleReorderUndo(option.appliedText, plan, before.degreePlans.single(), after)
+        assertNull(undo.restore(after.copy(plans = after.plans.map { it.copy(name = "Edited") })))
+        assertNull(undo.restore(after.copy(degreePlans = after.degreePlans.map { it.copy(name = "Edited") })))
+        val saved = UserJson.decode(UserJson.encode(after.copy(searchHistory = listOf("CS"))))
+        assertEquals(before.copy(searchHistory = listOf("CS")), undo.restore(saved))
     }
 
     @Test fun applyingASwapAddsTheIncomingCourseOnlyWhenItHasSections() {

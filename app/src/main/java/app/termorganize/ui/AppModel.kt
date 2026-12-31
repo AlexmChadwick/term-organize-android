@@ -83,6 +83,7 @@ import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.ScheduleReorderApplication
 import app.termorganize.logic.schedule.ScheduleReorderOption
+import app.termorganize.logic.schedule.ScheduleReorderUndo
 import app.termorganize.logic.schedule.ScheduleReorderResult
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.inputs
@@ -142,6 +143,7 @@ class AppModel internal constructor(
     private val _otherTerms = MutableStateFlow<List<Term>>(emptyList())
     private val _olderNote = MutableStateFlow<String?>(null)
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
+    private val userWrites = Mutex()
     private val courseInfoLock = Mutex()
     private val offeringLock = Mutex()
     private val courseDetailsWrites = Mutex()
@@ -190,12 +192,7 @@ class AppModel internal constructor(
 
     private fun adopt(catalog: TermCatalog) {
         val clamped = CreditSync.clampSaved(_user.value, catalog)
-        if (clamped !== _user.value) {
-            _user.value = clamped
-            viewModelScope.launch(Dispatchers.IO) {
-                dao.upsert(UserRow(json = UserJson.encode(clamped)))
-            }
-        }
+        if (clamped !== _user.value) update { clamped }
         _index.value = CatalogIndex.build(catalog)
         _status.value = ""
         _syncLabel.value = ""
@@ -406,7 +403,10 @@ class AppModel internal constructor(
         val next = block(_user.value)
         _user.value = next
         viewModelScope.launch(Dispatchers.IO) {
-            dao.upsert(UserRow(json = UserJson.encode(next)))
+            // A slower write from before a move or undo must not replace the latest document.
+            userWrites.withLock {
+                if (_user.value == next) dao.upsert(UserRow(json = UserJson.encode(next)))
+            }
         }
     }
 
@@ -552,18 +552,37 @@ class AppModel internal constructor(
         fallback
     }
 
-    /** Moves the courses in the degree plan and makes the matching change to the schedule in one update. */
-    fun applyReorder(planId: String, option: ScheduleReorderOption) {
-        val index = _index.value ?: return
-        val changed = ScheduleReorderApplication.apply(option, planId, _user.value, index) { key, color ->
-            seededPlanCourse(key, color, null)
-        }
+    /** The screen passes the same snapshots it used to obtain the suggestion. */
+    fun applyReorder(
+        plan: SchedulePlan,
+        degree: DegreePlan,
+        index: CatalogIndex,
+        option: ScheduleReorderOption,
+    ): ScheduleReorderUndo? {
+        val data = _user.value
+        val changed = if (index === _index.value && plan in data.plans && degree == data.degreePlans.firstOrNull { it.isPrimary }) {
+            ScheduleReorderApplication.apply(option, plan.id, data, index) { key, color ->
+                seededPlanCourse(key, color, null)
+            }
+        } else null
         if (changed == null) {
-            report("Your degree plan changed. Generate again to see updated suggestions.")
-            return
+            report("The schedule, degree plan or catalog changed. Generate again to see updated suggestions.")
+            return null
         }
         update { changed }
         publishWidget()
+        return ScheduleReorderUndo(option.appliedText, plan, degree, changed)
+    }
+
+    fun undoReorder(undo: ScheduleReorderUndo): Boolean {
+        val restored = undo.restore(_user.value)
+        if (restored == null) {
+            report("The schedule or degree plan changed. This move can no longer be undone.")
+            return false
+        }
+        update { restored }
+        publishWidget()
+        return true
     }
 
     fun updatePlan(id: String, block: (SchedulePlan) -> SchedulePlan) {
@@ -1016,8 +1035,7 @@ class AppModel internal constructor(
             val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }?.decodeToString() ?: return@launch
             val decoded = runCatching { UserJson.decode(text) }.getOrNull() ?: return@launch
             withContext(Dispatchers.Main) {
-                _user.value = decoded
-                dao.upsert(UserRow(json = UserJson.encode(decoded)))
+                update { decoded }
                 publishWidget()
             }
         }

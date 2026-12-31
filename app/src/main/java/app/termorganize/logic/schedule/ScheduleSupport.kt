@@ -162,6 +162,7 @@ object PlanEditing {
         val protected = kept.mapNotNull { it.manualCRN }.toSet()
         val targetManual = target.manualCRN
         val drop = when {
+            kept.none { it.key == key } -> sectionsOfCourse + listOfNotNull(targetManual)
             targetManual != null -> setOf(targetManual)
             kept.any { it.key == key && it.manualCRN == null } -> emptySet()
             else -> sectionsOfCourse
@@ -1042,6 +1043,25 @@ data class ScheduleReorderResult(
     val historyKnown: Boolean = true,
 )
 
+/** Undo only the two plans changed by the last move. Never overwrite a later edit. */
+class ScheduleReorderUndo(
+    val message: String,
+    private val schedule: SchedulePlan,
+    private val degree: DegreePlan,
+    after: UserData,
+) {
+    val updatedSchedule = after.plans.first { it.id == schedule.id }
+    val updatedDegree = after.degreePlans.first { it.id == degree.id }
+
+    fun restore(current: UserData): UserData? {
+        if (updatedSchedule !in current.plans || updatedDegree != current.degreePlans.firstOrNull { it.isPrimary }) return null
+        return current.copy(
+            plans = current.plans.map { if (it.id == schedule.id) schedule else it },
+            degreePlans = current.degreePlans.map { if (it.id == degree.id) degree else it },
+        )
+    }
+}
+
 object ScheduleReorderApplication {
     /**
      * Applies [option] to the primary degree plan and to the schedule it was suggested for. Courses that leave
@@ -1058,10 +1078,17 @@ object ScheduleReorderApplication {
     ): UserData? {
         val degree = data.degreePlans.firstOrNull { it.isPrimary } ?: return null
         var schedule = data.plans.firstOrNull { it.id == planId } ?: return null
+        if (schedule.termCode != index.term.code || option.originId == null ||
+            degree.sorted().termMatching(index.term)?.id != option.originId
+        ) return null
+        val departures = option.moves.filter { it.from == option.originId }
+        if (departures.isEmpty() || departures.any { !schedule.contains(it.course) }) return null
         val moved = option.apply(degree)
         if (moved.terms == degree.terms) return null
-        for (move in option.moves.filter { it.from == option.originId }) {
-            schedule = remove(move, option.originId, moved, schedule, index)
+        for (move in departures) {
+            val next = remove(move, option.originId, moved, schedule, index)
+            if (next == schedule) return null
+            schedule = next
         }
         for (key in option.movedIn) {
             if (index.sections(key).isEmpty() || !schedule.admitsCourse(key, null)) continue
@@ -1084,8 +1111,11 @@ object ScheduleReorderApplication {
         val sections = index.sections(move.course).map { it.crn }.toSet()
         val remains = degree.terms.any { term -> term.id == originId && term.courses.any { it.key == move.course } }
         if (remains) {
-            val pin = move.crn?.trim()?.takeIf { crn -> plan.courses.any { it.key == move.course && it.manualCRN == crn } }
-            return PlanEditing.removeCourse(plan, move.course, pin, sectionsOfCourse = sections)
+            val pin = move.crn?.trim()?.takeIf { it.isNotEmpty() }
+            val siblings = plan.courses.filter { it.key == move.course }
+            val target = siblings.firstOrNull { it.manualCRN == pin }
+                ?: siblings.firstOrNull { it.manualCRN == null } ?: return plan
+            return PlanEditing.removeCourse(plan, move.course, target.manualCRN, sectionsOfCourse = sections)
         }
         var next = plan
         while (next.courses.any { it.key == move.course }) {
