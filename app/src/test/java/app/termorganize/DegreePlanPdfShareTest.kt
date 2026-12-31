@@ -6,6 +6,7 @@ package app.termorganize
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -214,6 +215,53 @@ class DegreePlanPdfShareTest {
             assertNull(model.pendingRestore.value)
             assertEquals(backup.degreePlans, model.user.value.degreePlans)
         }
+    }
+
+    @Test fun anImportedFileNameCanBeRemovedEvenWithoutStudentFields() {
+        val model = loadedModel()
+        rule.runOnIdle { model.importText("SOURCE_TOKEN.pdf", "Plan Name: Draft\nProgram: Computing") }
+        fun plan() = rule.runOnIdle { model.user.value.degreePlans.single() }
+        assertFalse(plan().hasStudentInfo)
+        assertEquals("SOURCE_TOKEN.pdf", plan().importedFrom)
+        rule.onNodeWithText("Degree").performClick()
+        rule.onNodeWithText("Remove student info").performScrollTo().performClick()
+        rule.onNodeWithText("Remove").performClick()
+        assertNull(plan().importedFrom)
+        assertEquals("Draft", plan().name)
+        rule.onNodeWithText("Remove student info").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w900dp-h480dp-land-mdpi", fontScale = 2f)
+    fun consentChoicesAndRestoreDetailsScrollIntoViewAtLargeFontInLandscape() {
+        val model = loadedModel()
+        fun checkChoice(label: String) {
+            rule.onNodeWithText(label).performScrollTo().assertIsDisplayed().assertIsOff().performClick().assertIsOn()
+        }
+        rule.runOnIdle { model.importText("SOURCE_TOKEN.pdf", "StudentID: ID_TOKEN\nPlan Name: Draft") }
+        checkChoice("Keep student name and ID")
+        rule.onNodeWithText("Save plan").performClick()
+
+        rule.onNodeWithText("Degree").performClick()
+        rule.onNodeWithText("Export PDF").performScrollTo().performClick()
+        checkChoice("Include student name and ID")
+        dismissDialog()
+
+        rule.onNodeWithText("More").performClick()
+        rule.onNodeWithText("Settings and legal").performSemanticsAction(SemanticsActions.OnClick)
+        rule.onNodeWithText("Export data").performScrollTo().performClick()
+        checkChoice("Full backup with student details and file names")
+        dismissDialog()
+
+        val uri = Uri.parse("content://app.termorganize.test/backup.json")
+        rule.runOnIdle {
+            val backup = UserJson.encode(model.user.value)
+            shadowOf(rule.activity.contentResolver).registerInputStream(uri, backup.byteInputStream())
+            model.importUser(uri)
+        }
+        rule.waitUntil(timeoutMillis = 30_000) { rule.runOnIdle { model.pendingRestore.value != null } }
+        rule.onNodeWithText("It will restore the names of imported files.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
     }
 
     @Test fun removingStudentInfoClearsItAndSkipsTheExportDialog() {
