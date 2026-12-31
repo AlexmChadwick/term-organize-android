@@ -934,6 +934,17 @@ class DegreeSubstitutionPresentationTests {
 }
 
 class CatalogCacheTests {
+    @Test fun searchCandidatesIncludeDownloadsAndBundlesWithoutDecodingThem() {
+        val reads = mutableListOf<String>()
+        val store = CatalogStore(tempDir()) { code ->
+            reads.add(code)
+            null
+        }
+        store.save(TermCatalog(term = Term("202810", "Fall 2027 Semester")))
+        assertEquals(setOf("202810", "202730", "202710"), store.candidateCodes().toSet())
+        assertTrue(reads.isEmpty())
+    }
+
     @Test fun aNewerDownloadBeatsTheBundledSnapshot() {
         val directory = tempDir()
         val older = TermCatalog(

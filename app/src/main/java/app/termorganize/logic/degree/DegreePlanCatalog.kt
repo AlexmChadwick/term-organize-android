@@ -15,41 +15,20 @@ import app.termorganize.logic.search.SearchResult
 /** The result of searching the catalogs for a course to add to a semester. */
 data class AddCourseResults(
     val results: List<SearchResult> = emptyList(),
-    /** True when the semester's own catalog is not on the device and every loaded catalog was searched. */
+    /** The semester's index, or the newest readable index for suggestions and prerequisites. */
+    val reference: CatalogIndex? = null,
     val isMerged: Boolean = false,
+    /** Exact listing for an add by code, separate from the semester's search results. */
+    val listedByCode: Course? = null,
 )
 
-/**
- * What the degree plan screens read from the catalogs: every Northeastern catalog on the device
- * (newest first) plus Banner's term list. Ported from Swift's `DegreePlanCatalogSnapshot`.
- */
-data class DegreePlanCatalogSnapshot(
-    val indexes: List<CatalogIndex> = emptyList(),
+/** Term metadata and on-demand access to local Northeastern catalogs, newest first. */
+class DegreePlanCatalogSnapshot(
     val terms: List<Term> = emptyList(),
-    val selectedTermCode: String? = null,
+    private val localCodes: List<String> = emptyList(),
+    private val loadIndex: (String) -> CatalogIndex? = { null },
+    private val lookup: (String, CourseKey) -> Course? = { code, key -> loadIndex(code)?.course(key) },
 ) {
-    /** The newest index on hand, used for titles and prerequisite checks. */
-    val reference: CatalogIndex? get() = indexes.firstOrNull()
-
-    val hasData: Boolean get() = indexes.isNotEmpty()
-
-    fun indexForTermCode(code: String): CatalogIndex? = indexes.firstOrNull { it.term.code == code }
-
-    /**
-     * The newest loaded index that lists the course with its details (courses synced without
-     * details have none), else the newest that lists it at all.
-     */
-    fun indexContaining(key: CourseKey): CatalogIndex? =
-        indexes.firstOrNull { it.course(key)?.detailsLoaded == true }
-            ?: indexes.firstOrNull { it.course(key) != null }
-
-    fun course(key: CourseKey): Course? {
-        for (index in indexes) {
-            index.course(key)?.let { return it }
-        }
-        return null
-    }
-
     /**
      * The Northeastern term on Banner that is this semester, if it has been posted. Summer
      * sessions also match the combined summer term; the exact season wins.
@@ -59,23 +38,36 @@ data class DegreePlanCatalogSnapshot(
         return matches.firstOrNull { PlanSeason.fromTerm(it.season) == semester.season } ?: matches.firstOrNull()
     }
 
-    /** The loaded catalog of the semester's own Banner term, if it is on the device. */
     fun indexForSemester(semester: DegreePlanTerm): CatalogIndex? =
-        bannerTermFor(semester)?.let { indexForTermCode(it.code) }
+        bannerTermFor(semester)?.code?.takeIf { it in localCodes }?.let(loadIndex)
 
-    /**
-     * Searches for courses to add to a semester: its own term's catalog when loaded, else every
-     * loaded catalog merged, newest first. [AddCourseResults.isMerged] is true for the second case.
-     */
     fun searchForAdding(query: SearchQuery, semester: DegreePlanTerm): AddCourseResults {
         val own = indexForSemester(semester)
-        val searched = if (own != null) listOf(own) else indexes
-        val lists = searched.map { SearchEngine.search(query, it).results }
-        return if (own != null) {
-            AddCourseResults(lists.firstOrNull().orEmpty(), isMerged = false)
-        } else {
-            AddCourseResults(AddCourseSearch.merge(lists), isMerged = true)
+        val key = AddCourseSearch.codeKey(query.text)
+        if (own != null) {
+            if (query.text.isBlank()) return AddCourseResults(reference = own)
+            val results = SearchEngine.search(query, own).results
+            val listed = if (results.isEmpty() && key != null) {
+                own.course(key) ?: localCodes.firstNotNullOfOrNull { code ->
+                    if (code == own.term.code) null else lookup(code, key)
+                }
+            } else null
+            return AddCourseResults(results, own, listedByCode = listed)
         }
+
+        // Keep the reference for the dialog, then retain only search hits from older catalogs.
+        var reference: CatalogIndex? = null
+        var listed: Course? = null
+        val hits = mutableListOf<List<SearchResult>>()
+        for (code in localCodes) {
+            val index = loadIndex(code) ?: continue
+            if (reference == null) reference = index
+            if (query.text.isBlank()) break
+            if (listed == null && key != null) listed = index.course(key)
+            hits.add(SearchEngine.search(query, index).results)
+        }
+        val merged = AddCourseSearch.merge(hits)
+        return AddCourseResults(merged, reference, isMerged = true, listedByCode = listed.takeIf { merged.isEmpty() })
     }
 }
 

@@ -130,7 +130,8 @@ class AppModel internal constructor(
         bundledCatalog(code)
     }
     private val degreeIndexLock = Any()
-    private val degreeIndexCache = HashMap<String, CatalogIndex>()
+    // In addition to the open term, reuse at most one index across edits to a query.
+    private var degreeIndex: CatalogIndex? = null
     private val offeringDirectory = File(app.filesDir, "course-info")
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
@@ -187,7 +188,6 @@ class AppModel internal constructor(
     }
 
     private fun adopt(catalog: TermCatalog) {
-        synchronized(degreeIndexLock) { degreeIndexCache.clear() }
         val clamped = CreditSync.clampSaved(_user.value, catalog)
         if (clamped !== _user.value) {
             _user.value = clamped
@@ -196,6 +196,7 @@ class AppModel internal constructor(
             }
         }
         _index.value = CatalogIndex.build(catalog)
+        synchronized(degreeIndexLock) { degreeIndex = null }
         _status.value = ""
         _syncLabel.value = ""
         if (_availableTerms.value.none { it.code == catalog.term.code }) {
@@ -354,45 +355,45 @@ class AppModel internal constructor(
         return if (season == null) history.summary(key) else history.summary(key, season)
     }
 
-    /**
-     * Catalogs the degree screens read: the open catalog plus every Northeastern catalog saved on
-     * the device, newest first, with Banner's term list. Built indexes are cached until a catalog
-     * changes. Blocking file and index work: call off the main thread.
-     * Ported from Swift's `CatalogStore.degreePlanSnapshot`.
-     */
+    /** Term codes determine college, season and year even before Banner returns. */
     fun degreePlanSnapshot(): DegreePlanCatalogSnapshot {
         val open = _index.value
-        val built = ArrayList<CatalogIndex>()
-        val seen = HashSet<String>()
-        fun add(index: CatalogIndex?) {
-            if (index != null && seen.add(index.term.code)) built.add(index)
+        val local = (catalogs.candidateCodes() + listOfNotNull(open?.term?.code))
+            .distinct().sortedDescending()
+            .map { Term(it, "Term $it") }
+            .filter { it.college == Term.College.NEU }
+        val terms = (_otherTerms.value + _availableTerms.value + local).distinctBy { it.code }
+
+        fun cached(code: String): CatalogIndex? {
+            if (open?.term?.code == code) return open
+            return synchronized(degreeIndexLock) { degreeIndex?.takeIf { it.term.code == code } }
         }
-        add(open)
-        for (code in catalogs.localCodes()) {
-            if (open != null && code == open.term.code) continue
-            val cached = synchronized(degreeIndexLock) { degreeIndexCache[code] }
-            val index = cached ?: catalogs.load(code)?.let { CatalogIndex.build(it) }?.also {
-                synchronized(degreeIndexLock) { degreeIndexCache[code] = it }
-            }
-            add(index)
-        }
-        val indexes = built.filter { it.term.college == Term.College.NEU }.sortedByDescending { it.term.code }
-        // Banner may still be loading while several local catalogs are already searchable.
-        val terms = (_otherTerms.value + _availableTerms.value + indexes.map { it.term }).distinctBy { it.code }
-        return DegreePlanCatalogSnapshot(indexes, terms, open?.term?.code)
+        fun read(code: String) = catalogs.load(code)?.takeIf { it.term.code == code }
+
+        return DegreePlanCatalogSnapshot(
+            terms = terms,
+            localCodes = local.map { it.code },
+            loadIndex = { code ->
+                cached(code) ?: read(code)?.let { catalog ->
+                    val built = CatalogIndex.build(catalog)
+                    synchronized(degreeIndexLock) {
+                        if (open === _index.value) degreeIndex = built
+                    }
+                    built
+                }
+            },
+            // An exact code needs no section, room or search index from another term.
+            lookup = { code, key ->
+                val index = cached(code)
+                if (index != null) index.course(key) else read(code)?.courses?.firstOrNull { it.key == key }
+            },
+        )
     }
 
-    /**
-     * Everything the add-course sheet needs for one query: results from the semester's own catalog
-     * when it is on the device, else merged from every loaded catalog, plus the saved and recently
-     * viewed courses behind an empty search field. Blocking: call off the main thread.
-     */
+    /** File reads and index construction run off the main thread. */
     fun addCourseSearchState(query: String, semester: DegreePlanTerm): AddCourseSearchState {
-        val snapshot = degreePlanSnapshot()
-        val own = snapshot.indexForSemester(semester)
-        val searchIndex = own ?: snapshot.reference
-        val text = query.trim()
-        val found = if (text.isEmpty()) null else snapshot.searchForAdding(SearchQuery(text = text), semester)
+        val found = degreePlanSnapshot().searchForAdding(SearchQuery(text = query.trim()), semester)
+        val searchIndex = found.reference
         val code = searchIndex?.term?.code
         val user = _user.value
         val savedKeys = if (code == null) emptyList() else user.saved
@@ -408,9 +409,10 @@ class AppModel internal constructor(
             .mapNotNull { searchIndex.course(it) }
             .take(12)
         return AddCourseSearchState(
-            results = found?.results ?: emptyList(),
-            isMerged = own == null,
-            hasCatalogs = snapshot.hasData,
+            results = found.results,
+            isMerged = found.isMerged,
+            hasCatalogs = searchIndex != null,
+            listedByCode = found.listedByCode,
             searchIndex = searchIndex,
             saved = saved,
             recent = recent,
@@ -1141,8 +1143,9 @@ private class BannerCourseInfoFetcher(private val banner: BannerProvider) : Cour
 /** Everything the add-course sheet shows for one query against one semester. */
 data class AddCourseSearchState(
     val results: List<SearchResult> = emptyList(),
-    /** True when the semester's own catalog is missing and every loaded catalog was searched. */
+    /** The semester's own catalog is missing, so searches span local catalogs. */
     val isMerged: Boolean = false,
+    val listedByCode: Course? = null,
     val hasCatalogs: Boolean = false,
     /** The semester's index, or the newest index for merged searches. */
     val searchIndex: CatalogIndex? = null,

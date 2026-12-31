@@ -1862,7 +1862,7 @@ internal fun AddCourseContent(
 
     val state = response
     val byCode = if (state != null && state.results.isEmpty()) {
-        AddCourseSearch.codeKey(query)?.let(AddCourseSearch::unlisted)
+        state.listedByCode ?: AddCourseSearch.codeKey(query)?.let(AddCourseSearch::unlisted)
     } else null
 
     // Check the live field too, in case a click arrives before the next composition.
@@ -1939,6 +1939,9 @@ internal fun AddCourseContent(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = status,
                     )
+                    if (state.listedByCode != null) {
+                        Text(byCode.title, style = MaterialTheme.typography.bodyMedium)
+                    }
                     planNote(byCode, plan, term)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     Button(
                         onClick = { addResult(byCode) },

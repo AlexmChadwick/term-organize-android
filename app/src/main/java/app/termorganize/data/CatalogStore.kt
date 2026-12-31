@@ -34,10 +34,12 @@ class CatalogStore(
         file.writeText(AppJson.catalog.encodeToString(TermCatalog.serializer(), catalog.withInstitutionalInstructorEmails()))
     }
 
-    fun localCodes(): List<String> {
-        val downloaded = directory.listFiles().orEmpty().mapNotNull { termCode(it.name) }
-        return (downloaded + presentBundledCodes()).distinct().sortedDescending()
-    }
+    private fun downloadedCodes() = directory.listFiles().orEmpty().mapNotNull { termCode(it.name) }
+
+    fun localCodes(): List<String> = (downloadedCodes() + presentBundledCodes()).distinct().sortedDescending()
+
+    /** Search can defer checking that a bundle is readable until it needs that term. */
+    fun candidateCodes(): List<String> = downloadedCodes() + bundledTermCodes
 
     /**
      * Term a fresh install opens: the newest bundled snapshot [bundled] can read.

@@ -8,8 +8,7 @@ import app.termorganize.core.model.CourseKey
 import app.termorganize.logic.search.SearchResult
 
 /**
- * Pure helpers behind "Add course" in a degree plan. Ported from Swift's `AddCourseSearch`:
- * search the semester's own catalog, then every loaded catalog, then allow add by code.
+ * Code parsing and result merging for degree plans, ported from Swift's `AddCourseSearch`.
  */
 object AddCourseSearch {
     /**

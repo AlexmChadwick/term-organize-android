@@ -100,7 +100,7 @@ class AddCoursePlanTest {
         assertTrue(model.otherTerms.value.isEmpty())
         assertEquals(listOf("202730"), model.availableTerms.value.map { it.code })
         val snapshot = model.degreePlanSnapshot()
-        assertEquals(listOf("202730", "202710"), snapshot.indexes.map { it.term.code })
+        assertEquals(listOf("202730", "202710"), snapshot.terms.map { it.code })
         val fallIndex = snapshot.indexForSemester(fall)!!
         assertEquals("202710", fallIndex.term.code)
         val springOnly = model.index.value!!.courses.first {
@@ -204,7 +204,7 @@ class AddCoursePlanTest {
         awaitTag("add-course-result")
         rule.onNodeWithText("The Fall 2027 catalog is unavailable.", substring = true).assertExists()
 
-        // The fake Banner response has no courses. The same query should now allow a manual add.
+        // The fake term has no courses. Add by code should still use the other local listings.
         rule.runOnIdle { model.openTerm(Term("202810", "Fall 2027 Semester")) }
         awaitTag("add-by-code")
         assertEquals("202810", model.index.value?.term?.code)

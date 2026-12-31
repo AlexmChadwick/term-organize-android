@@ -81,7 +81,7 @@ class DegreePlanCatalogTests {
 
     @Test fun indexForSemesterNeedsTheCatalogOnTheDevice() {
         val terms = listOf(Term("202730", "Spring 2027 Semester"), Term("202810", "Fall 2027 Semester"))
-        val snapshot = DegreePlanCatalogSnapshot(indexes = listOf(spring), terms = terms)
+        val snapshot = DegreePlanCatalogSnapshot(terms, listOf(spring.term.code), loadIndex = { spring })
         assertEquals(spring, snapshot.indexForSemester(semester(PlanSeason.SPRING, 2027)))
         // Fall 2027 is posted on Banner but its catalog is not on the device.
         assertNull(snapshot.indexForSemester(semester(PlanSeason.FALL, 2027)))
@@ -89,18 +89,36 @@ class DegreePlanCatalogTests {
 
     @Test fun searchForAddingUsesTheSemestersOwnCatalogAlone() {
         val terms = listOf(Term("202730", "Spring 2027 Semester"), Term("202710", "Fall 2026 Semester"))
-        val snapshot = DegreePlanCatalogSnapshot(indexes = listOf(spring, fall), terms = terms)
+        val built = mutableListOf<String>()
+        val lookups = mutableListOf<String>()
+        val snapshot = DegreePlanCatalogSnapshot(
+            terms, terms.map { it.code },
+            loadIndex = { code ->
+                built.add(code)
+                spring
+            },
+            lookup = { code, key ->
+                lookups.add(code)
+                fall.course(key)
+            },
+        )
         val found = snapshot.searchForAdding(SearchQuery(text = "CS 3000"), semester(PlanSeason.SPRING, 2027))
         assertFalse(found.isMerged)
         assertEquals(listOf("Algorithms"), found.results.map { it.course.title })
-        // CS 3520 is only in the fall catalog, which is not searched for a spring semester.
+        assertEquals(listOf("202730"), built)
+        assertTrue(lookups.isEmpty())
+        // A missing code may use the fall listing without indexing fall or widening the results.
         val topics = snapshot.searchForAdding(SearchQuery(text = "CS 3520"), semester(PlanSeason.SPRING, 2027))
         assertTrue(topics.results.isEmpty())
+        assertEquals("Special Topics", topics.listedByCode?.title)
+        assertEquals(listOf("202730", "202730"), built)
+        assertEquals(listOf("202710"), lookups)
     }
 
     @Test fun searchForAddingMergesEveryCatalogWhenTheSemestersOwnIsMissing() {
         val terms = listOf(Term("202730", "Spring 2027 Semester"), Term("202710", "Fall 2026 Semester"))
-        val snapshot = DegreePlanCatalogSnapshot(indexes = listOf(spring, fall), terms = terms)
+        val indexes = listOf(spring, fall).associateBy { it.term.code }
+        val snapshot = DegreePlanCatalogSnapshot(terms, terms.map { it.code }, loadIndex = indexes::get)
         val found = snapshot.searchForAdding(SearchQuery(text = "CS 3000"), semester(PlanSeason.FALL, 2028))
         assertTrue(found.isMerged)
         // One copy per course, and it is the newest catalog's copy.
@@ -110,22 +128,28 @@ class DegreePlanCatalogTests {
         assertEquals(listOf("Special Topics"), topics.results.map { it.course.title })
     }
 
-    @Test fun searchForAddingWithoutAnyCatalogIsEmptyAndMerged() {
-        val snapshot = DegreePlanCatalogSnapshot()
-        assertFalse(snapshot.hasData)
-        val found = snapshot.searchForAdding(SearchQuery(text = "CS 3000"), semester(PlanSeason.SPRING, 2027))
+    @Test fun anEmptyQueryStopsAtTheFirstReadableCatalogForSuggestions() {
+        val loaded = mutableListOf<String>()
+        val snapshot = DegreePlanCatalogSnapshot(
+            localCodes = listOf("202810", "202730", "202710"),
+            loadIndex = { code ->
+                loaded.add(code)
+                if (code == "202730") spring else null
+            },
+        )
+        val found = snapshot.searchForAdding(SearchQuery(), semester(PlanSeason.FALL, 2028))
+        assertEquals(listOf("202810", "202730"), loaded)
+        assertEquals(spring, found.reference)
         assertTrue(found.isMerged)
         assertTrue(found.results.isEmpty())
     }
 
-    @Test fun indexContainingPrefersLoadedDetails() {
-        val synced = course("CS", "3000", "Algorithms").copy(detailsLoaded = false)
-        val alsoSynced = course("CS", "3520", "Special Topics").copy(detailsLoaded = false)
-        val sparse = index("202710", "Fall 2026 Semester", listOf(synced, alsoSynced))
-        val snapshot = DegreePlanCatalogSnapshot(indexes = listOf(sparse, spring))
-        assertEquals(spring, snapshot.indexContaining(CourseKey("CS", "3000")))
-        assertEquals(sparse, snapshot.indexContaining(CourseKey("CS", "3520")))
-        assertNull(snapshot.indexContaining(CourseKey("CS", "9999")))
+    @Test fun searchForAddingWithoutAnyCatalogIsEmptyAndMerged() {
+        val snapshot = DegreePlanCatalogSnapshot()
+        val found = snapshot.searchForAdding(SearchQuery(text = "CS 3000"), semester(PlanSeason.SPRING, 2027))
+        assertTrue(found.isMerged)
+        assertNull(found.reference)
+        assertTrue(found.results.isEmpty())
     }
 
     @Test fun missingPrerequisiteNamesWhatIsNotTakenBeforeTheSemester() {
