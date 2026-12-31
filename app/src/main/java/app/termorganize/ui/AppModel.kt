@@ -39,7 +39,6 @@ import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
 import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
-import app.termorganize.logic.degree.AddCourseSearch
 import app.termorganize.logic.degree.CatalogProgram
 import app.termorganize.logic.degree.CatalogYear
 import app.termorganize.logic.degree.CourseEquivalence
@@ -746,11 +745,6 @@ class AppModel internal constructor(
     fun addCourseToSemester(planId: String, termId: String, course: Course) {
         val credits = VariableCredits.defaultChosen(course.creditHours, course.minCredits, course.maxCredits)
         addPlanned(planId, termId, DegreePlanAnalysis.courseFromDraft(course.key.description, course.title, credits, course))
-    }
-
-    /** Adds a course by its code alone, when the current search has no matches. */
-    fun addCourseByCode(planId: String, termId: String, key: CourseKey) {
-        addPlanned(planId, termId, DegreePlanCourse.of(key, key.description, AddCourseSearch.BY_CODE_CREDITS))
     }
 
     fun addTerm(planId: String, season: PlanSeason, year: Int) {

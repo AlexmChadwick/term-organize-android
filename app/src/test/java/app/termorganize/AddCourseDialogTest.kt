@@ -42,7 +42,6 @@ class AddCourseDialogTest {
     private val term = DegreePlanTerm(season = PlanSeason.SPRING, year = 2027)
     private val plan = DegreePlan(name = "Plan", terms = listOf(term))
     private val added = mutableListOf<CourseKey>()
-    private val byCode = mutableListOf<CourseKey>()
     private val visible = mutableStateOf(true)
     private val field get() = rule.onNodeWithTag("add-course-field")
     private val row get() = rule.onNodeWithTag("add-course-result")
@@ -59,7 +58,6 @@ class AddCourseDialogTest {
                 AddCourseContent(
                     plan, term, CourseInfoSnapshot(), search,
                     onAddCourse = { added += it.key },
-                    onAddCode = { byCode += it },
                 )
             }
         }
@@ -122,19 +120,18 @@ class AddCourseDialogTest {
         advanceSearch()
         button.assertDoesNotExist()
         assertTrue(added.isEmpty())
-        assertTrue(byCode.isEmpty())
 
         lookup.complete(AddCourseSearchState(hasCatalogs = true))
         advanceSearch()
         rule.onNodeWithText("Add CS 3520 to Spring 2027 for 4 credits.").assertExists()
-        assertEquals(listOf(CourseKey("CS", "3520")), byCode)
+        assertEquals(listOf(CourseKey("CS", "3520")), added)
         field.performTextReplacement("CS 3000")
         field.performImeAction()
         advanceSearch()
         button.assertDoesNotExist()
-        assertEquals(1, byCode.size)
+        assertEquals(1, added.size)
         row.performClick()
-        assertEquals(listOf(CourseKey("CS", "3000")), added)
+        assertEquals(listOf(CourseKey("CS", "3520"), CourseKey("CS", "3000")), added)
     }
 
     @Test fun editsAndDismissalCancelPendingDone() {
@@ -149,7 +146,7 @@ class AddCourseDialogTest {
         field.performTextReplacement("CS 4999")
         advanceSearch()
         button.assertExists()
-        assertTrue(byCode.isEmpty())
+        assertTrue(added.isEmpty())
 
         field.performTextReplacement("CS 3520")
         field.performImeAction()
@@ -158,7 +155,7 @@ class AddCourseDialogTest {
         gate.complete(Unit)
         advanceSearch()
         field.assertDoesNotExist()
-        assertTrue(byCode.isEmpty())
+        assertTrue(added.isEmpty())
     }
 
     @Test fun emptyCatalogAllowsTheSameCodesByButtonAndKeyboard() {
@@ -172,11 +169,11 @@ class AddCourseDialogTest {
         field.performClick()
         field.performImeAction()
         advanceSearch()
-        assertEquals(List(2) { CourseKey("CS", "3520") }, byCode)
+        assertEquals(List(2) { CourseKey("CS", "3520") }, added)
         field.performTextReplacement("Algorithms")
         field.performImeAction()
         advanceSearch()
         button.assertDoesNotExist()
-        assertEquals(2, byCode.size)
+        assertEquals(2, added.size)
     }
 }

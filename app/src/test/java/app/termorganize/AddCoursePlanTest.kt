@@ -259,6 +259,7 @@ class AddCoursePlanTest {
         duplicate.assertExists()
         rule.onNodeWithTag("add-by-code").performClick()
         duplicate.assertExists()
+        rule.onNodeWithText("Added ZZZZ 9999 to Fall 2026 (2 copies)").assertExists()
         assertEquals(2, model.user.value.degreePlans.last().terms.first().courses.count { it.key == CourseKey("ZZZZ", "9999") })
 
         rule.runOnIdle { model.updateDegree(copy.id) { it.copy(terms = it.terms.drop(1)) } }

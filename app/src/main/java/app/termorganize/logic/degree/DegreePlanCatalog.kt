@@ -108,11 +108,17 @@ fun planNote(course: Course, plan: DegreePlan, term: DegreePlanTerm): String? {
     if (term.courses.any { it.key == key }) {
         return "Already in ${term.name}. Adding it again keeps both copies."
     }
-    fun repeatNote(rows: List<DegreePlanCourse>): String =
-        if (course.minCredits <= 0 || rows.any { it.key == key && it.credits <= 0 }) {
-            "Adding it again keeps both copies."
-        } else "Each copy still counts."
-    if (key in plan.completedKeys) return "Already in your completed courses. ${repeatNote(plan.completed)}"
-    val other = plan.terms.firstOrNull { it.id != term.id && it.courses.any { row -> row.key == key } }
-    return if (other != null) "Already planned in ${other.name}. ${repeatNote(other.courses)}" else null
+    val location = if (plan.completed.any { it.key == key }) {
+        "Already in your completed courses."
+    } else {
+        val other = plan.terms.firstOrNull { it.id != term.id && it.courses.any { row -> row.key == key } }
+            ?: return null
+        "Already planned in ${other.name}."
+    }
+    val otherRows = plan.terms.asSequence().filter { it.id != term.id }.flatMap { it.courses }
+    val copies = (plan.completed.asSequence() + otherRows).filter { it.key == key }
+    val repeatNote = if (course.minCredits <= 0 || copies.any { it.credits <= 0 }) {
+        "Adding it again keeps both copies."
+    } else "Each copy still counts."
+    return "$location $repeatNote"
 }

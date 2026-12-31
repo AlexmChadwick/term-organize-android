@@ -3,6 +3,7 @@
 
 package app.termorganize.logic.degree
 
+import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
 import app.termorganize.logic.search.SearchResult
 
@@ -38,6 +39,6 @@ object AddCourseSearch {
         return if (key.number.all { it.isDigit() }) key else null
     }
 
-    /** Credits for a course added by code, when the current search has no matches. */
-    const val BY_CODE_CREDITS: Double = 4.0
+    /** A code with no catalog entry defaults to four credits. */
+    fun unlisted(key: CourseKey) = Course(key.subject, key.number, key.description, minCredits = 4.0, maxCredits = 4.0)
 }
