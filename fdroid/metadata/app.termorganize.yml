@@ -19,7 +19,7 @@ Builds:
   - versionName: 1.1.0
     versionCode: 3
     disable: Awaiting review of redistribution rights for the bundled catalog data
-    commit: 8aff60b9fb72f7c654d92291f2137c4d1f5a9173
+    commit: faf29742e22e69afe034a3946d34034c1f72b546
     subdir: app
     gradle:
       - yes
