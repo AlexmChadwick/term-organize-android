@@ -1474,8 +1474,20 @@ class ScheduleBlockerTests {
         assertEquals(3, analysis.requiredCount)
         assertEquals(setOf(listOf("A 1"), listOf("B 1")), analysis.options.map { it.courses.map { course -> course.description } }.toSet())
         assertEquals(setOf("A 1", "B 1"), analysis.allBlockingCourses.map { it.description }.toSet())
+        assertEquals(analysis.options.first().courses, analysis.reorderCandidates)
         assertEquals(listOf(CourseKey("B", "1")), analysis.clashes(CourseKey("A", "1")))
         assertTrue(analysis.options.all { it.scheduleCount == 1 })
+    }
+
+    @Test fun aMissingPinOnTheOnlyCourseCanStillBeSwapped() {
+        val pinned = course("A", "1", emptyList()).copy(locked = true, unavailableCRN = "12345")
+        val courses = listOf(pinned)
+        val result = generate(courses)
+        val analysis = ScheduleGenerator.analyzeBlockers(courses, ScheduleFilters(), diagnostics = result.diagnostics)
+
+        assertEquals(0, result.totalFound)
+        assertTrue(analysis.options.isEmpty())
+        assertEquals(listOf(pinned.key), analysis.reorderCandidates)
     }
 
     @Test fun aCourseWithNoSectionsAlwaysHasToGo() {
@@ -1527,6 +1539,7 @@ class ScheduleBlockerTests {
         val result = ScheduleGenerator.generate(courses, filters)
         val analysis = ScheduleGenerator.analyzeBlockers(courses, filters, diagnostics = result.diagnostics)
         assertTrue(analysis.options.isEmpty())
+        assertTrue(analysis.reorderCandidates.isEmpty())
     }
 
     @Test fun makingTheBlockersOptionalProducesSchedules() {

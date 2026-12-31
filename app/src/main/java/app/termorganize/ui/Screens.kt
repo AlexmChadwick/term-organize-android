@@ -1302,7 +1302,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 analysis?.blockers?.options?.forEach { option ->
                     Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
                 }
-                val blocking = analysis?.blockers?.blockingCourses.orEmpty()
+                val blocking = analysis?.blockers?.reorderCandidates.orEmpty()
                 val primary = user.degreePlans.firstOrNull { it.isPrimary }
                 if (primary?.hasScheduleBlocker(index?.term, blocking) == true) {
                     key(primary, index, blocking) {

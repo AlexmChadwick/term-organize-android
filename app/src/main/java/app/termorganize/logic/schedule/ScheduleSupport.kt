@@ -566,6 +566,10 @@ data class ScheduleBlockerAnalysis(
 
     val unschedulable: List<CourseKey> get() = notOffered + filteredOut
     val blockingCourses: List<CourseKey> get() = options.firstOrNull()?.courses.orEmpty()
+
+    // Removing the only course leaves no schedule to count, but a swap can bring another course in.
+    val reorderCandidates: List<CourseKey> get() = blockingCourses.ifEmpty { unschedulable }
+
     val allBlockingCourses: List<CourseKey>
         get() {
             val seen = LinkedHashSet<CourseKey>()
