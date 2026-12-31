@@ -1806,103 +1806,130 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
  */
 @Composable
 private fun AddCourseDialog(model: AppModel, plan: DegreePlan, term: DegreePlanTerm, onDismiss: () -> Unit) {
-    var query by remember { mutableStateOf("") }
-    var state by remember { mutableStateOf(AddCourseSearchState(hasCatalogs = true)) }
-    var searching by remember { mutableStateOf(true) }
     val courseInfo by model.courseInfo.collectAsState()
-
     val index by model.index.collectAsState()
     val availableTerms by model.availableTerms.collectAsState()
     val otherTerms by model.otherTerms.collectAsState()
-    LaunchedEffect(query, term.season, term.year, index, availableTerms, otherTerms) {
-        searching = true
+    // Changing the catalog or term list invalidates results without clearing the field.
+    val search =
+        remember<suspend (String) -> AddCourseSearchState>(index, availableTerms, otherTerms, term.season, term.year) {
+            { text -> withContext(Dispatchers.IO) { model.addCourseSearchState(text, term) } }
+        }
+    AddCourseDialog(
+        plan, term, courseInfo, search,
+        onAddCourse = { model.addCourseToSemester(plan.id, term.id, it) },
+        onAddCode = { model.addCourseByCode(plan.id, term.id, it) },
+        onDismiss = onDismiss,
+    )
+}
+
+@Composable
+internal fun AddCourseDialog(
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    courseInfo: CourseInfoSnapshot,
+    search: suspend (String) -> AddCourseSearchState,
+    onAddCourse: (Course) -> Unit,
+    onAddCode: (CourseKey) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember { mutableStateOf("") }
+    var pendingDone by remember { mutableStateOf(false) }
+    val query = input
+    var response by remember(query, search) { mutableStateOf<AddCourseSearchState?>(null) }
+    LaunchedEffect(query, search) {
         delay(180)
-        val next = withContext(Dispatchers.IO) { model.addCourseSearchState(query, term) }
-        state = next
-        searching = false
+        response = search(query)
     }
 
+    val state = response
+    val code = if (state != null && state.results.isEmpty()) AddCourseSearch.codeKey(query) else null
+    LaunchedEffect(pendingDone, state) {
+        if (pendingDone && state != null && input == query) {
+            pendingDone = false
+            code?.let(onAddCode)
+        }
+    }
+    fun dismiss() {
+        pendingDone = false
+        onDismiss()
+    }
+    // Check the live field too, in case a click arrives before the next composition.
+    val addResult: (Course) -> Unit = { course -> if (input == query) onAddCourse(course) }
+
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::dismiss,
         title = { Text("Add course to ${term.name}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = {
+                        if (it != input) {
+                            pendingDone = false
+                            input = it
+                        }
+                    },
                     label = { Text("Course code or title") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("add-course-field"),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = {
-                        val key = AddCourseSearch.codeKey(query)
-                        if (!searching && state.results.isEmpty() && key != null) {
-                            model.addCourseByCode(plan.id, term.id, key)
-                        }
-                    }),
+                    keyboardActions = KeyboardActions(onDone = { pendingDone = true }),
                 )
+                if (state == null) {
+                    Text("Searching…", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
+                    return@Column
+                }
                 if (!state.hasCatalogs) {
                     Text(
-                        "No course data on this device. Open a term's catalog on the home screen, then add courses here.",
+                        "No course catalogs on this device. Enter a course code to add it manually.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
                     )
-                } else {
-                    if (state.isMerged) {
-                        Text(
-                            "${term.name} is not on this device, so this searches every catalog on this device. Its courses may differ once it is.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                    val text = query.trim()
-                    when {
-                        text.isEmpty() -> AddCourseSuggestions(model, plan, term, state, courseInfo)
-                        state.results.isNotEmpty() -> {
-                            state.results.take(100).forEach { result ->
-                                AddCourseResultRow(model, plan, term, result.course, courseInfo)
-                            }
-                            if (state.results.size > 100) {
-                                Text(
-                                    "Showing the first 100 of ${state.results.size} results. Keep typing to narrow them down.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                } else if (state.isMerged) {
+                    Text(
+                        "The ${term.name} catalog is unavailable. Searching all Northeastern catalogs on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                when {
+                    query.isBlank() -> AddCourseSuggestions(plan, term, state, courseInfo, addResult)
+                    state.results.isNotEmpty() -> {
+                        state.results.take(100).forEach { result ->
+                            AddCourseResultRow(plan, term, result.course, courseInfo, addResult)
                         }
-                        searching -> Text(
-                            "Searching…",
+                        if (state.results.size > 100) {
+                            Text(
+                                "Showing the first 100 of ${state.results.size} results. Keep typing to narrow them down.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    code != null -> {
+                        Text(
+                            "Add ${code.description} to ${term.name} for 4 credits.",
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(top = 8.dp),
                         )
-                        else -> {
-                            val key = AddCourseSearch.codeKey(text)
-                            if (key != null) {
-                                Text(
-                                    "${key.description} is not in the catalogs on this device. You can still add it to ${term.name} by its code.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 8.dp),
-                                )
-                                Button(
-                                    onClick = { model.addCourseByCode(plan.id, term.id, key) },
-                                    modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("add-by-code"),
-                                ) { Text("Add ${key.description}") }
-                            } else {
-                                Text(
-                                    "No courses match \"$text\".",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.padding(top = 8.dp),
-                                )
-                            }
-                        }
+                        Button(
+                            onClick = { if (input == query) onAddCode(code) },
+                            modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("add-by-code"),
+                        ) { Text("Add ${code.description}") }
                     }
+                    state.hasCatalogs -> Text(
+                        "No courses match \"${query.trim()}\".",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+            TextButton(onClick = ::dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
         },
     )
 }
@@ -1910,15 +1937,15 @@ private fun AddCourseDialog(model: AppModel, plan: DegreePlan, term: DegreePlanT
 /** Saved and recently viewed courses while the search field is empty. */
 @Composable
 private fun AddCourseSuggestions(
-    model: AppModel,
     plan: DegreePlan,
     term: DegreePlanTerm,
     state: AddCourseSearchState,
     courseInfo: CourseInfoSnapshot,
+    onAdd: (Course) -> Unit,
 ) {
     if (state.saved.isEmpty() && state.recent.isEmpty()) {
         Text(
-            "Find a course. Search by code, like CS 3000, or by title. Saved and recently viewed courses show up here.",
+            "Try a code like CS 3000 or a title like Algorithms.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 8.dp),
@@ -1927,23 +1954,29 @@ private fun AddCourseSuggestions(
     }
     if (state.saved.isNotEmpty()) {
         Text("Saved", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-        state.saved.forEach { course -> AddCourseResultRow(model, plan, term, course, courseInfo) }
+        state.saved.forEach { course -> AddCourseResultRow(plan, term, course, courseInfo, onAdd) }
     }
     if (state.recent.isNotEmpty()) {
         Text("Recently viewed", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
-        state.recent.forEach { course -> AddCourseResultRow(model, plan, term, course, courseInfo) }
+        state.recent.forEach { course -> AddCourseResultRow(plan, term, course, courseInfo, onAdd) }
     }
 }
 
 /** One tappable search result. Adding keeps the dialog open, so a second copy can be added. */
 @Composable
-private fun AddCourseResultRow(model: AppModel, plan: DegreePlan, term: DegreePlanTerm, course: Course, courseInfo: CourseInfoSnapshot) {
+private fun AddCourseResultRow(
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    course: Course,
+    courseInfo: CourseInfoSnapshot,
+    onAdd: (Course) -> Unit,
+) {
     val missing = missingPrerequisite(course, plan, term, courseInfo.equivalences)
     val note = planNote(course, plan, term)
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable { model.addCourseToSemester(plan.id, term.id, course) }
+            .clickable { onAdd(course) }
             .padding(vertical = 8.dp)
             .testTag("add-course-result"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
