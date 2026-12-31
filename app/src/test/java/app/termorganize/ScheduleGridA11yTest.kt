@@ -20,12 +20,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -40,6 +42,14 @@ import app.termorganize.core.model.TermCatalog
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.schedule.ResolvedPlan
+import app.termorganize.logic.schedule.BreakPreference
+import app.termorganize.logic.schedule.PreferenceStrength
+import app.termorganize.logic.schedule.ScheduleCourseInput
+import app.termorganize.logic.schedule.ScheduleGenerator
+import app.termorganize.logic.schedule.SchedulePreferences
+import app.termorganize.logic.schedule.analyzeEmptyResult
+import app.termorganize.logic.schedule.inputs
+import app.termorganize.ui.ScheduleRemedies
 import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.ui.Dark
 import app.termorganize.ui.Light
@@ -80,6 +90,58 @@ class ScheduleGridA11yTest {
         crn, subject, number, title = "$subject $number", sectionNumber = "01", seatCapacity = 40, seatsRemaining = 10,
         enrollment = 30, campus = "Boston", meetings = meetings,
     )
+
+    private fun showRemedies(sections: List<CourseSection>, preferences: SchedulePreferences, changed: (SchedulePlan) -> Unit) {
+        val catalog = CatalogIndex.build(TermCatalog(term = Term("202710", "Fall 2026 Semester"), sections = sections))
+        val plan = SchedulePlan(
+            name = "Plan", termCode = "202710", preferences = preferences,
+            courses = sections.map { PlanCourse(it.courseKey) },
+        )
+        val inputs = ScheduleCourseInput.inputs(plan, catalog)
+        val result = ScheduleGenerator.generate(inputs, plan.filters, preferences)
+        val analysis = ScheduleGenerator.analyzeEmptyResult(inputs, plan.filters, preferences, result.diagnostics)
+        rule.setContent {
+            TermOrganizeTheme(dynamic = false, dark = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) { ScheduleRemedies(plan, analysis, "Fall", changed) }
+            }
+        }
+    }
+
+    @Test fun dailyLimitAlternativesNameEachCourseAndApplyTheSelectedChange() {
+        val monday = DaySet(listOf(1))
+        val first = section("A1", "CS", "3000", listOf(meeting(monday, 540, 600)))
+        val second = section("B1", "MATH", "2331", listOf(meeting(monday, 660, 720)))
+        var changed: SchedulePlan? = null
+        showRemedies(listOf(first, second), SchedulePreferences(maxClassesPerDay = 1)) { changed = it }
+        val heading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        for (name in listOf("CS 3000", "MATH 2331")) {
+            rule.onNode(heading and hasText("1 schedule without $name")).assertExists()
+            rule.onNode(hasText("Make $name optional") and hasClickAction()).assertExists()
+        }
+        rule.onNodeWithText("Make MATH 2331 optional").performScrollTo().performClick()
+        assertEquals(listOf(true, false), changed?.courses?.map { it.isRequired })
+        rule.onNodeWithText("Remove the classes-a-day limit · 1 schedule").performScrollTo().performClick()
+        assertTrue(changed!!.courses.all { it.isRequired })
+        assertNull(changed!!.preferences)
+    }
+
+    @Test fun simultaneousOverlapAndWalkingConflictsHaveSeparateAccessibleReasons() {
+        val monday = DaySet(listOf(1))
+        val tuesday = DaySet(listOf(2))
+        val sections = listOf(
+            section("A1", "CS", "3000", listOf(meeting(monday, 540, 600))),
+            section("B1", "MATH", "2331", listOf(meeting(monday, 570, 630))),
+            section("C1", "ENGW", "1111", listOf(meeting(tuesday, 540, 600))),
+            section("D1", "PHYS", "1151", listOf(meeting(tuesday, 600, 660).copy(buildingCode = "SL", building = "Snell"))),
+        )
+        val prefs = SchedulePreferences(
+            breaks = BreakPreference.AT_LEAST, minimumBreakMinutes = 15, minimumBreakStrength = PreferenceStrength.REQUIRED,
+        )
+        showRemedies(sections, prefs) {}
+        rule.onNodeWithText("CS 3000 and MATH 2331 always overlap").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Not enough walking time between ENGW 1111 and PHYS 1151").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Make CS 3000 and ENGW 1111 optional").assertExists()
+    }
 
     @Test fun gridAndUntimedListSurviveNarrowWidthAndLargeFont() {
         val a = section("A1", "CS", "3000", listOf(meeting(DaySet(listOf(1)), 600, 660)))

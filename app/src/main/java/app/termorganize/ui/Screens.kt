@@ -164,7 +164,9 @@ import app.termorganize.logic.schedule.selectedSections
 import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleGenerationResult
 import app.termorganize.logic.schedule.ScheduleNotice
+import app.termorganize.logic.schedule.ScheduleNoResults
 import app.termorganize.logic.schedule.ScheduleNoResultsText
+import app.termorganize.logic.schedule.PlanEditing
 import app.termorganize.logic.schedule.ScheduleReorderResult
 import app.termorganize.logic.schedule.ScheduleReorderUndo
 import app.termorganize.logic.schedule.ScheduleNotices
@@ -1147,6 +1149,29 @@ internal data class ScheduleStamp(
     }
 }
 
+@Composable
+internal fun ScheduleRemedies(plan: SchedulePlan, analysis: ScheduleNoResults, termName: String, onChange: (SchedulePlan) -> Unit) {
+    analysis.blockers.options.forEach { option ->
+        Text(
+            ScheduleNoResultsText.summary(option),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.semantics { heading() },
+        )
+        TextButton(onClick = { onChange(option.makeOptional(plan)) }) {
+            Text(ScheduleNoResultsText.optionalAction(option, plan))
+        }
+    }
+    analysis.suggestions.forEach { suggestion ->
+        TextButton(onClick = { onChange(PlanEditing.apply(suggestion.relaxation, plan)) }) {
+            Text(ScheduleNoResultsText.summary(suggestion))
+        }
+    }
+    ScheduleNoResultsText.reasons(analysis.diagnostics, termName).forEach { reason ->
+        Text(reason.title, style = MaterialTheme.typography.titleSmall)
+        reason.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) -> Unit) {
@@ -1292,15 +1317,10 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     !result.isExhaustive -> "The search stopped before it could check every combination."
                     else -> ScheduleNoResultsText.headline(result.diagnostics, analysis.blockers)
                 })
-                analysis?.blockers?.options?.forEach { option ->
-                    Text(ScheduleNoResultsText.summary(option))
-                }
-                analysis?.suggestions?.forEach { suggestion ->
-                    Text(ScheduleNoResultsText.summary(suggestion))
-                }
-                ScheduleNoResultsText.reasons(result.diagnostics, termName).forEach { reason ->
-                    Text(reason.title, style = MaterialTheme.typography.titleSmall)
-                    reason.detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                if (analysis != null) {
+                    ScheduleRemedies(plan, analysis, termName) { changed ->
+                        model.updatePlan(plan.id) { if (it == plan) changed else it }
+                    }
                 }
                 val blocking = analysis?.blockers?.allBlockingCourses.orEmpty()
                 val catalog = index

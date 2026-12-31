@@ -536,8 +536,19 @@ fun GeneratedSchedule.Companion.favorites(plan: SchedulePlan, index: CatalogInde
     }
 }
 
-data class ScheduleBlockerOption(val courses: List<CourseKey>, val scheduleCount: Int, val isLowerBound: Boolean) {
-    val id: String get() = courses.joinToString("+") { it.description }
+data class ScheduleBlockerOption(
+    val courses: List<CourseKey>,
+    val scheduleCount: Int,
+    val isLowerBound: Boolean,
+    val rows: List<Int>,
+) {
+    /** Use the exact rows the generator relaxed, even for two topics with the same course number. */
+    fun makeOptional(plan: SchedulePlan): SchedulePlan {
+        if (rows.map { plan.courses.getOrNull(it)?.key } != courses) return plan
+        return plan.copy(courses = plan.courses.mapIndexed { i, row ->
+            if (i in rows) row.copy(isRequired = false) else row
+        })
+    }
 }
 
 data class ScheduleBlockerAnalysis(
@@ -624,7 +635,8 @@ fun ScheduleGenerator.analyzeBlockers(
         val relaxed = courses.mapIndexed { index, course -> if (index in drop) course.copy(isRequired = false) else course }
         val result = generate(relaxed, filters, preferences, limits = ScheduleGenerator.Limits.blockerProbe)
         if (result.totalFound <= 0) return null
-        return ScheduleBlockerOption(drop.sorted().map { courses[it].key }, result.totalFound, !result.isExhaustive)
+        val rows = drop.sorted()
+        return ScheduleBlockerOption(rows.map { courses[it].key }, result.totalFound, !result.isExhaustive, rows)
     }
     var found = emptyList<ScheduleBlockerOption>()
     if (dead.isNotEmpty()) probe(dead)?.let { found = listOf(it) }
@@ -681,8 +693,9 @@ object ScheduleNoResultsText {
         else -> "These courses can’t all be taken together with the current rules."
     }
 
-    fun list(keys: List<CourseKey>): String {
-        val names = keys.map { it.description }
+    fun list(keys: List<CourseKey>): String = listNames(keys.map { it.description })
+
+    private fun listNames(names: List<String>): String {
         return when (names.size) {
             0 -> ""
             1 -> names[0]
@@ -698,6 +711,19 @@ object ScheduleNoResultsText {
 
     fun summary(option: ScheduleBlockerOption): String =
         "${count(option.scheduleCount, option.isLowerBound)} without ${list(option.courses)}"
+
+    fun optionalAction(option: ScheduleBlockerOption, plan: SchedulePlan): String {
+        val names = option.rows.map { i ->
+            val row = plan.courses[i]
+            val pin = row.manualCRN
+            when {
+                pin != null -> "${row.key.description} (CRN $pin)"
+                plan.courses.count { it.key == row.key } > 1 -> "${row.key.description} (row ${i + 1})"
+                else -> row.key.description
+            }
+        }
+        return "Make ${listNames(names)} optional"
+    }
 
     fun summary(suggestion: ScheduleSuggestion): String =
         "${suggestion.relaxation.title} · ${count(suggestion.scheduleCount, suggestion.isLowerBound)}"

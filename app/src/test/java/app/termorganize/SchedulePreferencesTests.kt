@@ -1746,7 +1746,7 @@ class ScheduleReorderBridgeTests {
 
     private fun moves(plan: DegreePlan, vararg keys: String): List<ScheduleReorderOption> {
         val blockers = ScheduleBlockerAnalysis(options = keys.map {
-            ScheduleBlockerOption(listOf(CourseKey.parse(it)!!), 1, false)
+            ScheduleBlockerOption(listOf(CourseKey.parse(it)!!), 1, false, listOf(0))
         })
         return runBlocking {
             ScheduleReorderSuggestions.load(
