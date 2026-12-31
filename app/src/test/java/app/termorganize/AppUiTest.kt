@@ -56,7 +56,7 @@ class AppUiTest {
         val uri = Uri.parse("content://test.documents/document/volumeA%3Aprivate%2Farchive%2Fsource.pdf")
         assertEquals("volumeA:private/archive/source.pdf", uri.lastPathSegment)
         val resolver = shadowOf(rule.activity.contentResolver)
-        val bytes = DegreePlanPdf.render(DegreePlan(name = "Sample plan"), includeStudent = false)
+        val bytes = DegreePlanPdf.render(DegreePlan(name = "Sample plan"))
         resolver.registerInputStream(uri, bytes.inputStream())
         rule.runOnIdle { model.importUri(uri) }
         rule.waitUntil(timeoutMillis = 15_000) {

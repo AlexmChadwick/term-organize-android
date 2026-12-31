@@ -43,16 +43,11 @@ object DegreePlanFormat {
                 plan = plan.copy(printedAt = parsePrintedDate(printed))
                 continue
             }
-            val studentId = headerValue(line, "StudentID:") ?: headerValue(line, "Student ID:")
-            if (studentId != null) {
-                plan = plan.copy(studentID = studentId.ifBlank { null })
-                continue
-            }
-            val student = headerValue(line, "Student:")
-            if (student != null) {
-                plan = plan.copy(studentName = student.ifBlank { null })
-                continue
-            }
+            // Skip identity headers entirely, including in diagnostics for unrecognized lines.
+            if (line.startsWith("Student:", ignoreCase = true) ||
+                line.startsWith("StudentID:", ignoreCase = true) ||
+                line.startsWith("Student ID:", ignoreCase = true)
+            ) continue
             val planName = headerValue(line, "Degree Audit Plan Name:") ?: headerValue(line, "Plan Name:")
             if (planName != null) {
                 plan = plan.copy(name = planName)
@@ -198,12 +193,8 @@ object DegreePlanFormat {
         return "Printed:  ${formatter.format(Instant.ofEpochMilli(epochMillis))}"
     }
 
-    fun headerLines(plan: DegreePlan, printedAt: Long, includeStudent: Boolean): List<String> {
+    fun headerLines(plan: DegreePlan, printedAt: Long): List<String> {
         val lines = mutableListOf(printedLine(printedAt))
-        if (includeStudent) {
-            lines += "Student:  ${plan.studentName ?: ""}"
-            lines += "StudentID:  ${plan.studentID ?: ""}"
-        }
         lines += "Degree Audit Plan Name:\t${plan.name}"
         lines += "Program:\t\t${plan.program ?: ""}"
         return lines
@@ -220,8 +211,8 @@ object DegreePlanFormat {
         return lines
     }
 
-    fun text(plan: DegreePlan, printedAt: Long = System.currentTimeMillis(), includeStudent: Boolean): String {
-        val header = headerLines(plan, printedAt, includeStudent)
+    fun text(plan: DegreePlan, printedAt: Long = System.currentTimeMillis()): String {
+        val header = headerLines(plan, printedAt)
         val body = bodyLines(plan).map { "  ".repeat(it.first) + it.second }
         return (header + body).joinToString("\n")
     }
@@ -778,8 +769,6 @@ object DegreePlanAutofill {
             val copied = DegreePlanEditing.withFreshIds(source)
             draft = draft.copy(
                 program = source.program,
-                studentName = source.studentName,
-                studentID = source.studentID,
                 catalogYear = source.catalogYear,
                 catalogProgramPath = source.catalogProgramPath,
                 catalogProgramTitle = source.catalogProgramTitle,

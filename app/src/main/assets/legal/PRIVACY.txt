@@ -5,7 +5,7 @@ Term Organize is unofficial and is not affiliated with Northeastern University o
 
 What stays on your device
 
-The app stores schedules, preferences, recent searches, degree plans and watched sections in app storage. It indexes public course data in Android AppSearch. It reads PDF and JSON files you choose to open. A plan can retain a name and student ID from an imported file. Search text and descriptions of your preferred week are processed locally.
+The app stores schedules, preferences, recent searches, degree plans and watched sections in app storage. It indexes public course data in Android AppSearch. It reads PDF and JSON files you choose to open. It skips the student name and ID headers in View Plan files and ignores those fields and the original file path in older JSON backups. Search text and descriptions of your preferred week are processed locally.
 
 What goes online
 
@@ -15,13 +15,13 @@ Background seat checks are on by default for watched courses. You can switch the
 
 What you choose to share
 
-JSON backups and exported degree PDFs can include names and student IDs. Review files before sending them. Sharing a file gives the receiving app access. Exports can remain in this app's cache. For direct calendar export, the app shows available writable calendars by name and account. It writes events only after you choose a calendar and confirm. Class times, locations, CRNs and instructor names can sync to that account and be visible to others who share the calendar. Copying registration numbers puts them on the clipboard. Widgets and notifications can show class details to people who can see your screen.
+JSON and PDF exports omit the student name, student ID and source file path fields. Review plan names, notes and courses before sharing. Avoid entering personal details in free text. Sharing a file gives the receiving app access. Exports can remain in this app's cache. For direct calendar export, the app shows available writable calendars by name and account. It writes events only after you choose a calendar and confirm. Class times, locations, CRNs and instructor names can sync to that account and be visible to others who share the calendar. Copying registration numbers puts them on the clipboard. Widgets and notifications can show class details to people who can see your screen.
 
 Opening a professor search sends the instructor's name to Rate My Professors through your browser. Source and license links open external sites. Those services have their own privacy policies.
 
 Retention and deletion
 
-Local records can remain until you delete them or clear app storage in Android Settings. Clearing storage removes the app's local database, files and cache. Android backup or device transfer can copy and restore app data, including imported details. Manage backups separately in your device or account settings. Delete exported files, calendar entries and copies held by other apps separately.
+Local records can remain until you delete them or clear app storage in Android Settings. Clearing storage removes the app's local database, files and cache. Android backup or device transfer can copy and restore app data. Older files and backups may still contain student details. Manage backups separately in your device or account settings. Delete exported files, calendar entries and copies held by other apps separately.
 
 Questions
 

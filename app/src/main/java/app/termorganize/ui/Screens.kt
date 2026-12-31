@@ -1313,7 +1313,9 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         Text("Export", style = MaterialTheme.typography.titleMedium)
         ChipFlow {
             OutlinedButton(onClick = { share(context, model.exportIcs(plan), "text/calendar") }) { Text(".ics") }
-            CalendarExportButton(onReport = model::report) { destination -> model.insertCalendar(plan, destination) }
+            CalendarExportButton(hasSelections = plan.selectedCRNs.isNotEmpty(), onReport = model::report) { destination ->
+                model.insertCalendar(plan, destination)
+            }
             OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
         }

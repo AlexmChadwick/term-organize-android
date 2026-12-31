@@ -339,8 +339,6 @@ data class DegreePlan(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val program: String? = null,
-    val studentName: String? = null,
-    val studentID: String? = null,
     val completed: List<DegreePlanCourse> = emptyList(),
     val terms: List<DegreePlanTerm> = emptyList(),
     val isPrimary: Boolean = false,

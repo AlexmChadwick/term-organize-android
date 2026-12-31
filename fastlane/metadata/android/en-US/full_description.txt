@@ -8,6 +8,6 @@ PDF import reads only uncompressed text PDFs in View Plan format. Edit a semeste
 
 The app includes Fall 2026 and Spring 2027 course snapshots. You can search those offline. It uses Northeastern's public Banner and academic catalog sites for updates, course details and program requirements. A watchlist can check for openings in the background. Seat counts can change between checks.
 
-No account is needed. Review exported backups and PDFs before sharing them. They can include personal details from an imported plan.
+No account is needed. Review plan names, notes and courses before sharing backups or PDFs.
 
 Term Organize cannot register you for classes or provide an official degree audit. Confirm your choices with the university.

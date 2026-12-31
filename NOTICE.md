@@ -90,8 +90,8 @@ use for its class search and catalog data.
 ### Degree audit plans
 
 The degree plan importer reads, and the exporter reproduces, the text layout of the PDF that
-Northeastern's degree audit planner creates with *View Plan* (header fields, “Completed
-Courses”, semester headings and course lines, on A4 pages in Helvetica). The layout was
+Northeastern's degree audit planner creates with *View Plan* (plan and program fields, “Completed
+Courses”, semester headings and course lines, on A4 pages in Helvetica). Student name and ID headers are omitted. The layout was
 reimplemented from a sample export; no code, templates or other material from the degree
 audit system are included, and the PDF library that system uses is not used here (exports
 are drawn by this project's own PDF writer). See the [README](README.md#instructor-emails-and-your-data)

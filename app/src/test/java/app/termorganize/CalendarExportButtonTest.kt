@@ -56,7 +56,7 @@ class CalendarExportButtonTest {
         val context = rule.activity.application
         val reports = mutableListOf<String>()
         rule.setContent {
-            CalendarExportButton(onReport = { reports += it }) { destination ->
+            CalendarExportButton(hasSelections = true, onReport = { reports += it }) { destination ->
                 ScheduleExporter.insertAll(context, listOf(event), destination).toString()
             }
         }

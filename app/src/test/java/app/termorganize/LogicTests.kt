@@ -433,7 +433,6 @@ class LogicTests {
         val plan = parsed.plan
         assertEquals("New Plan", plan.name)
         assertEquals("CS-B-CSCI-BSCS", plan.program)
-        assertEquals("SAMPLE STUDENT", plan.studentName)
         assertEquals(6, plan.completed.size)
         assertEquals(1.0, plan.completed[1].credits, 0.001)
         assertNull(plan.completed[2].key)
@@ -448,13 +447,17 @@ class LogicTests {
         assertEquals("CS  1802 (1.0 Hour) Seminar for CS 1800", DegreePlanFormat.courseLine(plan.completed[1]))
         assertEquals("Spring  2027 (9.0 Hours) ", DegreePlanFormat.termHeader(plan.terms[0]))
         assertEquals("Summer Session A 2027 (4.0 Hours) ", DegreePlanFormat.termHeader(plan.terms[1]))
-        val exported = DegreePlanFormat.text(plan, includeStudent = false)
+        val exported = DegreePlanFormat.text(plan)
         assertFalse(exported.contains("StudentID"))
         assertTrue(exported.contains("Degree Audit Plan Name:\tNew Plan"))
-        val round = DegreePlanFormat.parse(DegreePlanPdf.textFrom(DegreePlanPdf.render(plan, includeStudent = true))!!).plan
+        val pdf = checkNotNull(DegreePlanPdf.textFrom(DegreePlanPdf.render(plan)))
+        for (text in listOf(exported, pdf)) {
+            assertFalse(text.contains("SAMPLE STUDENT"))
+            assertFalse(text.contains("000000000"))
+        }
+        val round = DegreePlanFormat.parse(pdf).plan
         assertEquals(plan.name, round.name)
         assertEquals(plan.program, round.program)
-        assertEquals(plan.studentName, round.studentName)
         assertEquals(plan.completed.map { it.label }, round.completed.map { it.label })
         assertEquals(plan.terms.map { it.name }, round.terms.map { it.name })
         try {
