@@ -4,6 +4,7 @@
 package app.termorganize
 
 import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -12,15 +13,23 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.data.UserBackup
+import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.DegreePlanPdf
+import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.rooms.LegalText
+import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = TermOrganizeApp::class)
@@ -30,6 +39,38 @@ class AppUiTest {
 
     @get:Rule(order = 1)
     val rule = createAndroidComposeRule<MainActivity>()
+
+    @Test fun providerPathsNeverReachSharedJsonOrRestoredBackups() {
+        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        rule.waitUntil(timeoutMillis = 60_000) { model.index.value != null }
+        val uri = Uri.parse("content://test.documents/document/volumeA%3Aprivate%2Farchive%2Fsource.pdf")
+        assertEquals("volumeA:private/archive/source.pdf", uri.lastPathSegment)
+        val resolver = shadowOf(rule.activity.contentResolver)
+        val bytes = DegreePlanPdf.render(DegreePlan(name = "Sample plan"), includeStudent = false)
+        resolver.registerInputStream(uri, bytes.inputStream())
+        rule.runOnIdle { model.importUri(uri) }
+        rule.waitUntil(timeoutMillis = 15_000) { model.user.value.degreePlans.any { it.name == "Sample plan" } }
+
+        fun checkExport(name: String) {
+            val data = model.user.value
+            rule.runOnIdle { model.exportUser() }
+            val shared = File(rule.activity.cacheDir, "share/term-organize-data.json").readText()
+            for (json in listOf(shared, UserJson.encode(data), UserBackup.encode(data))) {
+                assertEquals(name, UserBackup.decode(json).degreePlans.last().name)
+                for (fragment in listOf("importedFrom", "volumeA", "private", "archive", "source.pdf")) {
+                    assertFalse(json.contains(fragment))
+                }
+            }
+        }
+        checkExport("Sample plan")
+
+        val legacy = """{"degreePlans":[{"name":"Restored plan","importedFrom":"volumeA:private/archive/source.pdf"}]}"""
+        val backup = Uri.parse("content://test.documents/document/old.json")
+        resolver.registerInputStream(backup, legacy.byteInputStream())
+        rule.runOnIdle { model.importUser(backup) }
+        rule.waitUntil(timeoutMillis = 15_000) { model.user.value.degreePlans.singleOrNull()?.name == "Restored plan" }
+        checkExport("Restored plan")
+    }
 
     @Test fun homeShowsTheDisclaimerAndOpensSearch() {
         rule.waitUntil(timeoutMillis = 60_000) {

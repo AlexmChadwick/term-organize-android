@@ -30,8 +30,8 @@ object DegreePlanFormat {
     val separator: String = "-".repeat(115)
     const val TITLE_LENGTH = 30
 
-    fun parse(text: String, fileName: String? = null): DegreePlanParseResult {
-        var plan = DegreePlan(name = "", importedFrom = fileName)
+    fun parse(text: String): DegreePlanParseResult {
+        var plan = DegreePlan(name = "")
         val skipped = mutableListOf<String>()
         var sawStructure = false
         var section = Section.HEADER

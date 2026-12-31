@@ -429,12 +429,11 @@ class LogicTests {
     }
 
     @Test fun degreePlanImportExportAndPdf() {
-        val parsed = DegreePlanFormat.parse(sampleExport, "view-plan.pdf")
+        val parsed = DegreePlanFormat.parse(sampleExport)
         val plan = parsed.plan
         assertEquals("New Plan", plan.name)
         assertEquals("CS-B-CSCI-BSCS", plan.program)
         assertEquals("SAMPLE STUDENT", plan.studentName)
-        assertEquals("view-plan.pdf", plan.importedFrom)
         assertEquals(6, plan.completed.size)
         assertEquals(1.0, plan.completed[1].credits, 0.001)
         assertNull(plan.completed[2].key)

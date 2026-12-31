@@ -805,9 +805,9 @@ class AppModel internal constructor(
         }
     }
 
-    fun importText(name: String, text: String) {
+    private fun importText(text: String) {
         try {
-            val parsed = DegreePlanFormat.parse(text, name)
+            val parsed = DegreePlanFormat.parse(text)
             update { data ->
                 val primary = data.degreePlans.isEmpty()
                 data.copy(degreePlans = data.degreePlans.map { it.copy(isPrimary = if (primary) false else it.isPrimary) } + parsed.plan.copy(isPrimary = primary || parsed.plan.isPrimary))
@@ -821,12 +821,10 @@ class AppModel internal constructor(
     fun importUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val resolver = getApplication<Application>().contentResolver
-            val name = uri.lastPathSegment ?: "plan.pdf"
             val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@launch
-            val text = if (name.endsWith(".pdf", true) || bytes.size >= 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte()) {
-                DegreePlanPdf.textFrom(bytes) ?: bytes.decodeToString()
-            } else bytes.decodeToString()
-            withContext(Dispatchers.Main) { importText(name, text) }
+            // A provider document ID can contain a full path. Only inspect the file contents.
+            val text = DegreePlanPdf.textFrom(bytes) ?: bytes.decodeToString()
+            withContext(Dispatchers.Main) { importText(text) }
         }
     }
 

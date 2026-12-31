@@ -344,7 +344,6 @@ data class DegreePlan(
     val completed: List<DegreePlanCourse> = emptyList(),
     val terms: List<DegreePlanTerm> = emptyList(),
     val isPrimary: Boolean = false,
-    val importedFrom: String? = null,
     val printedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
