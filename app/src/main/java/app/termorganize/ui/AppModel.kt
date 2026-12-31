@@ -87,6 +87,7 @@ import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.inputs
+import app.termorganize.logic.schedule.selectedSections
 import app.termorganize.logic.schedule.ScheduleExporter
 import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleGenerationResult
@@ -588,13 +589,7 @@ class AppModel internal constructor(
     }
 
     fun forgetSections(planId: String, crns: List<String>) {
-        val drop = crns.toSet()
-        updatePlan(planId) { plan ->
-            plan.copy(
-                selectedCRNs = plan.selectedCRNs.filter { it !in drop },
-                favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in drop } },
-            )
-        }
+        updatePlan(planId) { PlanEditing.removeStaleCRNs(crns, it) }
     }
 
     fun setPreferences(planId: String, preferences: SchedulePreferences) = updatePlan(planId) { it.copy(preferences = preferences) }
@@ -864,7 +859,7 @@ class AppModel internal constructor(
 
     fun shareImage(plan: SchedulePlan): Uri {
         val index = _index.value
-        val sections = plan.selectedCRNs.mapNotNull { index?.section(it) }
+        val sections = plan.selectedSections(index)
         val bitmap = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
@@ -881,13 +876,13 @@ class AppModel internal constructor(
     }
 
     fun copyCrns(plan: SchedulePlan) {
-        val text = plan.selectedCRNs.joinToString(", ")
+        val text = plan.selectedSections(_index.value).joinToString(", ") { it.crn }
         val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("CRNs", text))
     }
 
     fun calendarIntent(plan: SchedulePlan): Intent? {
-        val section = plan.selectedCRNs.firstNotNullOfOrNull { _index.value?.section(it) } ?: return null
+        val section = plan.selectedSections(_index.value).firstOrNull() ?: return null
         val meeting = section.weeklyMeetings.firstOrNull() ?: return null
         return Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
             .putExtra(CalendarContract.Events.TITLE, "${section.courseKey.description} ${section.title}")
@@ -1000,9 +995,9 @@ class AppModel internal constructor(
     }
 
     fun publishWidget() {
-        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
         val index = _index.value ?: return
-        val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
+        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.termCode == index.term.code } ?: return
+        val meetings = plan.selectedSections(index).flatMap { section ->
             section.weeklyMeetings.flatMap { meeting ->
                 meeting.days.indices.map { day ->
                     WidgetMeeting(

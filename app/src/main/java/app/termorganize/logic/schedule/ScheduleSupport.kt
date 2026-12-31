@@ -56,17 +56,18 @@ object PlanEditing {
         return plan.copy(courses = courses, selectedCRNs = selected)
     }
 
-    /** Keeps every manually chosen CRN. A generated section of that course number does not replace it. */
+    /** Keep each row pin, but select an optional pin only when the combination includes it. */
     fun applyCombination(crns: List<String>, plan: SchedulePlan, keyOf: (String) -> CourseKey?): SchedulePlan {
-        val pins = plan.courses.mapNotNull { it.manualCRN }
-        val kept = crns.filter { crn ->
-            val key = keyOf(crn) ?: return@filter true
-            val pinnedForKey = plan.courses.filter { it.key == key }.mapNotNull { it.manualCRN }
-            pinnedForKey.isEmpty() || crn in pinnedForKey
+        val merged = crns.filterTo(LinkedHashSet()) { crn ->
+            val key = keyOf(crn) ?: return@filterTo false
+            val owner = plan.courses.firstOrNull { it.manualCRN == crn }
+            if (owner != null) owner.key == key
+            else plan.courses.none { it.key == key } || plan.courses.any { it.key == key && it.manualCRN == null }
         }
-        val merged = LinkedHashSet<String>()
-        merged += kept
-        merged += pins
+        for (row in plan.courses) {
+            val pin = row.manualCRN ?: continue
+            if (row.isRequired && keyOf(pin) == row.key) merged += pin
+        }
         return plan.copy(selectedCRNs = merged.toList())
     }
 
@@ -96,7 +97,11 @@ object PlanEditing {
 
     fun removeStaleCRNs(crns: List<String>, plan: SchedulePlan): SchedulePlan {
         val stale = crns.toSet()
-        return plan.copy(selectedCRNs = plan.selectedCRNs.filter { it !in stale })
+        return plan.copy(
+            courses = plan.courses.map { if (it.manualCRN in stale) it.copy(crn = null) else it },
+            selectedCRNs = plan.selectedCRNs.filter { it !in stale },
+            favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in stale } },
+        )
     }
 
     fun pruneOrphans(index: CatalogIndex, plan: SchedulePlan): Triple<SchedulePlan, List<String>, List<List<String>>> {
@@ -235,6 +240,14 @@ object ScheduleFormat {
         if (section.sectionNumber.isEmpty()) section.classType else "${section.classType} ${section.sectionNumber}"
 }
 
+/** A catalog refresh can reassign a saved row's CRN, even to another course in the same plan. */
+fun SchedulePlan.selectedSections(index: CatalogIndex?, crns: List<String> = selectedCRNs): List<CourseSection> =
+    crns.distinct().mapNotNull { crn ->
+        index?.section(crn)?.takeIf { section ->
+            courses.none { it.manualCRN == crn && it.key != section.courseKey }
+        }
+    }
+
 class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
     class Entry(
         val planCourse: PlanCourse,
@@ -265,10 +278,7 @@ class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
     val credits: Pair<Double, Double>
 
     init {
-        val bySection = HashMap<String, CourseSection>()
-        if (index != null) {
-            for (crn in plan.selectedCRNs) index.section(crn)?.let { bySection[crn] = it }
-        }
+        val bySection = plan.selectedSections(index).associateBy { it.crn }
         val built = ArrayList<Entry>()
         val claimed = HashSet<String>()
         for ((row, planCourse) in plan.courses.withIndex()) {
@@ -292,7 +302,12 @@ class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
             built += Entry(planCourse, index?.course(planCourse.key), all, selected, index != null)
         }
         entries = built
-        val unclaimed = if (index == null) emptyList() else plan.selectedCRNs.filter { it !in claimed }
+        val unclaimed = if (index == null) emptyList() else {
+            val unavailable = plan.courses.mapNotNull { row ->
+                row.manualCRN?.takeIf { index.section(it)?.courseKey != row.key }
+            }
+            (plan.selectedCRNs + unavailable).distinct().filter { it !in claimed }
+        }
         unlistedCRNs = unclaimed.filter { bySection[it] == null }
         orphanedCRNs = unclaimed.filter { bySection[it] != null }
         val sections = entries.flatMap { it.selected }.distinctBy { it.crn }
@@ -440,8 +455,8 @@ object ScheduleNotices {
             items += ScheduleNotice(
                 "unlisted",
                 ScheduleNotice.Severity.INFO,
-                if (unlisted.size == 1) "A saved section is no longer listed" else "${unlisted.size} saved sections are no longer listed",
-                listOf("CRN ${unlisted.joinToString(", ")} isn’t in the current $termName catalog."),
+                if (unlisted.size == 1) "A saved section is unavailable" else "${unlisted.size} saved sections are unavailable",
+                listOf("The $termName catalog no longer lists these selections for their courses: ${unlisted.joinToString { "CRN $it" }}. Remove them to unpin the sections."),
                 ScheduleNotice.Fix(unlisted),
             )
         }
@@ -468,9 +483,8 @@ fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex
     val rowPins = plan.courses.mapNotNull { it.manualCRN }.toSet()
     val loose = plan.selectedCRNs.distinct().filter { it !in rowPins }
     fun selectedFor(key: CourseKey) = loose.mapNotNull { index.section(it) }.filter { it.courseKey == key }
-    // A selected CRN the catalog dropped names no course, so it is matched only when one row can own it.
-    val dropped = loose.firstOrNull { index.section(it) == null }
-    val droppedOwner = plan.courses.filter { it.manualCRN == null && selectedFor(it.key).isEmpty() }.singleOrNull()
+    // With only unresolved selections, no distinct, unpinned row can safely substitute a section.
+    val dropped = loose.firstOrNull()?.takeIf { loose.all { index.section(it) == null } }
     return plan.courses.map { planCourse ->
         val manual = planCourse.manualCRN
         val siblings = plan.courses.count { it.key == planCourse.key } > 1
@@ -484,7 +498,7 @@ fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex
                 listOfNotNull(section)
             }
             selected.isNotEmpty() -> selected
-            dropped != null && planCourse === droppedOwner -> {
+            dropped != null && !siblings -> {
                 unavailable = dropped
                 emptyList()
             }
@@ -514,7 +528,7 @@ fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex
 fun GeneratedSchedule.Companion.favorites(plan: SchedulePlan, index: CatalogIndex, preferences: SchedulePreferences): List<GeneratedSchedule> {
     val order = plan.courses.mapIndexed { indexInPlan, course -> course.key to indexInPlan }.toMap()
     return plan.favoriteCombinations.asReversed().mapNotNull { crns ->
-        val sections = crns.mapNotNull { index.section(it) }
+        val sections = plan.selectedSections(index, crns)
         if (sections.size != crns.size || sections.isEmpty() || sections.any { order[it.courseKey] == null }) return@mapNotNull null
         val ordered = sections.sortedBy { order[it.courseKey] ?: Int.MAX_VALUE }
         GeneratedSchedule.measured(ordered, preferences)
@@ -905,6 +919,7 @@ object SchedulePlanActions {
         val protected = plan.courses.mapNotNull { it.manualCRN }.filter { it != entry.planCourse.manualCRN }.toSet()
         val crns = entry.courseCRNs.toMutableSet()
         crns += entry.selected.map { it.crn }
+        entry.planCourse.manualCRN?.let { crns += it }
         if (index != null && entry.planCourse.manualCRN == null) crns += index.sections(entry.key).map { it.crn }
         crns -= protected
         val rowIndex = plan.courses.indexOfFirst { it === entry.planCourse }.takeIf { it >= 0 }

@@ -39,6 +39,11 @@ import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleGenerator
 import app.termorganize.logic.schedule.SchedulePlanActions
+import app.termorganize.logic.schedule.GeneratedSchedule
+import app.termorganize.logic.schedule.ScheduleExporter
+import app.termorganize.logic.schedule.SchedulePreferences
+import app.termorganize.logic.schedule.events
+import app.termorganize.logic.schedule.favorites
 import app.termorganize.logic.schedule.inputs
 import app.termorganize.logic.search.CatalogIndex
 import org.junit.Assert.assertEquals
@@ -205,7 +210,7 @@ class CrnPinTests {
         for (rowPin in listOf("11111", null)) {
             val optional = plan.copy(
                 courses = plan.courses.mapIndexed { row, item ->
-                    if (row == 0) item.copy(isRequired = false, crn = rowPin) else item
+                    if (row == 0) item.copy(isRequired = false, crn = rowPin) else item.copy(crn = "33333")
                 },
                 selectedCRNs = listOf("11111", "33333"),
             )
@@ -214,6 +219,58 @@ class CrnPinTests {
             assertEquals("11111", inputs[0].unavailableCRN)
             assertEquals(listOf(listOf("33333")), schedulesOf(optional, catalog))
         }
+    }
+
+    @Test fun aMissingSelectionAloneCannotSilentlyUnlockTwoDistinctCourses() {
+        val catalog = index(
+            listOf(course("CS", "3000"), course("MATH", "2331")),
+            listOf(
+                section("22222", "CS", "3000", listOf(1), 10.0, 11.5),
+                section("33333", "MATH", "2331", listOf(2), 10.0, 11.5),
+            ),
+        )
+        val plan = pinnedPlan(listOf("CS 3000" to null, "MATH 2331" to null)).copy(selectedCRNs = listOf("11111"))
+        val result = ScheduleGenerator.generate(ScheduleCourseInput.inputs(plan, catalog), ScheduleFilters())
+        assertTrue(result.schedules.isEmpty())
+        assertEquals(listOf("11111", "11111"), result.diagnostics.courses.map { it.unavailableCRN })
+
+        // A known selection on another course is not evidence that the missing CRN belongs to CS.
+        val mixed = plan.copy(selectedCRNs = listOf("11111", "33333"))
+        assertEquals(setOf("22222", "33333"), schedulesOf(mixed, catalog).single().toSet())
+    }
+
+    @Test fun aReassignedPinCannotBeClaimedByAnotherRowOrExportedAndCanBeCleared() {
+        val catalog = index(
+            listOf(course("CS", "3000"), course("MATH", "2331")),
+            listOf(
+                section("11111", "MATH", "2331", listOf(1), 10.0, 11.5),
+                section("22222", "CS", "3000", listOf(1), 10.0, 11.5),
+                section("33333", "MATH", "2331", listOf(2), 10.0, 11.5),
+            ),
+        )
+        val plan = pinnedPlan(listOf("CS 3000" to "11111", "MATH 2331" to null))
+            .copy(favoriteCombinations = listOf(listOf("11111"), listOf("33333")))
+        val resolved = ResolvedPlan(plan, catalog)
+        assertEquals(listOf("11111"), resolved.unlistedCRNs)
+        assertTrue(resolved.selectedSections.isEmpty())
+        assertEquals(0, ScheduleExporter.events(plan, catalog).second.classCount)
+        assertEquals(listOf("33333"), GeneratedSchedule.favorites(plan, catalog, SchedulePreferences()).single().crns)
+        assertEquals(listOf("33333"), ScheduleCourseInput.inputs(plan, catalog).last().sections.map { it.crn })
+        val cleared = PlanEditing.removeStaleCRNs(resolved.unlistedCRNs, plan)
+        assertNull(cleared.courses.first().manualCRN)
+        assertTrue(cleared.selectedCRNs.isEmpty())
+        assertEquals(listOf(listOf("33333")), cleared.favoriteCombinations)
+        assertEquals(setOf("22222", "33333"), schedulesOf(cleared, catalog).single().toSet())
+    }
+
+    @Test fun applyingAScheduleDoesNotRestoreAnOmittedOptionalPin() {
+        val plan = pinnedPlan(listOf("CS 3000" to "11111", "MATH 2331" to null))
+        val optional = plan.copy(courses = listOf(plan.courses.first().copy(isRequired = false), plan.courses.last()))
+        val applied = PlanEditing.applyCombination(listOf("33333"), optional) {
+            if (it == "33333") CourseKey("MATH", "2331") else CourseKey("CS", "3000")
+        }
+        assertEquals(listOf("33333"), applied.selectedCRNs)
+        assertEquals("11111", applied.courses.first().manualCRN)
     }
 
     @Test fun aPinnedRowKeepsItsOptionalStatusAndExclusions() {

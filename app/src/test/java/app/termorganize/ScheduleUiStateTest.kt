@@ -29,6 +29,7 @@ class ScheduleUiStateTest {
         val ui = ScheduleUiState()
         ui.store(ScheduleStamp.of(plan, "202710"), result)
         assertNull(ui.resultFor(ScheduleStamp.of(plan.copy(courses = emptyList()), "202710")))
+        assertNull(ui.resultFor(ScheduleStamp.of(plan.copy(selectedCRNs = listOf("12345")), "202710")))
         assertNull(ui.resultFor(ScheduleStamp.of(plan.copy(id = "other"), "202710")))
     }
 

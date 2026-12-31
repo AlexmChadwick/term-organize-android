@@ -98,6 +98,10 @@ class ScheduleRootTest {
         rule.onNodeWithText("No CS 3000 sections left").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("AACE 6000 isn’t offered in $term").assertDoesNotExist()
         assertEquals(0, options())
+        rule.onNodeWithContentDescription("Remove CRN 00000").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(null, model.user.value.plans.single().courses.first().manualCRN)
+        rule.onNodeWithText("CRN 00000 is unavailable").assertDoesNotExist()
     }
 
     @Test fun applyingAMoveUpdatesTheScheduleAndShowsWhenHistoryIsUnknown() {

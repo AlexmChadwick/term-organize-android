@@ -160,6 +160,7 @@ import app.termorganize.logic.rooms.RoomAvailability
 import app.termorganize.logic.schedule.CalendarEvent
 import app.termorganize.logic.schedule.CalendarLayout
 import app.termorganize.logic.schedule.ResolvedPlan
+import app.termorganize.logic.schedule.selectedSections
 import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleGenerationResult
 import app.termorganize.logic.schedule.ScheduleNotice
@@ -369,9 +370,9 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
     val user by model.user.collectAsState()
     val terms by model.availableTerms.collectAsState()
     val sync by model.syncLabel.collectAsState()
-    val plan = user.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() }
+    val plan = user.plans.firstOrNull { it.isPrimary && it.termCode == index?.term?.code && it.selectedCRNs.isNotEmpty() }
     val next = remember(plan, index) {
-        val meetings = plan?.selectedCRNs.orEmpty().mapNotNull { index?.section(it) }.flatMap { section ->
+        val meetings = plan?.selectedSections(index).orEmpty().flatMap { section ->
             section.weeklyMeetings.flatMap { meeting ->
                 meeting.days.indices.map { day ->
                     app.termorganize.logic.widget.WidgetMeeting(
@@ -1133,12 +1134,13 @@ internal data class ScheduleStamp(
     val planId: String,
     val term: String?,
     val planTerm: String,
+    val selectedCRNs: List<String>,
     val courses: List<PlanCourse>,
     val filters: ScheduleFilters,
     val preferences: SchedulePreferences?,
 ) {
     companion object {
-        fun of(plan: SchedulePlan, term: String?) = ScheduleStamp(plan.id, term, plan.termCode, plan.courses, plan.filters, plan.preferences)
+        fun of(plan: SchedulePlan, term: String?) = ScheduleStamp(plan.id, term, plan.termCode, plan.selectedCRNs, plan.courses, plan.filters, plan.preferences)
     }
 }
 
@@ -1214,7 +1216,8 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         plan.courses.forEachIndexed { rowIndex, course ->
             val listed = index?.course(course.key)
             val title = listed?.title.orEmpty()
-            val sectionTitle = index?.section(course.crn ?: "")?.title?.takeIf { course.crn != null && it.isNotBlank() }
+            val sectionTitle = course.manualCRN?.let { index?.section(it) }
+                ?.takeIf { it.courseKey == course.key }?.title?.takeIf { it.isNotBlank() }
             val courseLabel = if (course.crn != null) "${course.key.description} · CRN ${course.crn}" else course.key.description
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
