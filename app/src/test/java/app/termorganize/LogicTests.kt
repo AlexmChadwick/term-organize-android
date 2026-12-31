@@ -46,7 +46,9 @@ import app.termorganize.logic.degree.RequirementRule
 import app.termorganize.logic.degree.RequirementSection
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.TermCalendar
+import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
+import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.degree.WatchItem
 import app.termorganize.logic.nl.PreferencesParser
 import app.termorganize.logic.professors.ProfessorPage
@@ -428,13 +430,32 @@ class LogicTests {
         assertEquals(listOf(CourseKey("CS", "2963")), suggestion.unavailable)
     }
 
+    @Test fun degreeImportsDiscardStudentHeadersBeforeSavingOrSharing() {
+        val parsed = DegreePlanFormat.parse(
+            "Student ID: PRIVATE_ID\nStudent Name: PRIVATE_NAME\n" + sampleExport,
+        )
+        assertTrue(parsed.skippedLines.isEmpty())
+        val saved = UserJson.encode(UserData(degreePlans = listOf(parsed.plan)))
+        assertFalse(saved.contains("studentName"))
+        assertFalse(saved.contains("studentID"))
+        assertFalse(saved.contains("PRIVATE_"))
+    }
+
+    @Test fun olderBackupsKeepThePlanWithoutRestoringIdentityOrSourceFields() {
+        val saved = UserJson.decode(
+            """{"degreePlans":[{"name":"Plan","studentName":"PRIVATE_NAME","studentID":"PRIVATE_ID","importedFrom":"PRIVATE_SOURCE"}]}""",
+        )
+        val plan = saved.degreePlans.single()
+        assertEquals("Plan", plan.name)
+        assertFalse(UserJson.encode(saved).contains("PRIVATE_"))
+        assertFalse(DegreePlanPdf.render(plan).decodeToString().contains("PRIVATE_"))
+    }
+
     @Test fun degreePlanImportExportAndPdf() {
-        val parsed = DegreePlanFormat.parse(sampleExport, "view-plan.pdf")
+        val parsed = DegreePlanFormat.parse(sampleExport)
         val plan = parsed.plan
         assertEquals("New Plan", plan.name)
         assertEquals("CS-B-CSCI-BSCS", plan.program)
-        assertEquals("SAMPLE STUDENT", plan.studentName)
-        assertEquals("view-plan.pdf", plan.importedFrom)
         assertEquals(6, plan.completed.size)
         assertEquals(1.0, plan.completed[1].credits, 0.001)
         assertNull(plan.completed[2].key)
@@ -449,13 +470,14 @@ class LogicTests {
         assertEquals("CS  1802 (1.0 Hour) Seminar for CS 1800", DegreePlanFormat.courseLine(plan.completed[1]))
         assertEquals("Spring  2027 (9.0 Hours) ", DegreePlanFormat.termHeader(plan.terms[0]))
         assertEquals("Summer Session A 2027 (4.0 Hours) ", DegreePlanFormat.termHeader(plan.terms[1]))
-        val exported = DegreePlanFormat.text(plan, includeStudent = false)
+        val exported = DegreePlanFormat.text(plan)
         assertFalse(exported.contains("StudentID"))
         assertTrue(exported.contains("Degree Audit Plan Name:\tNew Plan"))
-        val round = DegreePlanFormat.parse(DegreePlanPdf.textFrom(DegreePlanPdf.render(plan, includeStudent = true))!!).plan
+        val pdf = DegreePlanPdf.textFrom(DegreePlanPdf.render(plan))!!
+        assertFalse(pdf.contains("Student"))
+        val round = DegreePlanFormat.parse(pdf).plan
         assertEquals(plan.name, round.name)
         assertEquals(plan.program, round.program)
-        assertEquals(plan.studentName, round.studentName)
         assertEquals(plan.completed.map { it.label }, round.completed.map { it.label })
         assertEquals(plan.terms.map { it.name }, round.terms.map { it.name })
         try {

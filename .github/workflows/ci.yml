@@ -65,6 +65,20 @@ jobs:
                 ./gradlew --offline --no-daemon test --stacktrace
             ' _ "$(id -u)" "$(id -g)"
 
+      - name: Report JVM test totals
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml")
+          suites = [ET.parse(report).getroot() for report in reports]
+          if not suites:
+              raise SystemExit("No JVM test reports found")
+          for field in ("tests", "failures", "errors", "skipped"):
+              print(f"{field} = {sum(int(suite.get(field, 0)) for suite in suites)}")
+          PY
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
