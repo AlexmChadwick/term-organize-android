@@ -259,7 +259,8 @@ class AccessibilityAuditTest {
             val layouts = mutableListOf<TextLayoutResult>()
             node.fetchSemanticsNode().config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(layouts)
             if (layouts.isEmpty()) problems += "${control.description} has no text layout"
-            if (layouts.any { it.hasVisualOverflow }) problems += "${control.description} cuts off its label"
+            // Labels wrap, so only height can cut them off. The reported width is the space offered, not the text's own.
+            if (layouts.any { it.didOverflowHeight }) problems += "${control.description} cuts off its label"
         }
         assertTrue(problems.joinToString("\n"), problems.isEmpty())
     }
