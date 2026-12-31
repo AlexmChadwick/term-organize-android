@@ -17,6 +17,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.logic.degree.DegreePlan
+import app.termorganize.logic.degree.DegreePlanFormat
 import app.termorganize.logic.degree.DegreePlanPdf
 import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserJson
@@ -303,9 +304,10 @@ class DegreePlanPdfShareTest {
         assertFalse(readPdf(sharePdf()).contains("ID_TOKEN"))
         openDialog()
         rule.onNodeWithText("Include student name and ID").performClick()
-        val idOnly = readPdf(sharePdf())
-        assertTrue(idOnly.contains("ID_TOKEN"))
-        assertFalse(idOnly.contains("Student:"))
+        // The audit layout keeps both header labels even when one value is blank.
+        val idOnly = DegreePlanFormat.parse(readPdf(sharePdf())).plan
+        assertEquals("ID_TOKEN", idOnly.studentID)
+        assertNull(idOnly.studentName)
 
         openDialog()
         rule.onNodeWithText("Include student name and ID").performClick()
