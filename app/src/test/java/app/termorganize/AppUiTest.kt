@@ -21,7 +21,6 @@ import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
 import app.termorganize.data.AppDatabase
 import app.termorganize.data.UserBackup
-import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanPdf
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.rooms.LegalText
@@ -56,41 +55,6 @@ class AppUiTest {
         val uri = Uri.parse("content://test.documents/document/volumeA%3Aprivate%2Farchive%2Fsource.pdf")
         assertEquals("volumeA:private/archive/source.pdf", uri.lastPathSegment)
         val resolver = shadowOf(rule.activity.contentResolver)
-        val bytes = DegreePlanPdf.render(DegreePlan(name = "Sample plan"))
-        resolver.registerInputStream(uri, bytes.inputStream())
-        rule.runOnIdle { model.importUri(uri) }
-        rule.waitUntil(timeoutMillis = 15_000) {
-            rule.runOnIdle { model.user.value.degreePlans.any { it.name == "Sample plan" } }
-        }
-
-        fun checkExport(name: String) {
-            val data = model.user.value
-            rule.runOnIdle { model.exportUser() }
-            val shared = File(rule.activity.cacheDir, "share/term-organize-data.json").readText()
-            for (json in listOf(shared, UserJson.encode(data), UserBackup.encode(data))) {
-                assertEquals(name, UserBackup.decode(json).degreePlans.last().name)
-                for (fragment in listOf("importedFrom", "volumeA", "private", "archive", "source.pdf")) {
-                    assertFalse(json.contains(fragment))
-                }
-            }
-        }
-        checkExport("Sample plan")
-
-        val legacy = """{"degreePlans":[{"name":"Restored plan","importedFrom":"volumeA:private/archive/source.pdf"}]}"""
-        val backup = Uri.parse("content://test.documents/document/old.json")
-        resolver.registerInputStream(backup, legacy.byteInputStream())
-        rule.runOnIdle { model.importUser(backup) }
-        rule.waitUntil(timeoutMillis = 15_000) {
-            rule.runOnIdle { model.user.value.degreePlans.singleOrNull()?.name == "Restored plan" }
-        }
-        checkExport("Restored plan")
-    }
-
-    @Test fun planImportsDropStudentHeadersBeforeStorageAndSharing() {
-        val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
-        rule.waitUntil(60_000) { rule.runOnIdle { model.index.value != null } }
-        val resolver = shadowOf(rule.activity.contentResolver)
-        val pdf = Uri.parse("content://test.documents/document/plan.pdf")
         val input = """
             %PDF-1.4
             stream
@@ -99,8 +63,8 @@ class AppUiTest {
             (Degree Audit Plan Name: Imported) Tj
             endstream
         """.trimIndent()
-        resolver.registerInputStream(pdf, input.byteInputStream())
-        rule.runOnIdle { model.importUri(pdf) }
+        resolver.registerInputStream(uri, input.byteInputStream())
+        rule.runOnIdle { model.importUri(uri) }
 
         fun checkPlan(name: String) {
             rule.waitUntil(15_000) { rule.runOnIdle { model.user.value.degreePlans.singleOrNull()?.name == name } }
@@ -114,17 +78,25 @@ class AppUiTest {
             val exported = dir.listFiles()!!.single { it.name.startsWith(name) && it.extension == "pdf" }
             val text = checkNotNull(DegreePlanPdf.textFrom(exported.readBytes()))
             assertTrue(text.contains(name))
-            assertEquals(name, UserBackup.decode(json).degreePlans.single().name)
-            for (output in listOf(UserJson.encode(data), UserBackup.encode(data), json, text)) {
-                for (fragment in listOf("NAME_MARKER", "ID_MARKER", "studentName", "studentID", "Student:")) {
-                    assertFalse(output.contains(fragment))
-                }
+            val backups = listOf(UserJson.encode(data), UserBackup.encode(data), json)
+            for (backup in backups) assertEquals(name, UserBackup.decode(backup).degreePlans.single().name)
+            val privateFields = listOf(
+                "importedFrom", "volumeA", "private", "archive", "source.pdf",
+                "NAME_MARKER", "ID_MARKER", "studentName", "studentID", "Student:",
+            )
+            for (output in backups + text) {
+                for (fragment in privateFields) assertFalse(output.contains(fragment))
             }
         }
         checkPlan("Imported")
 
         val backup = Uri.parse("content://test.documents/document/backup.json")
-        val legacy = """{"degreePlans":[{"name":"Restored","studentName":"NAME_MARKER","studentID":"ID_MARKER"}]}"""
+        val legacy = """
+            {"degreePlans":[{
+                "name":"Restored", "importedFrom":"volumeA:private/archive/source.pdf",
+                "studentName":"NAME_MARKER", "studentID":"ID_MARKER"
+            }]}
+        """.trimIndent()
         resolver.registerInputStream(backup, legacy.byteInputStream())
         rule.runOnIdle { model.importUser(backup) }
         checkPlan("Restored")
@@ -147,24 +119,25 @@ class AppUiTest {
         fun checkSeats() = runBlocking { runSeatCheck(database, banner) { _, _ -> alerts++ } }
         try {
             rule.runOnIdle { model.watch(section, "Test course") }
-            rule.waitUntil(15_000) { stored()?.watchlist?.size == 1 }
+            rule.waitUntil(15_000) { rule.runOnIdle { stored()?.watchlist?.size == 1 } }
             checkSeats()
             val checked = stored()!!.watchlist.single()
             assertNotNull(checked.lastNotifiedAt)
             assertEquals(1, alerts)
 
-            rule.runOnIdle {
-                model.createSchedule("Edited")
-                model.rememberSearch("CS 3000")
-            }
-            rule.waitUntil(15_000) { stored()?.searchHistory?.firstOrNull() == "CS 3000" }
-            assertEquals("Edited", stored()!!.plans.single().name)
+            rule.runOnIdle { model.createSchedule("Edited") }
+            rule.waitUntil(15_000) { rule.runOnIdle { stored()?.plans?.singleOrNull()?.name == "Edited" } }
             assertEquals(checked, stored()!!.watchlist.single())
             rule.waitUntil(15_000) { rule.runOnIdle { model.user.value.watchlist.single() == checked } }
             checkSeats()
             assertEquals(1, alerts)
-            rule.runOnIdle { model.removeWatch(checked.id) }
-            rule.waitUntil(15_000) { stored()?.watchlist?.isEmpty() == true }
+            rule.runOnIdle {
+                model.removeWatch(checked.id)
+                model.rememberSearch("CS 3000")
+            }
+            rule.waitUntil(15_000) { rule.runOnIdle { stored()?.searchHistory?.firstOrNull() == "CS 3000" } }
+            assertTrue(stored()!!.watchlist.isEmpty())
+            assertEquals("Edited", stored()!!.plans.single().name)
         } finally {
             database.close()
         }
