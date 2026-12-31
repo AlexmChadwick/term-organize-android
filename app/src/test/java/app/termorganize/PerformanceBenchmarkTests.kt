@@ -25,21 +25,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/**
- * Performance benchmarks on the largest cached catalog, the bundled Fall 2026 snapshot
- * (term 202710: 3103 courses, 8472 sections, about 8 MB of JSON). Each test prints its
- * wall-clock milliseconds and asserts a generous upper bound, so a algorithmic regression
- * (a quadratic loop, a per-call regex compile) fails the suite while normal CI variance
- * does not. The bounds are multiples of the times measured on a development machine, not
- * targets; the printed numbers are the profile.
- */
+/** Wall-clock samples and correctness checks on the bundled Fall 2026 catalog. */
 class PerformanceBenchmarkTests {
 
     companion object {
         /** Largest cached catalog: more courses and sections than the 202730 snapshot. */
         const val LARGEST_TERM = "202710"
 
-        // Generous ceilings for shared CI runners. Local measurements are far below these.
         const val INDEX_BUILD_BUDGET_MS = 120_000L
         const val SEARCH_BUDGET_MS = 15_000L
         const val SCHEDULE_BUDGET_MS = 60_000L
@@ -48,10 +40,10 @@ class PerformanceBenchmarkTests {
         private val catalog by lazy { LogicTests.bundledCatalog(LARGEST_TERM) }
         private val index by lazy { CatalogIndex.build(catalog) }
 
-        private fun timed(label: String, block: () -> Unit): Long {
+        private fun timed(label: String, block: () -> Unit): Double {
             val started = System.nanoTime()
             block()
-            val elapsed = (System.nanoTime() - started) / 1_000_000
+            val elapsed = (System.nanoTime() - started) / 1_000_000.0
             println("BENCH $label: ${elapsed} ms")
             return elapsed
         }
@@ -67,8 +59,9 @@ class PerformanceBenchmarkTests {
     }
 
     @Test fun indexBuildStaysWithinBudget() {
+        val snapshot = catalog
         val elapsed = timed("CatalogIndex.build ($LARGEST_TERM)") {
-            val built = CatalogIndex.build(catalog)
+            val built = CatalogIndex.build(snapshot)
             assertEquals(catalog.courses.size, built.searchDocuments.size)
             assertEquals(catalog.sections.size, built.sectionsByCRN.size)
             assertTrue(built.buildings.isNotEmpty())
@@ -92,7 +85,7 @@ class PerformanceBenchmarkTests {
         for ((label, query) in queries) {
             // Warm up once, then time three runs and keep the best, so JIT noise does not fail CI.
             SearchEngine.search(query, index)
-            var best = Long.MAX_VALUE
+            var best = Double.POSITIVE_INFINITY
             repeat(3) {
                 lateinit var response: SearchResponse
                 val elapsed = timed("search $label") {
@@ -131,7 +124,9 @@ class PerformanceBenchmarkTests {
         val elapsed = timed("schedule generate (${inputs.size} busiest courses)") {
             val result = ScheduleGenerator.generate(inputs, ScheduleFilters())
             println("BENCH schedule totalFound=${result.totalFound} kept=${result.schedules.size} engineNanos=${result.elapsedNanos}")
-            assertTrue(result.totalFound >= 0)
+            assertTrue(result.totalFound > 0)
+            assertTrue(result.schedules.isNotEmpty())
+            assertEquals(busiest.map { it.key }.toSet(), result.schedules.first().sections.map { it.courseKey }.toSet())
         }
         assertTrue("schedule generation took $elapsed ms", elapsed < SCHEDULE_BUDGET_MS)
     }
@@ -144,7 +139,6 @@ class PerformanceBenchmarkTests {
         )
         val requirements = ProgramCatalogParser.requirements(html, CatalogYear(2026), program)
         assertNotNull(requirements)
-        // A realistic plan: fifteen completed catalog courses plus a planned semester.
         val completed = index.catalog.courses.take(15).map { course ->
             DegreePlanCourse.of(course.key, course.title, course.creditHours ?: 4.0)
         }
