@@ -11,7 +11,7 @@ assets = Path("app/src/main/assets/legal")
 outputs = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("app/build/outputs")
 required = {
     "LICENSE.txt", "APACHE-2.0.txt", "MPL-2.0.txt", "PRIVACY.txt", "THIRD_PARTY_NOTICES.txt",
-    "SLF4J.txt", "PROTOBUF.txt", "PUBLIC_SUFFIX_LIST.txt",
+    "SLF4J.txt", "PROTOBUF.txt", "PROTOBUF-4.28.2.txt", "PUBLIC_SUFFIX_LIST.txt",
 }
 for name in required:
     if not (assets / name).read_bytes():

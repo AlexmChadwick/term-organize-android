@@ -70,8 +70,10 @@ class LegalNoticesTest {
         openSettings()
         val notices = mapOf(
             "SLF4J API" to asset("SLF4J.txt", "08e409f3073001609bdad599a9903ca900ae545506a0c811fcc909bc97cd2e44"),
-            "Protocol Buffers (in AppSearch, DataStore, and Glance)" to
+            "Protocol Buffers (in AppSearch)" to
                 asset("PROTOBUF.txt", "be0f8a47e4b8a7b909636b49866afed101865fdf7730585bbce06a2128867925"),
+            "Protocol Buffers (in DataStore and Glance)" to
+                asset("PROTOBUF-4.28.2.txt", "6e5e117324afd944dcf67f36cf329843bc1a92229a8cd9bb573d7a83130fea7d"),
             "Public Suffix List (in OkHttp)" to
                 asset("PUBLIC_SUFFIX_LIST.txt", "8a9c58fbded5ea3474315e4a9824ca8b1486098a1a03e897e0b19419d5e1876a"),
         )
@@ -91,6 +93,7 @@ class LegalNoticesTest {
     @Test fun settingsIncludesAdditionalAttributions() {
         val notices = rule.activity.assets.open("legal/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
         assertTrue(notices.contains("Copyright 2016-2025 JetBrains s.r.o and contributors"))
+        assertTrue(notices.contains("JetBrains Java Annotations: JetBrains s.r.o."))
         assertTrue(notices.contains("kotlinx.serialization library."))
         assertTrue(notices.contains("kotlinx-io library."))
         assertTrue(notices.contains("Stephen Colebourne & Michael Nascimento Santos"))
@@ -107,12 +110,13 @@ class LegalNoticesTest {
         rule.onNodeWithText("Open source licenses").assert(heading)
         val components = mapOf(
             "AndroidX (Compose, Activity, Lifecycle, Navigation, Room, WorkManager, Glance, DataStore, AppSearch, Core)" to "Apache License 2.0",
-            "Kotlin, kotlinx.coroutines, kotlinx.serialization, and kotlinx-io" to "Apache License 2.0",
+            "Kotlin, kotlinx.coroutines, kotlinx.serialization, kotlinx-io, and JetBrains Java Annotations" to "Apache License 2.0",
             "Ktor" to "Apache License 2.0",
             "OkHttp and Okio" to "Apache License 2.0",
             "Guava ListenableFuture and AutoService annotations" to "Apache License 2.0",
             "JSpecify" to "Apache License 2.0",
-            "Protocol Buffers (in AppSearch, DataStore, and Glance)" to "BSD 3-Clause License",
+            "Protocol Buffers (in AppSearch)" to "BSD 3-Clause License",
+            "Protocol Buffers (in DataStore and Glance)" to "BSD 3-Clause License",
             "SLF4J API" to "MIT License",
             "Public Suffix List (in OkHttp)" to "Mozilla Public License 2.0",
         )
@@ -121,5 +125,11 @@ class LegalNoticesTest {
             rule.onNodeWithContentDescription("$license for $name")
                 .assert(button).assertHasClickAction().assertTextEquals(license)
         }
+    }
+
+    @Test fun noticeCreditsJetBrainsJavaAnnotationsUnderApache() {
+        val kotlinCredit = File("../NOTICE.md").readLines().single { it.startsWith("| Kotlin,") }
+        assertTrue(kotlinCredit.contains("JetBrains Java Annotations"))
+        assertTrue(kotlinCredit.contains("Apache-2.0"))
     }
 }

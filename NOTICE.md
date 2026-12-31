@@ -135,18 +135,20 @@ the AGPL grant, and are not derived from SearchNEU.
 | Component | Copyright | License |
 | --- | --- | --- |
 | AndroidX (Compose, Activity, Lifecycle, Navigation, Room, WorkManager, Glance, DataStore, AppSearch, Core) | The Android Open Source Project | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| Kotlin, kotlinx.coroutines, kotlinx.serialization, kotlinx-io | JetBrains s.r.o. and the Kotlin project | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+| Kotlin, kotlinx.coroutines, kotlinx.serialization, kotlinx-io, JetBrains Java Annotations | JetBrains s.r.o. and the Kotlin project | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | Ktor | JetBrains s.r.o. | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | OkHttp, Okio | Square, Inc. | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | Guava ListenableFuture, AutoService annotations | Google LLC and the project authors | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | JSpecify | The JSpecify Authors | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
-| Protocol Buffers (inside AppSearch, DataStore, and Glance) | Google Inc. | [BSD-3-Clause](https://opensource.org/license/bsd-3-clause) |
+| Protocol Buffers (inside AppSearch) | Google Inc. | [BSD-3-Clause](https://opensource.org/license/bsd-3-clause) |
+| Protocol Buffers 4.28.2 (inside DataStore and Glance) | Google Inc. | [BSD-3-Clause](https://github.com/protocolbuffers/protobuf/blob/v28.2/LICENSE) |
 | SLF4J API | QOS.ch Sarl | [MIT](https://opensource.org/license/mit) |
 | Public Suffix List (inside OkHttp) | The Public Suffix List contributors | [MPL-2.0](https://mozilla.org/MPL/2.0/) |
 
 Settings lists each component under **Open source licenses** and links to its license.
 It displays the [SLF4J license](app/src/main/assets/legal/SLF4J.txt),
-[Protocol Buffers license](app/src/main/assets/legal/PROTOBUF.txt) and
+the Protocol Buffers notices for [AppSearch](app/src/main/assets/legal/PROTOBUF.txt)
+and for [DataStore and Glance](app/src/main/assets/legal/PROTOBUF-4.28.2.txt), and the
 [Public Suffix List notice](app/src/main/assets/legal/PUBLIC_SUFFIX_LIST.txt).
 
 Settings offers the full [Apache License 2.0](app/src/main/assets/legal/APACHE-2.0.txt)
