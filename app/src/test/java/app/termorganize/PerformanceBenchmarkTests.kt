@@ -18,6 +18,7 @@ import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
 import app.termorganize.logic.search.SearchQuery
+import app.termorganize.logic.search.SearchResponse
 import app.termorganize.logic.search.SearchSort
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -77,14 +78,14 @@ class PerformanceBenchmarkTests {
     }
 
     @Test fun catalogSearchStaysWithinBudget() {
-        val crn = index.catalog.sections.first { it.crn.length == 5 && it.crn.all(Char::isDigit) }.crn
+        val section = index.catalog.sections.first { it.crn.length == 5 && it.crn.all(Char::isDigit) }
         val queries = listOf(
             "browse empty" to SearchQuery(text = "", sort = SearchSort.COURSE_NUMBER),
             "course code" to SearchQuery(text = "CS 3000"),
             "alias" to SearchQuery(text = "orgo"),
             "title words" to SearchQuery(text = "algorithms"),
             "typo edit distance" to SearchQuery(text = "algoritms"),
-            "crn" to SearchQuery(text = crn),
+            "crn" to SearchQuery(text = section.crn),
             "subject filter" to SearchQuery(text = "", filters = SearchFilters(subjects = setOf("CS"))),
             "open seats filter" to SearchQuery(text = "data", filters = SearchFilters(openSeatsOnly = true)),
         )
@@ -92,14 +93,19 @@ class PerformanceBenchmarkTests {
             // Warm up once, then time three runs and keep the best, so JIT noise does not fail CI.
             SearchEngine.search(query, index)
             var best = Long.MAX_VALUE
-            var lastResults = 0
             repeat(3) {
+                lateinit var response: SearchResponse
                 val elapsed = timed("search $label") {
-                    lastResults = SearchEngine.search(query, index).results.size
+                    response = SearchEngine.search(query, index)
                 }
                 if (elapsed < best) best = elapsed
+                // Exact CRN hits are sections, separate from the ranked course results.
+                if (query.text == section.crn) {
+                    assertEquals("search $label", section, response.crnMatch)
+                } else {
+                    assertTrue("search $label returned nothing", response.results.isNotEmpty())
+                }
             }
-            assertTrue("search $label returned nothing", lastResults > 0 || label == "typo edit distance")
             assertTrue("search $label took $best ms", best < SEARCH_BUDGET_MS)
         }
         // Correctness anchors on the largest catalog, so a fast but wrong search still fails.
@@ -107,8 +113,10 @@ class PerformanceBenchmarkTests {
         assertEquals(CourseKey("CS", "3000"), code.results.first().course.key)
         val browse = SearchEngine.search(SearchQuery(text = "", sort = SearchSort.COURSE_NUMBER), index)
         assertEquals(catalog.courses.size, browse.results.size)
-        val byCrn = SearchEngine.search(SearchQuery(text = crn), index)
-        assertEquals(crn, byCrn.crnMatch?.crn)
+        val byCrn = SearchEngine.search(SearchQuery(text = section.crn), index)
+        assertEquals(section.crn, byCrn.crnMatch?.crn)
+        val typo = SearchEngine.search(SearchQuery(text = "algoritms"), index)
+        assertTrue(typo.results.take(5).any { it.course.key == CourseKey("CS", "3000") })
     }
 
     @Test fun scheduleGenerationStaysWithinBudget() {
