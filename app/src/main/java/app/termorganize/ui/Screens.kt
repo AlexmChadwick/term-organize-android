@@ -159,6 +159,7 @@ import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
 import app.termorganize.logic.degree.creditRange
 import app.termorganize.logic.degree.creditSection
+import app.termorganize.logic.degree.sectionChoice
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -1233,7 +1234,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     )
                     val detail = sectionTitle ?: title
                     if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val choice = VariableCredits.sectionChoice(section, course.credits)
+                    val choice = course.sectionChoice(section)
                     val low = if (choice != null) choice.low else course.creditLow ?: listed?.minCredits
                     val high = if (choice != null) choice.high else course.creditHigh ?: listed?.maxCredits
                     val chosen = choice?.credits ?: course.credits ?: listed?.creditHours
@@ -1359,7 +1360,7 @@ private fun ImportStudentDialog(model: AppModel) {
         onDismissRequest = model::cancelImport,
         title = { Text("Import degree plan") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("This file contains a student name or ID. You can keep them to include in PDFs later. If you do, the name of this file is saved too, and full JSON backups contain all of them.")
                 CheckboxRow("Keep student name and ID", keepStudent) { keepStudent = it }
             }
@@ -1382,7 +1383,7 @@ private fun RestoreDialog(model: AppModel) {
         onDismissRequest = model::cancelRestore,
         title = { Text("Replace your data?") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("This backup has ${counts[0]}, ${counts[1]} and ${counts[2]}. Restoring it replaces your saved plans, courses, searches, seat alerts and settings.")
                 if (backup.degreePlans.any { it.hasStudentInfo }) Text("It will restore a student name or ID.")
                 if (backup.degreePlans.any { !it.importedFrom.isNullOrBlank() }) Text("It will restore the names of imported files.")
@@ -1651,7 +1652,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 onDismissRequest = { showExport = false },
                 title = { Text("Export PDF") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("The PDF always includes the plan name, program and course details.")
                         CheckboxRow("Include student name and ID", includeStudent) { includeStudent = it }
                     }
@@ -1665,7 +1666,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 dismissButton = { TextButton(onClick = { showExport = false }) { Text("Cancel") } },
             )
         }
-        var showRemove by remember(plan.id, plan.studentName, plan.studentID) { mutableStateOf(false) }
+        var showRemove by remember(plan.id, plan.studentName, plan.studentID, plan.importedFrom) { mutableStateOf(false) }
         if (showRemove) {
             AlertDialog(
                 onDismissRequest = { showRemove = false },
@@ -1694,7 +1695,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 if (plan.hasStudentInfo) showExport = true
                 else share(context, model.exportPlanPdf(plan), "application/pdf")
             }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export PDF") }
-            if (plan.hasStudentInfo) {
+            if (plan.hasPersonalDetails) {
                 TextButton(onClick = { showRemove = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text("Remove student info", color = MaterialTheme.colorScheme.error)
                 }
@@ -2339,7 +2340,7 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
                 onDismissRequest = { showBackup = false },
                 title = { Text("Export data") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Your degree plans have a saved student name, student ID or imported file name. This backup leaves those out unless you choose a full backup. Plan names, courses, notes and searches are always included.")
                         CheckboxRow("Full backup with student details and file names", includeDetails) { includeDetails = it }
                     }

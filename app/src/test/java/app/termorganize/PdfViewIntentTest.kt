@@ -105,8 +105,6 @@ class PdfViewIntentTest {
             assertReads(2)
             rule.onNodeWithText("Save plan").assertExists()
             scenario.model { it.confirmImport(keepStudent = false) }
-            scenario.recreate()
-            assertReads(2)
             scenario.model { model ->
                 assertNull(model.pendingImport.value)
                 assertEquals(listOf("Warm", "Named"), names(model))

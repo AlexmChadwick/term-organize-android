@@ -24,6 +24,7 @@ import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.creditSection
+import app.termorganize.logic.degree.sectionChoice
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.search.CatalogIndex
@@ -237,7 +238,7 @@ object ScheduleFormat {
 }
 
 private fun SchedulePlan.accountedCredits(row: PlanCourse, index: CatalogIndex?): Double {
-    VariableCredits.sectionChoice(creditSection(row, index), row.credits)?.let { return it.credits }
+    row.sectionChoice(creditSection(row, index))?.let { return it.credits }
     val course = index?.course(row.key) ?: return 0.0
     return VariableCredits.accounted(row.credits, row.creditLow, row.creditHigh, course)
 }
@@ -818,10 +819,8 @@ object ScheduleAutofillSupport {
             term(plan.termCode, terms, index),
             degreePlans,
             schedulePlans,
-            plan.id,
-            plan.courses.map { it.key },
-            index,
-            plan.courses.map { it.manualCRN },
+            index = index,
+            currentPlan = plan,
         )
     }
 

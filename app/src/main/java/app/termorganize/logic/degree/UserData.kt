@@ -36,6 +36,8 @@ data class PlanCourse(
     val credits: Double? = null,
     val creditLow: Double? = null,
     val creditHigh: Double? = null,
+    /** Distinguishes a credit edit from a zero seeded by a range starting at zero. */
+    val explicitZero: Boolean = false,
 ) {
     val id: CourseKey get() = key
     val manualCRN: String? get() = crn?.trim()?.takeIf { it.isNotEmpty() }
@@ -551,6 +553,7 @@ class UserDataStore(var data: UserData = UserData()) {
                         credits = credits,
                         creditLow = creditLow,
                         creditHigh = creditHigh,
+                        explicitZero = credits == 0.0,
                     ),
                     selectedCRNs = if (manual == null || manual in plan.selectedCRNs) plan.selectedCRNs else plan.selectedCRNs + manual,
                 )

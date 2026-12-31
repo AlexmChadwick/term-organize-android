@@ -28,6 +28,7 @@ import app.termorganize.logic.degree.ProgramRequirements
 import app.termorganize.logic.degree.RequirementGroup
 import app.termorganize.logic.degree.RequirementRule
 import app.termorganize.logic.degree.RequirementSection
+import app.termorganize.logic.degree.ScheduleCourseSync
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
@@ -318,6 +319,14 @@ class VariableCreditTests {
         val chosen = CreditSync.setScheduleCredits(raised, seeded.id, 0, 0.0) { index }
         val restored = UserJson.decode(UserJson.encode(chosen))
         assertEquals(0.0, pin(restored.plans.single()).courses.single().credits!!, 0.0)
+
+        // Copying a schedule through autofill must retain the distinction too.
+        val empty = schedule()
+        for ((source, expected) in listOf(seeded to 4.0, restored.plans.single() to 0.0)) {
+            val suggestion = ScheduleAutofillSupport.suggestions(empty, emptyList(), emptyList(), listOf(source), index).single()
+            val copy = ScheduleCourseSync.merge(empty, suggestion.syncedRows())
+            assertEquals(expected, pin(copy).courses.single().credits!!, 0.0)
+        }
     }
 
     /** A schedule and degree plan with one row for each pin, saved with the given hours and range. */

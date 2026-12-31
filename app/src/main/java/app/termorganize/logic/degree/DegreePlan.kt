@@ -576,6 +576,7 @@ data class ScheduleAutofillSuggestion(
     val courseCredits: List<Double?> = emptyList(),
     val courseCreditLows: List<Double?> = emptyList(),
     val courseCreditHighs: List<Double?> = emptyList(),
+    val courseExplicitZeros: List<Boolean> = emptyList(),
 ) {
     fun syncedRows(): List<SyncedRow> =
         courses.mapIndexed { index, key ->
@@ -585,6 +586,7 @@ data class ScheduleAutofillSuggestion(
                 courseCredits.getOrNull(index),
                 courseCreditLows.getOrNull(index),
                 courseCreditHighs.getOrNull(index),
+                courseExplicitZeros.getOrNull(index) ?: (courseCredits.getOrNull(index) == 0.0),
             )
         }
     sealed class Source {
@@ -605,6 +607,7 @@ data class SyncedRow(
     val credits: Double? = null,
     val creditLow: Double? = null,
     val creditHigh: Double? = null,
+    val explicitZero: Boolean = credits == 0.0,
 )
 
 /** Copies schedule rows without collapsing a repeated course number or choosing a section. */
@@ -636,6 +639,7 @@ object ScheduleCourseSync {
                 credits = row.credits,
                 creditLow = row.creditLow,
                 creditHigh = row.creditHigh,
+                explicitZero = row.explicitZero,
             )
             if (crn != null && crn !in selected) selected = selected + crn
         }
@@ -645,11 +649,12 @@ object ScheduleCourseSync {
 
     private fun PlanCourse.withSyncedCredits(row: SyncedRow): PlanCourse {
         if (row.credits == null && row.creditLow == null && row.creditHigh == null) return this
-        val nextCredits = row.credits ?: credits
-        val nextLow = row.creditLow ?: creditLow
-        val nextHigh = row.creditHigh ?: creditHigh
-        if (nextCredits == credits && nextLow == creditLow && nextHigh == creditHigh) return this
-        return copy(credits = nextCredits, creditLow = nextLow, creditHigh = nextHigh)
+        return copy(
+            credits = row.credits ?: credits,
+            creditLow = row.creditLow ?: creditLow,
+            creditHigh = row.creditHigh ?: creditHigh,
+            explicitZero = if (row.credits == null) explicitZero else row.explicitZero,
+        )
     }
 }
 
@@ -667,25 +672,26 @@ object DegreePlanAutofill {
         alreadyInPlan: Collection<CourseKey> = emptySet(),
         index: CatalogIndex? = null,
         alreadyCRNs: List<String?>? = null,
+        currentPlan: SchedulePlan? = schedulePlans.firstOrNull { it.id == excludingPlanID },
     ): List<ScheduleAutofillSuggestion> {
         val target = monthIndex(term)
         val exact = mutableListOf<ScheduleAutofillSuggestion>()
         val closest = mutableListOf<ScheduleAutofillSuggestion>()
-        fun openSlots(): ArrayDeque<Pair<CourseKey, String?>> {
-            val slots = ArrayDeque<Pair<CourseKey, String?>>()
-            val keys = alreadyInPlan.toList()
-            if (alreadyCRNs != null && alreadyCRNs.size == keys.size) {
-                keys.forEachIndexed { i, key -> slots.add(key to alreadyCRNs[i]?.trim()?.takeIf { it.isNotEmpty() }) }
-            } else {
-                keys.forEach { slots.add(it to null) }
-            }
-            return slots
+        val slots = currentPlan?.courses?.map { row ->
+            row.key to row.matchingCRNs(currentPlan.creditSection(row, index))
+        } ?: alreadyInPlan.mapIndexed { i, key ->
+            val crn = alreadyCRNs?.takeIf { it.size == alreadyInPlan.size }?.get(i)?.trim()?.ifEmpty { null }
+            key to listOf(crn)
         }
-        fun claim(slots: ArrayDeque<Pair<CourseKey, String?>>, key: CourseKey, crn: String?): Boolean {
-            val at = slots.indexOfFirst { it.first == key && it.second == crn }
-            if (at < 0) return false
-            slots.removeAt(at)
-            return true
+        fun missing(rows: List<SyncedRow>): List<SyncedRow> {
+            val remaining = rows.toMutableList()
+            for ((key, crns) in slots) {
+                val match = crns.firstNotNullOfOrNull { crn ->
+                    remaining.indexOfFirst { it.key == key && it.crn == crn }.takeIf { it >= 0 }
+                }
+                if (match != null) remaining.removeAt(match)
+            }
+            return remaining
         }
         fun split(rows: List<SyncedRow>): Pair<List<SyncedRow>, List<CourseKey>> {
             if (index == null || index.term.code != term.code) return rows to emptyList()
@@ -707,13 +713,9 @@ object DegreePlanAutofill {
         val ordered = degreePlans.sortedWith(compareBy<DegreePlan> { if (it.isPrimary) 0 else 1 }.thenByDescending { it.updatedAt })
         for (plan in ordered) {
             val candidates = plan.terms.mapNotNull { planTerm ->
-                val slots = openSlots()
-                val rows = mutableListOf<SyncedRow>()
-                for (course in planTerm.courses) {
-                    val key = course.key ?: continue
-                    if (claim(slots, key, course.manualCRN)) continue
-                    rows += SyncedRow(key, course.manualCRN, course.credits, course.creditLow, course.creditHigh)
-                }
+                val rows = missing(planTerm.courses.mapNotNull { course ->
+                    course.key?.let { SyncedRow(it, course.manualCRN, course.credits, course.creditLow, course.creditHigh) }
+                })
                 if (rows.isEmpty()) null else Triple(planTerm, rows, abs(planTerm.monthIndex - target))
             }
             val best = candidates.minWithOrNull(
@@ -741,14 +743,13 @@ object DegreePlanAutofill {
             if (isExact) exact += suggestion else closest += suggestion
         }
         val copies = schedulePlans
-            .filter { it.termCode == term.code && it.id != excludingPlanID && it.courses.isNotEmpty() }
+            .filter { it.termCode == term.code && it.id != (currentPlan?.id ?: excludingPlanID) && it.courses.isNotEmpty() }
             .sortedByDescending { it.updatedAt }
             .take(2)
             .mapNotNull { plan ->
-                val slots = openSlots()
-                val rows = plan.courses.map {
-                    SyncedRow(it.key, it.manualCRN, it.credits, it.creditLow, it.creditHigh)
-                }.filter { !claim(slots, it.key, it.crn) }
+                val rows = missing(plan.courses.map {
+                    SyncedRow(it.key, it.manualCRN, it.credits, it.creditLow, it.creditHigh, it.explicitZero)
+                })
                 if (rows.isEmpty()) null
                 else suggestionFor(rows) { keys, crns, credits, lows, highs ->
                     ScheduleAutofillSuggestion(
@@ -756,6 +757,7 @@ object DegreePlanAutofill {
                         plan.name, null, "Copy “${plan.name}”",
                         if (plan.isPrimary) "Your schedule for this term" else "Another schedule for this term",
                         true, keys, emptyList(), crns, credits, lows, highs,
+                        courseExplicitZeros = rows.map { it.explicitZero },
                     )
                 }
             }
@@ -763,7 +765,7 @@ object DegreePlanAutofill {
     }
 
     private fun draftCredits(row: PlanCourse, course: Course?, section: CourseSection?): VariableCredits.Seed {
-        VariableCredits.sectionChoice(section, row.credits)?.let { return it }
+        row.sectionChoice(section)?.let { return it }
         if (course == null) return VariableCredits.Seed(row.credits ?: 4.0, row.creditLow, row.creditHigh)
         val chosen = row.credits
         if (chosen != null && (chosen == 0.0 || course.isVariableCredit)) {
@@ -806,7 +808,7 @@ object DegreePlanAutofill {
             )
         }
         val completed = draft.completed.toMutableList()
-        // Each schedule copy can claim one existing row, planned first, then completed.
+        // Within each section match, claim a planned row before a completed one.
         // A completed row claimed by one term is not available to a later term.
         val unclaimed = (draft.terms.flatMap { it.courses } + completed).map { it.id }.toMutableSet()
         for (plan in draftSchedules(schedulePlans, now)) {
@@ -824,36 +826,46 @@ object DegreePlanAutofill {
             val added = terms[position].courses.toMutableList()
             for (row in plan.courses) {
                 val section = plan.creditSection(row, index)
-                val crn = row.manualCRN ?: section?.crn
+                val crns = row.matchingCRNs(section)
                 val course = index?.course(row.key)
                 val credits = draftCredits(row, course, section)
-                fun matches(course: DegreePlanCourse) =
-                    course.id in unclaimed && course.key == row.key && course.manualCRN == crn
-                // Prefer an existing attempt for an explicit zero. A retake must not replace it.
-                val attempt = if (row.credits == 0.0) added.indexOfFirst { matches(it) && isPastAttempt(it) } else -1
-                val planned = if (attempt >= 0) attempt else added.indexOfFirst { matches(it) && !isPastAttempt(it) }
-                val target = if (planned >= 0) added else completed
-                val match = if (planned >= 0) planned else completed.indexOfFirst {
-                    matches(it) && !isPastAttempt(it) && (row.credits != 0.0 || it.credits == 0.0)
-                }
-                if (match >= 0) {
-                    val existing = target[match]
-                    unclaimed.remove(existing.id)
-                    if (row.credits != null) {
-                        val keepRange = course == null && section == null && credits.low == null
-                        target[match] = existing.copy(
-                            credits = credits.credits,
-                            creditLow = if (keepRange) existing.creditLow else credits.low,
-                            creditHigh = if (keepRange) existing.creditHigh else credits.high,
-                        )
+                val match = crns.firstNotNullOfOrNull { crn ->
+                    fun matches(course: DegreePlanCourse) =
+                        course.id in unclaimed && course.key == row.key && course.manualCRN == crn
+                    // Prefer an existing attempt for an explicit zero. A retake must not replace it.
+                    val attempt = if (row.credits == 0.0) added.indexOfFirst { matches(it) && isPastAttempt(it) } else -1
+                    val planned = if (attempt >= 0) attempt else added.indexOfFirst { matches(it) && !isPastAttempt(it) }
+                    if (planned >= 0) return@firstNotNullOfOrNull added to planned
+                    val done = completed.indexOfFirst {
+                        matches(it) && !isPastAttempt(it) && (row.credits != 0.0 || it.credits == 0.0)
                     }
+                    if (done >= 0) completed to done else null
+                }
+                if (match != null) {
+                    val (target, at) = match
+                    val claimed = target[at]
+                    unclaimed.remove(claimed.id)
+                    // A completed course has no schedule term to which a generated CRN could belong.
+                    val pin = if (target === added) crns.first() else claimed.crn
+                    val choice = when {
+                        row.credits != null -> credits
+                        target === added -> VariableCredits.sectionChoice(section, claimed.credits)
+                        else -> null
+                    }
+                    val keepRange = choice == null || (course == null && section == null && choice.low == null)
+                    target[at] = claimed.copy(
+                        crn = pin,
+                        credits = choice?.credits ?: claimed.credits,
+                        creditLow = if (keepRange) claimed.creditLow else choice?.low,
+                        creditHigh = if (keepRange) claimed.creditHigh else choice?.high,
+                    )
                     continue
                 }
                 added += DegreePlanCourse.of(
                     row.key,
                     DegreePlanFormat.exportTitle(course?.title ?: row.key.description),
                     credits.credits,
-                    crn = crn,
+                    crn = crns.first(),
                     creditLow = credits.low,
                     creditHigh = credits.high,
                 )

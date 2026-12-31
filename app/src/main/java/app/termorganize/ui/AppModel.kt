@@ -79,6 +79,7 @@ import app.termorganize.logic.offering.OfferingFetching
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.offering.OfferingHistoryRepository
 import app.termorganize.logic.schedule.PlanEditing
+import app.termorganize.logic.schedule.ScheduleAutofillSupport
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
@@ -620,16 +621,9 @@ class AppModel internal constructor(
     }
 
     fun suggestions(plan: SchedulePlan): List<ScheduleAutofillSuggestion> {
-        val term = _index.value?.term ?: return emptyList()
-        return DegreePlanAutofill.scheduleSuggestions(
-            term,
-            _user.value.degreePlans,
-            _user.value.plans,
-            plan.id,
-            plan.courses.map { it.key },
-            _index.value,
-            plan.courses.map { it.manualCRN },
-        )
+        val index = _index.value ?: return emptyList()
+        val data = _user.value
+        return ScheduleAutofillSupport.suggestions(plan, _availableTerms.value, data.degreePlans, data.plans, index)
     }
 
     fun addDegreePlan(fromSchedule: Boolean = false) {
