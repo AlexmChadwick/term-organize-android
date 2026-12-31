@@ -156,8 +156,14 @@ class CourseInfoStore(
         if (pending.isEmpty()) return
         loading += pending
         version += 1
-        val results = repository.lookup(pending, indexes)
-        for (key in pending) if (key in loading) receive(results[key] ?: CourseInfoLookup.Failed, key)
+        try {
+            val results = repository.lookup(pending, indexes)
+            for (key in pending) receive(results[key] ?: CourseInfoLookup.Failed, key)
+        } finally {
+            // Leaving Schedule cancels its lookup. A later visit must be able to retry it.
+            for (key in pending) loading -= key
+            version += 1
+        }
     }
 
     fun equivalenceSuggestions(
@@ -187,7 +193,6 @@ class CourseInfoStore(
     }
 
     private fun receive(result: CourseInfoLookup, key: CourseKey) {
-        loading -= key
         when (result) {
             is CourseInfoLookup.Found -> {
                 infos[key] = result.info
@@ -201,7 +206,6 @@ class CourseInfoStore(
             }
             CourseInfoLookup.Failed -> failedAt[key] = nowMillis()
         }
-        version += 1
     }
 
     private fun titleOf(key: CourseKey, catalogTitles: Map<CourseKey, String>, plan: DegreePlan?): String? {

@@ -15,7 +15,9 @@ import app.termorganize.data.CatalogStore
 import app.termorganize.ui.AppModel
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -70,12 +72,17 @@ class CourseDetailsRaceTest {
         }
         compose.runOnIdle { model.ensureCourseDetails(key) }
         compose.waitUntil(timeoutMillis = 60_000) { compose.runOnIdle { atSave.get() } }
+        compose.runOnIdle {
+            assertTrue(model.isLoadingCourseDetails(term, key))
+            assertFalse(model.isLoadingCourseDetails("202710", key))
+        }
 
         compose.runOnIdle { model.refreshCourse(key) { refreshed.set(true) } }
         compose.waitUntil(timeoutMillis = 60_000) { compose.runOnIdle { refreshFetched.get() } }
         Thread.sleep(500)
         gate.complete(Unit)
         compose.waitUntil(timeoutMillis = 60_000) { compose.runOnIdle { refreshed.get() } }
+        compose.runOnIdle { assertFalse(model.isLoadingCourseDetails(term, key)) }
 
         val store = CatalogStore(File(compose.activity.application.filesDir, "catalogs"))
         val saved = store.load(term)?.sections.orEmpty().associateBy { it.crn }

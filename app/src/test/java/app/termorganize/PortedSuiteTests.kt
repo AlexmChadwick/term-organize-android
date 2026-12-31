@@ -66,6 +66,11 @@ import app.termorganize.logic.search.browseSummaryText
 import app.termorganize.logic.search.popularSubjects
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -77,6 +82,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -876,6 +882,63 @@ class CourseInfoStoreTests {
         Unit
     }
 
+    @Test fun cancellingWhileLoadingTermsAllowsAnImmediateRetry() = runBlocking {
+        val directory = tempDir()
+        val banner = StoreBanner(clock, bannerTerms)
+        val course = key("CS 3386")
+        val equivalent = key("CS 2386")
+        banner.list(info("CS 3386", "202710", equivalents = listOf(equivalent)), "202710")
+        val termResponse = CompletableDeferred<List<Term>>()
+        val store = store(banner, directory, object : CourseInfoFetching by banner {
+            override suspend fun terms() = termResponse.await()
+        })
+        val request = launch(start = CoroutineStart.UNDISPATCHED) {
+            store.load(listOf(course), emptyList())
+        }
+        assertEquals(CourseInfoStore.LookupState.Loading, store.state(course))
+        request.cancelAndJoin()
+        assertEquals(CourseInfoStore.LookupState.Unknown, store.state(course))
+
+        termResponse.complete(bannerTerms)
+        store.load(listOf(course), emptyList())
+        assertTrue(store.equivalences(null).areEquivalent(course, equivalent))
+        directory.deleteRecursively()
+        Unit
+    }
+
+    @Test fun catalogEntryCancellationPropagatesWithoutRecordingFailure() {
+        val directory = tempDir()
+        val banner = StoreBanner(clock, bannerTerms)
+        val course = key("CS 3386")
+        val store = store(banner, directory, object : CourseInfoFetching by banner {
+            override suspend fun catalogEntry(key: CourseKey, term: String): CourseInfo? =
+                throw CancellationException("Cancelled entry request")
+        })
+        assertThrows(CancellationException::class.java) {
+            runBlocking { store.load(listOf(course), emptyList()) }
+        }
+        assertEquals(CourseInfoStore.LookupState.Unknown, store.state(course))
+        directory.deleteRecursively()
+    }
+
+    @Test fun cancelledCourseInfoLookupsCanBeRetried() = runBlocking {
+        val directory = tempDir()
+        val banner = StoreBanner(clock, bannerTerms)
+        val course = key("CS 3386")
+        banner.list(info("CS 3386", "202710"), "202710")
+        val store = store(banner, directory)
+        val request = launch(start = CoroutineStart.UNDISPATCHED) {
+            store.load(listOf(course), emptyList())
+        }
+        assertEquals(CourseInfoStore.LookupState.Loading, store.state(course))
+        request.cancelAndJoin()
+        assertEquals(CourseInfoStore.LookupState.Unknown, store.state(course))
+        store.load(listOf(course), emptyList())
+        assertEquals("202710", store.info(course)?.sourceTerm)
+        directory.deleteRecursively()
+        Unit
+    }
+
     @Test fun loadingAgainChangesNothing() = runBlocking {
         val directory = tempDir()
         val banner = StoreBanner(clock, bannerTerms)
@@ -1089,9 +1152,10 @@ class CourseInfoStoreTests {
         ))
     }
 
-    private fun store(banner: StoreBanner, directory: File) = CourseInfoStore(
-        CourseInfoRepository(banner, directory, now = { clock.now }),
+    private fun store(banner: StoreBanner, directory: File, fetcher: CourseInfoFetching = banner) = CourseInfoStore(
+        CourseInfoRepository(fetcher, directory, now = { clock.now }),
         OfferingHistoryRepository(banner, directory, now = { clock.now }),
+        nowMillis = { (clock.now * 1000).toLong() },
     )
 }
 

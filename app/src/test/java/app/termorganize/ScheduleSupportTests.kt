@@ -14,10 +14,12 @@ import app.termorganize.logic.degree.AppPreferences
 import app.termorganize.logic.degree.CourseDegreePlanStanding
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanReordering
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.ScheduleAutofillSuggestion
 import app.termorganize.logic.degree.SchedulePlan
+import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.schedule.CalendarEvent
@@ -39,6 +41,7 @@ import app.termorganize.logic.schedule.ScheduleNotices
 import app.termorganize.logic.schedule.SchedulePlanActions
 import app.termorganize.logic.schedule.SchedulePreferences
 import app.termorganize.logic.schedule.ScheduleRelaxation
+import app.termorganize.logic.schedule.ScheduleReorderApplication
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.favorites
@@ -455,6 +458,64 @@ class ScheduleSupportTests {
         assertEquals(degreePlan.id, found?.first?.id)
         assertNull(ScheduleReorderSuggestions.semester(schedule.copy(termCode = "202730"), degreePlan, terms, null))
         assertNull(ScheduleReorderSuggestions.semester(schedule, null, terms, null))
+    }
+
+    @Test fun applyingASwapKeepsPlannedSectionsAndNeverDuplicatesACourse() {
+        val topics = CourseKey("CS", "3000")
+        val writing = CourseKey("ENGW", "1111")
+        val fall = DegreePlanTerm(id = "fall", season = PlanSeason.FALL, year = 2026, courses = listOf(
+            DegreePlanCourse.of(topics, "", 4.0).copy(id = "gone", crn = "GONE"),
+            DegreePlanCourse.of(topics, "", 4.0).copy(id = "kept", crn = "A1"),
+        ))
+        val spring = DegreePlanTerm(id = "spring", season = PlanSeason.SPRING, year = 2027, courses = listOf(
+            DegreePlanCourse.of(writing, "", 4.0).copy(crn = "LATER"),
+        ))
+        val degree = DegreePlan(name = "Plan", isPrimary = true, terms = listOf(fall, spring))
+        val option = ScheduleReorderSuggestions.option(
+            DegreePlanReordering.Suggestion(
+                "swap",
+                listOf(
+                    DegreePlanReordering.Move(topics, "fall", "spring", "GONE", "gone"),
+                    DegreePlanReordering.Move(writing, "spring", "fall", "LATER"),
+                ),
+                "Swap", emptyList(),
+            ),
+            fall, degree,
+        )
+        val schedule = plan(listOf("CS 3000", "CS 3000", "MATH 2331"), listOf("GONE", "A1", "B1")).let {
+            it.copy(
+                courses = it.courses.mapIndexed { row, course -> course.copy(crn = listOf("GONE", "A1", null)[row]) },
+                favoriteCombinations = listOf(listOf("B1", "GONE"), listOf("A1", "B1")),
+            )
+        }
+        val other = schedule.copy(id = "other")
+        val data = UserData(plans = listOf(other, schedule), degreePlans = listOf(degree))
+        val index = clashingIndex()
+
+        val applied = ScheduleReorderApplication.apply(option, schedule.id, index, data)!!
+        val changed = applied.plans.last()
+        assertEquals(listOf(topics to "A1", CourseKey("MATH", "2331") to null, writing to null), changed.courses.map { it.key to it.manualCRN })
+        assertEquals(listOf("A1", "B1"), changed.selectedCRNs)
+        assertEquals(listOf(listOf("A1", "B1")), changed.favoriteCombinations)
+        assertEquals(other, applied.plans.first())
+        assertEquals(listOf("kept", spring.courses.single().id), applied.degreePlans.single().terms.first().courses.map { it.id })
+
+        val withWriting = schedule.copy(courses = schedule.courses + plan(listOf("ENGW 1111")).courses)
+        val once = ScheduleReorderApplication.apply(option, schedule.id, index, data.copy(plans = listOf(withWriting)))!!
+        assertEquals(1, once.plans.single().courses.count { it.key == writing })
+
+        val unlisted = index(listOf(course("CS", "3000")), listOf(section("A1", "CS", "3000", listOf(1), 10.0, 11.0)))
+        val notOffered = ScheduleReorderApplication.apply(option, schedule.id, unlisted, data)!!
+        assertFalse(notOffered.plans.last().contains(writing))
+
+        fun stale(changed: UserData, planId: String = schedule.id) =
+            assertNull(ScheduleReorderApplication.apply(option, planId, index, changed))
+        stale(applied)
+        stale(data, "deleted")
+        stale(data.copy(degreePlans = listOf(degree.copy(completed = listOf(DegreePlanCourse.of(writing, "", 4.0))))))
+        stale(data.copy(degreePlans = listOf(degree.copy(isPrimary = false))))
+        stale(data.copy(plans = listOf(schedule.copy(termCode = "202730"))))
+        stale(data.copy(plans = listOf(schedule.copy(courses = schedule.courses.drop(2)))))
     }
 
     @Test fun degreePlanStandingTexts() {

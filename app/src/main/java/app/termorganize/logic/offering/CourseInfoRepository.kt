@@ -8,6 +8,7 @@ import app.termorganize.core.model.CourseInfo
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.Term
 import app.termorganize.logic.search.CatalogIndex
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -72,6 +73,8 @@ class CourseInfoRepository(
         if (pending.isEmpty()) return results
         val terms = try {
             catalogTerms()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             for (key in pending) results[key] = staleOrFailed(key)
             return results
@@ -132,6 +135,8 @@ class CourseInfoRepository(
             try {
                 val info = fetcher.catalogEntry(key, term)
                 if (info != null) return CourseInfoLookup.Found(info.copy(isRetired = position > 0))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 return CourseInfoLookup.Failed
             }

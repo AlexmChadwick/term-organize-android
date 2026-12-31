@@ -23,12 +23,17 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Locale
 
 @Serializable(with = RequisiteSerializer::class)
 sealed class Requisite {
     data class CourseReq(val key: CourseKey) : Requisite()
-    data class TestReq(val name: String, val score: Double?) : Requisite()
+    data class TestReq(val name: String, val score: Double?) : Requisite() {
+        /** The minimum score, unless it only repeats the name ("Placement in SPNS 1101", 1101). */
+        val scoreText: String? get() = score?.let(::formatScore)?.takeIf { it !in name }
+    }
     data class And(val items: List<Requisite>) : Requisite()
     data class Or(val items: List<Requisite>) : Requisite()
 
@@ -63,8 +68,30 @@ sealed class Requisite {
 
     fun simplified(): Requisite? = when (this) {
         is CourseReq, is TestReq -> this
-        is And -> flatten(items) { (it as? And)?.items }
-        is Or -> flatten(items) { (it as? Or)?.items }
+        is And -> merge(items.mapNotNull { it.simplified() }, asAnd = true)
+        is Or -> merge(items.mapNotNull { it.simplified() }, asAnd = false)
+    }
+
+    /**
+     * [simplified], with an alternative Banner lists more than once kept once, whatever the order of
+     * its members. `(A or A or B) and (C and D)` reads as `(A or B) and C and D`. Null when nothing is left.
+     */
+    fun normalizedForDisplay(): Requisite? = when (this) {
+        is CourseReq, is TestReq -> this
+        is And -> merge(items.mapNotNull { it.normalizedForDisplay() }, asAnd = true, unique = true)
+        is Or -> merge(items.mapNotNull { it.normalizedForDisplay() }, asAnd = false, unique = true)
+    }
+
+    /**
+     * How [course] figures in this requisite: required when nothing else meets it, an option when
+     * something else does, null when it is not named. Placement tests count as met, as in the degree
+     * plan's own checks, so `A or [Graduate Admission]` does not require A.
+     */
+    fun role(course: CourseKey): PrerequisiteRole? {
+        val tree = normalizedForDisplay() ?: return null
+        val named = tree.referencedCourses.toSet()
+        if (course !in named) return null
+        return if (tree.isSatisfied(named - course, assumeTestsMet = true)) PrerequisiteRole.OPTION else PrerequisiteRole.REQUIRED
     }
 
     val summary: String
@@ -75,6 +102,15 @@ sealed class Requisite {
             is Or -> items.joinToString(" or ") { if (it.isCondition) "(${it.summary})" else it.summary }
         }
 
+    /** Names a requisite whatever the order of its members, to spot repeats. */
+    private val displayKey: String
+        get() = when (this) {
+            is CourseReq -> "c:${key.description}"
+            is TestReq -> "t:$name:${score ?: ""}"
+            is And -> items.map { it.displayKey }.sorted().joinToString(",", "and(", ")")
+            is Or -> items.map { it.displayKey }.sorted().joinToString(",", "or(", ")")
+        }
+
     val isCondition: Boolean get() = this is And || this is Or
 
     companion object {
@@ -83,42 +119,42 @@ sealed class Requisite {
         fun and(items: List<Requisite>) = And(items)
         fun or(items: List<Requisite>) = Or(items)
 
-        private fun flatten(items: List<Requisite>, inner: (Requisite) -> List<Requisite>?): Requisite? {
-            val flat = items.mapNotNull { it.simplified() }.flatMap { child -> inner(child) ?: listOf(child) }
-            return when (flat.size) {
+        private fun merge(items: List<Requisite>, asAnd: Boolean, unique: Boolean = false): Requisite? {
+            val flat = items.flatMap { child ->
+                when {
+                    asAnd && child is And -> child.items
+                    !asAnd && child is Or -> child.items
+                    else -> listOf(child)
+                }
+            }
+            val members = if (unique) flat.distinctBy { it.displayKey } else flat
+            return when (members.size) {
                 0 -> null
-                1 -> flat[0]
-                else -> if (inner(And(emptyList())) != null) And(flat) else Or(flat)
+                1 -> members[0]
+                else -> if (asAnd) And(members) else Or(members)
             }
         }
 
         private fun formatScore(score: Double): String =
-            if (score % 1.0 == 0.0) score.toInt().toString() else score.toString()
+            BigDecimal.valueOf(score).setScale(2, RoundingMode.HALF_EVEN).stripTrailingZeros().toPlainString()
     }
 }
 
-private fun Requisite.Companion.flattenKind(items: List<Requisite>, andKind: Boolean): Requisite? {
-    val flat = items.mapNotNull { it.simplified() }.flatMap { child ->
-        when {
-            andKind && child is Requisite.And -> child.items
-            !andKind && child is Requisite.Or -> child.items
-            else -> listOf(child)
-        }
-    }
-    if (flat.isEmpty()) return null
-    if (flat.size == 1) return flat[0]
-    return if (andKind) Requisite.And(flat) else Requisite.Or(flat)
+/** What a course is to the prerequisites that name it. */
+enum class PrerequisiteRole(val caption: String) {
+    REQUIRED("Required"),
+    OPTION("One option"),
 }
 
-// The helper above in simplified() is wrong because it uses And(empty) as a probe.
-// Fix simplified by overriding... I'll replace the method via a top-level that the method calls.
-// Actually I already defined simplified incorrectly. Let me fix the class by not using the broken companion flatten.
-// I'll rewrite simplified in an extension that shadows... no, the method is already defined.
-// I need to fix the file. The companion flatten uses `if (inner(And(emptyList())) != null)` which for And's inner
-// `(it as? And)?.items` on And(empty) returns empty list which is non-null, so it returns And. For Or's inner,
-// And(empty) as? Or is null so inner returns null, so it returns Or. That accidentally works!
-// Wait: `inner(And(emptyList()))` for And's lambda `(it as? And)?.items` returns emptyList() which is not null, so And.
-// For Or's lambda `(it as? Or)?.items` on And is null, so the if is false, returns Or. Yes it works. Ugly but OK.
+/** A course whose prerequisites name another one. The role is null when they cannot be read. */
+data class CourseDependent(val key: CourseKey, val role: PrerequisiteRole?) {
+    companion object {
+        /** Courses that require [course] first, then those where it is one option, then the rest. */
+        fun arranged(keys: List<CourseKey>, course: CourseKey, prerequisites: (CourseKey) -> Requisite?): List<CourseDependent> =
+            keys.map { CourseDependent(it, prerequisites(it)?.role(course)) }
+                .sortedBy { it.role?.ordinal ?: PrerequisiteRole.entries.size }
+    }
+}
 
 object RequisiteSerializer : KSerializer<Requisite> {
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("Requisite")
@@ -151,7 +187,7 @@ object RequisiteSerializer : KSerializer<Requisite> {
         if ("and" in obj) return Requisite.And(obj.getValue("and").jsonArray.map(::fromElement))
         if ("or" in obj) return Requisite.Or(obj.getValue("or").jsonArray.map(::fromElement))
         if ("test" in obj) {
-            val score = (obj["score"] as? JsonPrimitive)?.doubleOrNull
+            val score = (obj["score"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() }
             return Requisite.TestReq(obj.getValue("test").jsonPrimitive.content, score)
         }
         val subject = obj["s"]?.jsonPrimitive?.content ?: obj["subject"]?.jsonPrimitive?.content ?: ""

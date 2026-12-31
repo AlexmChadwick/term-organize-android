@@ -93,8 +93,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,10 +115,12 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -129,6 +133,7 @@ import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.logic.search.CourseLevelFilter
 import app.termorganize.R
 import app.termorganize.core.model.Course
+import app.termorganize.core.model.CourseDependent
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
@@ -167,6 +172,7 @@ import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleNotices
 import app.termorganize.logic.schedule.SchedulePreferences
 import app.termorganize.logic.schedule.SchedulePreset
+import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchFilters
@@ -971,7 +977,9 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
     var refreshing by remember { mutableStateOf(false) }
     val shown = live ?: sections
     val older by model.olderNote.collectAsState()
-    LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
+    val term = index?.term?.code
+    val loading = term != null && model.isLoadingCourseDetails(term, course.key)
+    LaunchedEffect(term, course.key) { model.ensureCourseDetails(course.key) }
     val body: @Composable ColumnScope.() -> Unit = {
         if (embedded) Text(course.code, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
         Text(course.title, style = MaterialTheme.typography.titleLarge)
@@ -1004,18 +1012,15 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
         }
         if (older != null) Text(older!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Prerequisites", style = MaterialTheme.typography.titleMedium)
-        RequisiteTree(course.prereqs, index)
+        RequisiteTree(course.prereqs, index, course.detailsLoaded, loading)
         Text("Corequisites", style = MaterialTheme.typography.titleMedium)
-        RequisiteTree(course.coreqs, index)
+        RequisiteTree(course.coreqs, index, course.detailsLoaded, loading)
         Text("Prerequisite for", style = MaterialTheme.typography.titleMedium)
         if (course.postreqs.isEmpty()) EmptyText("Nothing in this catalog lists it as a prerequisite.")
-        course.postreqs.forEach { key ->
-            val title = index?.course(key)?.title.orEmpty()
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(key.description, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.bodyLarge)
-            }
+        val dependents = remember(course, index) {
+            CourseDependent.arranged(course.postreqs, course.key) { index?.course(it)?.prereqs }
         }
+        DependentList(dependents, index)
         Text("Sections", style = MaterialTheme.typography.titleMedium)
         if (shown.isEmpty()) EmptyText("No sections this term.")
         shown.forEach { section ->
@@ -1056,14 +1061,35 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
     }
 }
 
+/** Courses this one leads to, with whether each needs it or only accepts it among other choices. */
 @Composable
-private fun RequisiteTree(requisite: Requisite?, index: CatalogIndex?) {
-    if (requisite == null) {
-        EmptyText("None listed.")
+internal fun DependentList(dependents: List<CourseDependent>, index: CatalogIndex?) {
+    dependents.groupBy { it.role }.forEach { (role, group) ->
+        if (role != null) Text(role.caption, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        group.forEach { dependent ->
+            val title = index?.course(dependent.key)?.title.orEmpty()
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(dependent.key.description, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+    }
+}
+
+/** [loaded] is false until the catalog entry has been read, when a missing requisite is unknown, not none. */
+@Composable
+internal fun RequisiteTree(requisite: Requisite?, index: CatalogIndex?, loaded: Boolean, loading: Boolean = false) {
+    val tree = requisite?.normalizedForDisplay()
+    if (tree == null) {
+        EmptyText(when {
+            loaded -> "None listed."
+            loading -> "Loading…"
+            else -> "Not loaded."
+        })
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        RequisiteNode(requisite.simplified() ?: requisite, 0, index)
+        RequisiteNode(tree, 0, index)
     }
 }
 
@@ -1078,7 +1104,7 @@ private fun RequisiteNode(node: Requisite, depth: Int, index: CatalogIndex?) {
                 if (title.isNotBlank()) Text(title, style = MaterialTheme.typography.bodyLarge)
             }
         }
-        is Requisite.TestReq -> Text(node.score?.let { "${node.name} ($it)" } ?: node.name, style = MaterialTheme.typography.bodyLarge, modifier = pad)
+        is Requisite.TestReq -> Text(node.scoreText?.let { "${node.name} (minimum score $it)" } ?: node.name, style = MaterialTheme.typography.bodyLarge, modifier = pad)
         is Requisite.And -> {
             Text("All of", style = MaterialTheme.typography.titleSmall, modifier = pad)
             node.items.forEach { RequisiteNode(it, depth + 1, index) }
@@ -1276,10 +1302,15 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 analysis?.blockers?.options?.forEach { option ->
                     Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
                 }
-                val moves = analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
-                moves.forEach { option ->
-                    TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
-                    if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
+                val blocking = analysis?.blockers?.reorderCandidates.orEmpty()
+                val primary = user.degreePlans.firstOrNull { it.isPrimary }
+                if (primary?.hasScheduleBlocker(index?.term, blocking) == true) {
+                    key(primary, index, blocking) {
+                        val moves by produceState<List<ScheduleReorderOption>?>(null) {
+                            value = model.scheduleMoves(blocking)
+                        }
+                        ScheduleMoves(moves) { model.applyReorder(plan.id, it); ui.clear() }
+                    }
                 }
                 result.diagnostics.suggestions.forEach { Text("• $it") }
                 result.diagnostics.courses.filter { it.isBlocked }.forEach { report ->
@@ -1324,6 +1355,26 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }) { Text("Android Calendar") }
             OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleMoves(moves: List<ScheduleReorderOption>?, applyMove: (ScheduleReorderOption) -> Unit) {
+    val status = when {
+        moves == null -> "Checking when these courses are usually offered…"
+        moves.isEmpty() -> "No moves to suggest for your degree plan."
+        else -> "Suggested moves for your degree plan"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (moves == null) CircularProgressIndicator(Modifier.size(20.dp).clearAndSetSemantics {}, strokeWidth = 2.dp)
+        Text(status, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+    moves.orEmpty().forEach { option ->
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { applyMove(option) }) { Text(option.title) }
+            option.reasons.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -1686,7 +1737,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     retired = key,
                     prerequisites = listings,
                     isCurrent = { catalog.course(it) != null },
-                    excluding = plan.declaredEquivalences,
+                    excluding = courseInfo.equivalences.merging(plan.declaredEquivalences),
                     title = { candidate -> if (candidate == key) planTitle else titles[candidate] },
                     titleCandidates = catalog.courses.map { it.key },
                 )
@@ -1732,7 +1783,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 }.toMap(),
             )
             val attributes = courseInfo.attributes.overlay(fromCatalog)
-            val audit = DegreeAudit.run(plan, requirements, attributes = attributes)
+            val audit = DegreeAudit.run(plan, requirements, courseInfo.equivalences, attributes)
             Text("${audit.satisfiedCount} of ${audit.totalCount} requirements satisfied · ${DegreeRequirementText.creditsLine(audit)}")
             if (audit.needsConcentration) Text("A concentration is still required.")
             audit.sections.forEach { section ->
@@ -1744,7 +1795,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             }
             audit.noteChecks.forEach { note -> Text("${note.status.name.lowercase()} · ${note.detail}") }
             if (audit.unused.isNotEmpty()) Text("Unused: ${audit.unused.joinToString { it.key.description }}")
-            DegreePetitionQuestions.questions(plan, requirements, audit = audit).forEach { question ->
+            DegreePetitionQuestions.questions(plan, requirements, courseInfo.equivalences, audit).forEach { question ->
                 Text(question.question, fontWeight = FontWeight.SemiBold)
                 Text(question.explanation, style = MaterialTheme.typography.bodySmall)
                 ChipFlow {
@@ -1888,10 +1939,11 @@ private fun CourseRow(
     completed: Boolean = false,
     termIndex: Int = 0,
 ) {
-    val status = course.key?.let {
+    // A completed course is done, whatever its prerequisites were.
+    val status = course.key?.takeUnless { completed }?.let {
         DegreePlanAnalysis.prerequisiteStatus(
             it,
-            if (completed) -1 else termIndex,
+            termIndex,
             plan,
             index,
             courseInfo.lookup(),
