@@ -6,7 +6,7 @@ This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern
 
 The app is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and seat-alert rules are derived from [SearchNEU](https://github.com/sandboxnu/searchneu). See [NOTICE.md](NOTICE.md), which also lists the third-party libraries, and [LICENSE](LICENSE). Course and catalog text is published by Northeastern University and is not covered by the AGPL grant.
 
-There is no store listing in this repository. Build an APK and install it yourself. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 2). Settings shows that version name.
+The [Play Store copy](fastlane/metadata/android/en-US), [Data safety answers](docs/PLAY_DATA_SAFETY.md) and [F-Droid metadata](fdroid/metadata/app.termorganize.yml) are drafts. See the [Android release checklist](docs/RELEASE_CHECKLIST.md) for verification and outstanding approvals. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 3, after code 2 in the earlier release candidate). Settings shows that version name.
 
 Paths below are under `app/src/main/java/app/termorganize/` unless another path is given.
 
@@ -36,7 +36,7 @@ Fall 2026 (`assets/catalog/term-202710.json.gz`) and Spring 2027 (view only, `as
 
 Presets cover morning person, night owl, long weekends, and compact days (`logic/schedule/Schedule.kt`). A short description of the week ("nothing after 4pm", "Fridays off", "in person") is parsed on the device (`logic/nl/PreferencesParser.kt`, `ui/Screens.kt`). Generate builds non-overlapping combinations, scores them, and shows reasons. When nothing fits, the screen lists blockers, conflicts, and move suggestions (`logic/schedule/ScheduleEngine.kt`, `ui/Screens.kt`). A matching semester on a degree plan can fill the schedule (`ui/AppModel.kt`).
 
-**Calendar export.** Use **.ics** to share your schedule with a calendar app. The **Android Calendar** button requests only write access. It also needs read access to find a calendar, so a denied lookup can close the app before it adds any events. Export includes weekly meetings with usable times, days and dates, plus the first final per selected section if it has a valid date. You can also share a PNG listing up to 12 sections and copy selected CRNs to the clipboard (`logic/schedule/ScheduleExport.kt`, `ui/AppModel.kt`, `ui/Screens.kt`).
+**Calendar export.** Share an `.ics` file or add events to a device calendar. Export includes weekly meetings with usable times, days and dates, plus the first final per selected section if it has a valid date. Direct insertion needs read and write access. Choose a visible writable calendar by account and name, then confirm before adding events. You can also share a PNG listing up to 12 sections and copy selected CRNs to the clipboard (`logic/schedule/ScheduleExport.kt`, `ui/AppModel.kt`, `ui/Screens.kt`).
 
 **Degree plan.** Import a degree-audit "View Plan" PDF from the system picker or by opening the file in the app, edit completed and planned courses, and export a PDF in the same layout (`logic/degree/DegreePlan.kt`, `logic/degree/DegreePlanPdf.kt`, `AndroidManifest.xml`, `ui/Screens.kt`). The plan warns about a course added twice and about a missing prerequisite. On a variable-credit plan row, you can step down to zero to record an attempt that earned no credit. That attempt does not satisfy a requirement or prerequisite. Co-ops and courses offered for zero credit still count. You can record that one course counts as another, and ask for suggestions when a number looks retired (`core/model/EquivalenceSuggester.kt`, `ui/Screens.kt`).
 
@@ -59,9 +59,11 @@ Presets cover morning person, night owl, long weekends, and compact days (`logic
 
 Instructor email fields with leading or trailing whitespace are discarded. Inside a field, ASCII spaces, commas, semicolons and angle brackets separate addresses. Other whitespace invalidates the affected address. Each address must have a single `@` and an exact ASCII domain of `northeastern.edu` or `neu.edu`, ignoring case. Subdomains, trailing dots and non-ASCII lookalikes fail the check (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
 
-The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). The **Export data** button in Settings includes both fields in the JSON file when present. Review either file before you share it. The app writes exports to its `cache/share` directory, where copies can remain after sharing.
+The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). The importer skips student names and IDs in View Plan headers. When reading old JSON it ignores the student fields and the original document path. Neither PDF nor JSON export writes those fields. Plan names, course details and notes can still identify you. Review files before sharing. Copies can remain in the app's `cache/share` directory.
 
-The app itself sends that document nowhere, but the manifest leaves Android's backup on (`android:allowBackup="true"` in `AndroidManifest.xml`). If backup is on for the phone, Android may copy the app's data, including an imported plan's student name and ID, to the backup account or to a new phone during setup.
+Android backup is enabled (`android:allowBackup="true"` in `AndroidManifest.xml`). Depending on your settings, Android can copy app data to your backup account or to a new phone. Older backups may contain imported student details.
+
+The [privacy policy](app/src/main/assets/legal/PRIVACY.txt) is available offline under More > Settings and legal > Privacy policy.
 
 Widget state is `widget-schedule.json` in app files (`data/Store.kt`). Downloaded catalogs are `files/catalogs/term-<code>.json` (`data/CatalogStore.kt`). Offering history is `files/course-info/offering-history.json`, and extra course info is `files/course-info/course-info.json` (`logic/offering/OfferingHistoryRepository.kt`, `logic/offering/CourseInfoRepository.kt`).
 
@@ -80,14 +82,14 @@ From `app/build.gradle.kts` and `build.gradle.kts`:
 
 GitHub Actions (`.github/workflows/ci.yml`) uses Temurin 17 and installs `platforms;android-36` and `build-tools;36.0.0`.
 
+Set the paths to the installed JDK and SDK.
+
 ```bash
-export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64   # your JDK 17 path
-
-# local.properties, if the SDK is not already on ANDROID_HOME
-echo "sdk.dir=$HOME/android-sdk" > local.properties
-
-./gradlew test                     # JUnit + Robolectric
-./gradlew :app:lint
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export ANDROID_HOME="$HOME/Android/Sdk"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+./gradlew test  # JUnit + Robolectric
+./gradlew :app:lint :app:lintRelease
 ./gradlew assemble
 ```
 
@@ -96,19 +98,17 @@ echo "sdk.dir=$HOME/android-sdk" > local.properties
 `assemble` writes:
 
 - `app/build/outputs/apk/debug/app-debug.apk`
-- `app/build/outputs/apk/release/app-release.apk`
+- `app/build/outputs/apk/release/app-release-unsigned.apk` without signing inputs, or `app-release.apk` with them
 
-With no `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, the release build is signed with the debug keystore. No signing keys are stored in this repository (`app/build.gradle.kts`).
+Release builds use R8 and resource shrinking. Signing reads four environment variables only. Set `ANDROID_KEYSTORE_PATH` to an absolute path to a private PKCS12 file outside the repository and supply `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` through a secret manager. A partial configuration fails. Leave all four unset for an unsigned build. Add `-PrequireReleaseSigning` to fail if any input is missing. No release falls back to the debug key.
 
 Copy the debug APK to the phone. In Settings, Apps, Special app access, Install unknown apps, allow the file manager. Open the APK and install it. Android Studio can also run the `app` configuration.
 
-[GitHub Actions](.github/workflows/ci.yml) runs three jobs on Ubuntu for each push and pull request.
+GitHub Actions (`.github/workflows/ci.yml`) runs three jobs on Ubuntu for each push and pull request. `android` runs lint, builds the debug APK, compiles the instrumented tests, checks the release Banner code (`tools/verify-banner-release.sh`) and the documented seat wording (`tools/verify-seat-parity.py`), runs `./gradlew test` with no outside network, and uploads the debug APK.
 
-- `android` runs lint, compiles the instrumented tests and runs `./gradlew test` with no outside network. It checks the release Banner code, the documented seat wording and the legal texts in the release APK and app bundle. It uploads only the debug APK.
-- `device` runs the instrumented tests on an offline API 35 emulator.
-- `dashes` checks added lines and tests the guard against local Git histories.
+`release` checks that partial signing fails, builds an unsigned release, then uses a disposable PKCS12 to verify the minified APK and Android App Bundle. It validates the bundle with bundletool and checks every legal asset in both packages. On an isolated API 35 emulator, CI checks that the offline release opens the bundled catalog with its disclaimer, then runs the debug search and Banner address tests. Run `tools/check-release.sh --no-daemon` to check packaging without a device. Add `--emulator` before `--no-daemon` on a clean runner with the API 35 Google APIs x86_64 image and KVM. The script uses `app/build/signing-test/` and removes the temporary key and signed outputs. CI does not use production credentials or publish release artifacts.
 
-The guard fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
+`dashes` checks the Play text and shell scripts. It also fails when an added line has a literal U+2013, U+2014, or U+2212 character. Lines that already had one are left alone until they are edited. Use a plain hyphen, or an escape such as `\u2013` in code. To check committed work locally:
 
 ```bash
 python3 tools/check-dashes.py origin/main...HEAD

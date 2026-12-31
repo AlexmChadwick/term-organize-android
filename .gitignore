@@ -12,4 +12,15 @@ captures/
 *.keystore
 *.p12
 *.pfx
+*.pem
+*.key
+*.cer
+*.cert
+*.crt
+*.der
+*.pkcs12
+keystore.properties
+signing.properties
+.env
+.env.*
 .DS_Store

@@ -3,11 +3,7 @@
 
 package app.termorganize.ui
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -56,6 +52,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -107,7 +104,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
@@ -1315,15 +1311,11 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }
         }
         Text("Export", style = MaterialTheme.typography.titleMedium)
-        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            model.report(if (granted) model.insertCalendar(plan) else "Calendar permission is required to add every meeting.")
-        }
         ChipFlow {
             OutlinedButton(onClick = { share(context, model.exportIcs(plan), "text/calendar") }) { Text(".ics") }
-            OutlinedButton(onClick = {
-                val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
-                if (granted) model.report(model.insertCalendar(plan)) else calendarPermission.launch(Manifest.permission.WRITE_CALENDAR)
-            }) { Text("Android Calendar") }
+            CalendarExportButton(hasSelections = plan.selectedCRNs.isNotEmpty(), onReport = model::report) { destination ->
+                model.insertCalendar(plan, destination)
+            }
             OutlinedButton(onClick = { share(context, model.shareImage(plan), "image/png") }) { Text("Image") }
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
         }
@@ -1983,7 +1975,7 @@ private fun MoreScreen(route: String, model: AppModel, onImportJson: () -> Unit,
             MoreRow("Free rooms", "Rooms that are open right now") { open("more/rooms") }
             MoreRow("Professors", "Who is teaching this term") { open("more/professors") }
             MoreRow("Seat alerts", "Watch a CRN and get notified") { open("more/watch") }
-            MoreRow("Settings and legal", "Theme, backups, and the license") { open("more/settings") }
+            MoreRow("Settings and legal", "Theme, backups, privacy and licenses") { open("more/settings") }
         }
     }
 }
@@ -2197,19 +2189,44 @@ private fun WatchScreen(model: AppModel) {
 }
 
 @Composable
+private fun BundledLicense(title: String, body: String) {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text("Read $title offline")
+    }
+    if (open) {
+        val paragraphs = remember(body) { body.split("\n\n") }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(title) },
+            text = {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(paragraphs) { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
 private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
     val user by model.user.collectAsState()
     val prefs = user.preferences
     val context = LocalContext.current
+    var showPrivacy by remember { mutableStateOf(false) }
     var legalTexts by remember { mutableStateOf(emptyMap<String, String>()) }
     LaunchedEffect(context) {
+        val assets = context.applicationContext.assets
         legalTexts = withContext(Dispatchers.IO) {
-            val files = LegalText.OSS_NOTICES.mapNotNull { it.noticeAsset } + "LICENSE.txt"
+            val files = LegalText.OSS_NOTICES.mapNotNull { it.noticeAsset } + listOf(
+                "LICENSE.txt", "APACHE-2.0.txt", "MPL-2.0.txt", "THIRD_PARTY_NOTICES.txt", "PRIVACY.txt",
+            )
             files.associateWith { file ->
                 try {
-                    context.assets.open("legal/$file").bufferedReader().use { it.readText().trimEnd() }
+                    assets.open("legal/$file").bufferedReader().use { it.readText().trimEnd() }
                 } catch (_: IOException) {
-                    "Could not load this license notice."
+                    "Could not load this document."
                 }
             }
         }
@@ -2237,6 +2254,12 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
         OutlinedButton(onClick = onImportJson, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Import data") }
         Text("Legal", style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.disclaimer), style = MaterialTheme.typography.bodyLarge)
+        TextButton(onClick = { showPrivacy = !showPrivacy }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(if (showPrivacy) "Hide privacy policy" else "Privacy policy")
+        }
+        if (showPrivacy) {
+            legalTexts["PRIVACY.txt"]?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
         Text(
             "Term Organize is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and watchlist rules are derived from SearchNEU. Course data is published by Northeastern University and is not covered by that license. This app is unofficial and is not affiliated with Northeastern University or Sandbox.",
             style = MaterialTheme.typography.bodyMedium,
@@ -2250,16 +2273,16 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
             onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(LegalText.SOURCE_CODE_URL))) },
             modifier = Modifier.heightIn(min = 48.dp),
         ) { Text("View source code") }
-        legalTexts["LICENSE.txt"]?.let { license ->
-            Text("GNU AGPL-3.0-only", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Text(license.take(1800) + if (license.length > 1800) "…" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        legalTexts["LICENSE.txt"]?.let { BundledLicense("GNU AGPL-3.0-only", it) }
         Text("Open source licenses", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
         Text(
             "These libraries keep their own licenses. They are not part of the AGPL grant.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        legalTexts["APACHE-2.0.txt"]?.let { BundledLicense("Apache License 2.0", it) }
+        legalTexts["MPL-2.0.txt"]?.let { BundledLicense("Mozilla Public License 2.0", it) }
+        legalTexts["THIRD_PARTY_NOTICES.txt"]?.let { BundledLicense("additional third-party notices", it) }
         LegalText.OSS_NOTICES.forEach { notice ->
             Column(
                 modifier = Modifier.semantics { isTraversalGroup = true },

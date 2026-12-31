@@ -1318,14 +1318,14 @@ class CatalogAndDegreePresentationTests {
         val plan = DegreePlan(
             name = "Plan",
             isPrimary = true,
-            importedFrom = "pdf",
+            printedAt = 123L,
             completed = listOf(DegreePlanCourse.of(key("CS 1800"), "", 4.0)),
             terms = listOf(DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(DegreePlanCourse.of(key("CS 3000"), "", 4.0)))),
         )
         val copy = DegreePlanEditing.duplicate(plan, listOf(plan.name))
         assertEquals("Plan copy", copy.name)
         assertFalse(copy.isPrimary)
-        assertNull(copy.importedFrom)
+        assertNull(copy.printedAt)
         assertNotEquals(plan.id, copy.id)
         assertNotEquals(plan.completed[0].id, copy.completed[0].id)
         assertNotEquals(plan.terms[0].id, copy.terms[0].id)

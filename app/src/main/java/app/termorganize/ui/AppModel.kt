@@ -17,6 +17,7 @@ import android.provider.CalendarContract
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import app.termorganize.core.banner.BannerProvider
 import app.termorganize.core.banner.appBannerProvider
 import app.termorganize.core.banner.BannerParsers
@@ -78,6 +79,7 @@ import app.termorganize.logic.offering.CourseInfoStore
 import app.termorganize.logic.offering.OfferingFetching
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.offering.OfferingHistoryRepository
+import app.termorganize.logic.schedule.CalendarDestination
 import app.termorganize.logic.schedule.PlanEditing
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
@@ -123,7 +125,9 @@ class AppModel internal constructor(
     constructor(app: Application) : this(app, appBannerProvider())
 
     private val bundledCache = HashMap<String, TermCatalog>()
-    private val dao = AppDatabase.create(app).userDao()
+    private val database = AppDatabase.create(app)
+    private val dao = database.userDao()
+    private val userWrites = Mutex()
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
@@ -184,12 +188,7 @@ class AppModel internal constructor(
 
     private fun adopt(catalog: TermCatalog) {
         val clamped = CreditSync.clampSaved(_user.value, catalog)
-        if (clamped !== _user.value) {
-            _user.value = clamped
-            viewModelScope.launch(Dispatchers.IO) {
-                dao.upsert(UserRow(json = UserJson.encode(clamped)))
-            }
-        }
+        if (clamped !== _user.value) update { clamped }
         _index.value = CatalogIndex.build(catalog)
         _status.value = ""
         _syncLabel.value = ""
@@ -406,11 +405,30 @@ class AppModel internal constructor(
     private fun currentTermCode(): String =
         _index.value?.term?.code ?: catalogs.defaultTermCode() ?: CatalogStore.bundledTermCodes.max()
 
-    fun update(block: (UserData) -> UserData) {
+    private fun update(block: (UserData) -> UserData) {
         val next = block(_user.value)
+        // Only the seat worker writes outside this model. Keep its latest observations.
+        saveUser(next) { latest -> next.copy(watchlist = latest.watchlist) }
+    }
+
+    private fun updateWatches(change: (List<WatchItem>) -> List<WatchItem>) {
+        fun edit(data: UserData) = data.copy(watchlist = change(data.watchlist))
+        saveUser(edit(_user.value), ::edit)
+    }
+
+    private fun saveUser(next: UserData, edit: (UserData) -> UserData) {
+        // Keep synchronous UI edits (including generated IDs) in order. Room serializes
+        // each read and write with the worker, which uses a separate connection.
         _user.value = next
-        viewModelScope.launch(Dispatchers.IO) {
-            dao.upsert(UserRow(json = UserJson.encode(next)))
+        viewModelScope.launch {
+            userWrites.withLock {
+                val saved = database.withTransaction {
+                    val latest = dao.get()?.let { UserJson.decode(it.json) } ?: UserData()
+                    edit(latest).also { dao.upsert(UserRow(json = UserJson.encode(it))) }
+                }
+                // A newer UI edit may already be waiting for its turn.
+                _user.compareAndSet(next, saved)
+            }
         }
     }
 
@@ -699,7 +717,7 @@ class AppModel internal constructor(
         updateDegree(planId) { it.copy(substitutions = it.substitutions + substitution) }
     }
 
-    fun removeWatch(id: String) = update { it.copy(watchlist = it.watchlist.filter { item -> item.id != id }) }
+    fun removeWatch(id: String) = updateWatches { watches -> watches.filterNot { it.id == id } }
 
     fun setAppPreferences(block: (app.termorganize.logic.degree.AppPreferences) -> app.termorganize.logic.degree.AppPreferences) {
         update { it.copy(preferences = block(it.preferences)) }
@@ -799,15 +817,14 @@ class AppModel internal constructor(
     fun watch(section: CourseSection, title: String) {
         val term = _index.value?.term?.code ?: return
         val item = newWatchItem(section, title, term)
-        update { data ->
-            if (data.watchlist.any { it.id == item.id }) data
-            else data.copy(watchlist = data.watchlist + item)
+        updateWatches { watches ->
+            if (watches.any { it.id == item.id }) watches else watches + item
         }
     }
 
-    fun importText(name: String, text: String) {
+    private fun importText(text: String) {
         try {
-            val parsed = DegreePlanFormat.parse(text, name)
+            val parsed = DegreePlanFormat.parse(text)
             update { data ->
                 val primary = data.degreePlans.isEmpty()
                 data.copy(degreePlans = data.degreePlans.map { it.copy(isPrimary = if (primary) false else it.isPrimary) } + parsed.plan.copy(isPrimary = primary || parsed.plan.isPrimary))
@@ -821,17 +838,15 @@ class AppModel internal constructor(
     fun importUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val resolver = getApplication<Application>().contentResolver
-            val name = uri.lastPathSegment ?: "plan.pdf"
             val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@launch
-            val text = if (name.endsWith(".pdf", true) || bytes.size >= 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte()) {
-                DegreePlanPdf.textFrom(bytes) ?: bytes.decodeToString()
-            } else bytes.decodeToString()
-            withContext(Dispatchers.Main) { importText(name, text) }
+            // A provider document ID can contain a full path. Only inspect the file contents.
+            val text = DegreePlanPdf.textFrom(bytes) ?: bytes.decodeToString()
+            withContext(Dispatchers.Main) { importText(text) }
         }
     }
 
     fun exportPlanPdf(plan: DegreePlan): Uri {
-        val bytes = DegreePlanPdf.render(plan, includeStudent = plan.studentName != null)
+        val bytes = DegreePlanPdf.render(plan)
         return writeShare("${plan.name.ifBlank { "Degree Plan" }} \u2013 view-plan.pdf", bytes, "application/pdf")
     }
 
@@ -843,14 +858,13 @@ class AppModel internal constructor(
         return writeShare("$name.ics", text.toByteArray(), "text/calendar")
     }
 
-    /** Writes every weekly meeting and every final into the device calendar. */
-    fun insertCalendar(plan: SchedulePlan): String {
+    fun insertCalendar(plan: SchedulePlan, destination: CalendarDestination): String {
         val index = _index.value ?: return "Open a catalog before adding classes to the calendar."
         val (events, summary) = ScheduleExporter.events(plan, index)
-        return when (val outcome = ScheduleExporter.insertAll(getApplication(), events)) {
+        return when (val outcome = ScheduleExporter.insertAll(getApplication(), events, destination)) {
             is ScheduleCalendarOutcome.Added ->
                 "Added ${outcome.count} events (${summary.weeklyMeetings} meetings, ${summary.finalExams} finals)."
-            ScheduleCalendarOutcome.NothingToAdd -> "There are no scheduled classes to export yet."
+            ScheduleCalendarOutcome.NothingToAdd -> EMPTY_CALENDAR_MESSAGE
             ScheduleCalendarOutcome.Denied -> "Calendar permission is required to add every meeting."
             is ScheduleCalendarOutcome.Failed -> outcome.message
         }
@@ -986,8 +1000,8 @@ class AppModel internal constructor(
             val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }?.decodeToString() ?: return@launch
             val decoded = runCatching { UserJson.decode(text) }.getOrNull() ?: return@launch
             withContext(Dispatchers.Main) {
-                _user.value = decoded
-                dao.upsert(UserRow(json = UserJson.encode(decoded)))
+                // Restoring a backup replaces the entire document, including its watches.
+                saveUser(decoded) { decoded }
                 publishWidget()
             }
         }
