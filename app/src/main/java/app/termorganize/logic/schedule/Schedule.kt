@@ -797,7 +797,8 @@ object SchedulePreferenceRules {
         return reasons
     }
 
-    fun isFull(section: CourseSection) = section.seatCapacity > 0 && !section.isOpen
+    // Preserve the unlimited-section exception only when there is no queue.
+    private fun isFull(section: CourseSection) = section.isFull && (section.seatCapacity > 0 || section.isWaitlisted)
 
     fun tooClose(a: CourseSection, aMeetings: List<Meeting>, b: CourseSection, bMeetings: List<Meeting>, minutes: Int): Boolean {
         if (minutes <= 0 || a.isOnline || b.isOnline) return false
@@ -1000,11 +1001,11 @@ object SchedulePreferenceRules {
         }
         when (p.seats) {
             SeatPolicy.ANY -> Unit
-            SeatPolicy.OPEN_ONLY -> pro("All sections open", "chair.lounge")
+            SeatPolicy.OPEN_ONLY -> if (sections.all { it.isOpen }) pro("All sections open", "chair.lounge")
             SeatPolicy.WAITLIST_OK -> {
                 val waitlisted = sections.count { isFull(it) }
-                if (waitlisted == 0) pro("All sections open", "chair.lounge")
-                else con(if (waitlisted == 1) "1 waitlisted section" else "$waitlisted waitlisted sections", "chair.lounge")
+                if (sections.all { it.isOpen }) pro("All sections open", "chair.lounge")
+                else if (waitlisted > 0) con(if (waitlisted == 1) "1 waitlisted section" else "$waitlisted waitlisted sections", "chair.lounge")
             }
         }
         for (block in p.blockedTimes) {

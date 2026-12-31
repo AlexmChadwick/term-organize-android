@@ -700,6 +700,15 @@ class LogicTests {
         assertEquals("office@neu.edu", Instructor.institutionalEmail("office@neu.edu"))
     }
 
+    @Test fun instructorAddressesRejectWhitespaceAtTheEdges() {
+        for (domain in listOf("neu.edu", "northeastern.edu")) {
+            for (space in listOf(" ", "\t", "\r\n", "\u00a0")) {
+                assertNull(Instructor.institutionalEmail("office@$domain$space"))
+                assertNull(Instructor.institutionalEmail("${space}office@$domain"))
+            }
+        }
+    }
+
     @Test fun instructorEmailRequiresAnExactInstitutionalDomain() {
         assertNull(Instructor.institutionalEmail("test@husky.neu.edu"))
         assertNull(Instructor.institutionalEmail("test@ece.northeastern.edu"))

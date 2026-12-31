@@ -318,7 +318,19 @@ class SchedulePreferencesFilterTests {
         assertEquals(setOf(setOf("INPERSON"), setOf("FULL")), crnSets(generate(listOf(course), prefs)))
     }
 
-    @Test fun sectionsWithoutASeatLimitAreNeverFull() {
+    @Test fun aQueueBlocksOpenOnlyEvenWithNoSeatOrWaitlistCapacity() {
+        val queued = section("PIN", "CS", "3000", listOf(1), 9.0, 10.0, seats = 5, capacity = 0).copy(waitlistCount = 2)
+        val input = course("CS", "3000", listOf(queued))
+        assertEquals("Waitlist 2", queued.waitlistLabel)
+        assertEquals(0, queued.openSeats)
+        assertEquals(0, generate(listOf(input), SchedulePreferences(seats = SeatPolicy.OPEN_ONLY)).totalFound)
+        assertEquals(0, generate(listOf(input), SchedulePreferences(seats = SeatPolicy.WAITLIST_OK)).totalFound)
+        val saved = GeneratedSchedule.measured(listOf(queued), SchedulePreferences(seats = SeatPolicy.OPEN_ONLY))
+        assertEquals(1, saved.fullSections)
+        assertFalse(saved.reasons.any { it.text == "All sections open" })
+    }
+
+    @Test fun sectionsWithoutASeatLimitOrQueuePassTheSeatPreference() {
         val course = course("CS", "3000", listOf(section("OPEN", "CS", "3000", listOf(1), 9.0, 10.0, seats = 0, capacity = 0)))
         val prefs = SchedulePreferences(seats = SeatPolicy.OPEN_ONLY)
         assertEquals(1, generate(listOf(course), prefs).totalFound)
