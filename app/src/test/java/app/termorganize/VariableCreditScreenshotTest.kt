@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -63,6 +64,11 @@ class VariableCreditScreenshotTest {
         compose.onNodeWithContentDescription("Fewer credits for CS 8982").performClick()
         compose.onNodeWithText("Credits: 4 (1 to 8)", substring = false).assertExists()
         compose.onAllNodesWithText("Credits:", substring = true).assertCountEquals(1)
+        chosen = 1.0
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Fewer credits for CS 8982").assertIsNotEnabled()
+        chosen = 4.0
+        compose.waitForIdle()
         compose.onNodeWithText("4.0 hours", substring = false).assertExists()
         compose.waitForIdle()
         save(draw(), "variable-credits-light.png")

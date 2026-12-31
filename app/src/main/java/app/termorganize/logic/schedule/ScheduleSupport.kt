@@ -1088,6 +1088,7 @@ object ScheduleReorderSuggestions {
         degreePlan: DegreePlan,
         term: Term,
         history: OfferingHistory,
+        offeredForZero: (CourseKey) -> Boolean = { false },
         prerequisites: (CourseKey) -> PrerequisiteLookup,
     ): List<ScheduleReorderOption> {
         val origin = degreePlan.sorted().termMatching(term) ?: return emptyList()
@@ -1096,7 +1097,7 @@ object ScheduleReorderSuggestions {
         if (candidates.isEmpty()) return emptyList()
         val found = DegreePlanReordering.suggestions(
             degreePlan, origin.id, candidates, history, prerequisites, degreePlan.declaredEquivalences,
-            firstRowPerCourse = true,
+            firstRowPerCourse = true, offeredForZero = offeredForZero,
         )
         return preferSingleMoves(found).map { option(it, origin) }
     }

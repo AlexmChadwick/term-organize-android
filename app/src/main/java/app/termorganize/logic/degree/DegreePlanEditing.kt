@@ -56,10 +56,33 @@ object DegreePlanEditing {
     fun scheduleName(semester: DegreePlanTerm, existing: List<String>): String =
         uniqueName("${semester.name} plan", existing)
 
+    /** Points substitutions that name a row at that row's copy. [courseIds] maps old ids to new ones. */
+    fun remapped(substitutions: List<RequirementSubstitution>, courseIds: Map<String, String>): List<RequirementSubstitution> =
+        substitutions.map { substitution ->
+            val change = substitution.change as? SubstitutionChange.CountCourse ?: return@map substitution
+            val copied = change.rowId?.let { courseIds[it] } ?: return@map substitution
+            substitution.copy(change = change.copy(rowId = copied))
+        }
+
+    /** The same semesters and courses under new ids, with row substitutions following their rows. */
+    internal fun withFreshIds(plan: DegreePlan): DegreePlan {
+        val courseIds = HashMap<String, String>()
+        fun fresh(course: DegreePlanCourse): DegreePlanCourse {
+            val id = UUID.randomUUID().toString()
+            courseIds[course.id] = id
+            return course.copy(id = id)
+        }
+        val completed = plan.completed.map(::fresh)
+        val terms = plan.terms.map { term ->
+            term.copy(id = UUID.randomUUID().toString(), courses = term.courses.map(::fresh))
+        }
+        return plan.copy(completed = completed, terms = terms, substitutions = remapped(plan.substitutions, courseIds))
+    }
+
     /** A copy with fresh identifiers, named "<name> copy" (numbered when that name is taken). */
     fun duplicate(plan: DegreePlan, existingNames: List<String>): DegreePlan {
         val now = System.currentTimeMillis()
-        return plan.copy(
+        return withFreshIds(plan).copy(
             id = UUID.randomUUID().toString(),
             name = uniqueName("${plan.name} copy", existingNames),
             isPrimary = false,
@@ -67,10 +90,6 @@ object DegreePlanEditing {
             printedAt = null,
             createdAt = now,
             updatedAt = now,
-            completed = plan.completed.map { it.copy(id = UUID.randomUUID().toString()) },
-            terms = plan.terms.map { term ->
-                term.copy(id = UUID.randomUUID().toString(), courses = term.courses.map { it.copy(id = UUID.randomUUID().toString()) })
-            },
         )
     }
 

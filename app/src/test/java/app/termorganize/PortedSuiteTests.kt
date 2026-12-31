@@ -188,7 +188,7 @@ class CourseCatalogParserTests {
         val info = CourseInfo(key("CS 2100"), "PDI 1", 4.0, 4.0, equivalents = listOf(key("CS 2510"), key("CS 2100"), key("CS 2510"), key("CS 2000")), sourceTerm = "202710")
         assertEquals(listOf(key("CS 2000"), key("CS 2510")), info.equivalents)
         assertEquals("4 credits", info.creditsLabel)
-        assertEquals("1–4 credits", CourseInfo(key("CS 4973"), "Topics", 1.0, 4.0, sourceTerm = "202710").creditsLabel)
+        assertEquals("1\u20134 credits", CourseInfo(key("CS 4973"), "Topics", 1.0, 4.0, sourceTerm = "202710").creditsLabel)
         assertNull(CourseInfo(key("CS 4973"), "Topics", sourceTerm = "202710").creditsLabel)
     }
 }
@@ -632,6 +632,25 @@ class EquivalenceSuggesterTests {
         key("CS 2100") to "Program Design and Implementation 1",
         key("CS 4550") to "Web Development",
     )
+
+    @Test fun onlyDirectAlternativesCountOncePerDependentCourse() {
+        val retired = key("CS 2510")
+        val tree = Requisite.or(listOf(
+            Requisite.course(retired),
+            either("CS 2100", "CS 2100"),
+            Requisite.and(listOf(Requisite.course(key("DS 2500")), Requisite.test("Placement", 80.0))),
+        ))
+        val listing = PrerequisiteListing(key("CS 3000"), tree)
+        val prerequisites = listOf(
+            listing, listing,
+            PrerequisiteListing(retired, tree),
+            PrerequisiteListing(key("CS 3200"), Requisite.course(retired)),
+        )
+        val result = EquivalenceSuggester.suggestions(retired, prerequisites, { true }, minimumTogether = 1)
+        assertEquals(key("CS 2100"), result.single().candidate)
+        assertEquals(1, result.single().together)
+        assertEquals(2, result.single().total)
+    }
 
     @Test fun suggestsTheCurrentCoursesListedBesideTheRetiredOne() {
         val found = EquivalenceSuggester.suggestions(key("CS 2510"), catalog, { it in current })
@@ -1336,7 +1355,7 @@ class CatalogAndDegreePresentationTests {
         assertEquals(24 * 60 - 1, wrapped.minutes)
         assertEquals("Tuesday at 2:30 PM", RoomAvailability.Moment(2, 14 * 60 + 30).label)
         val today = listOf(booking("CS 3000", 600, 665), booking("MATH 1341", 720, 780))
-        assertEquals("Next: CS 3000, 10:00 – 11:05 AM", RoomsText.followUpNote(RoomAvailability.Status.Free(600), today))
+        assertEquals("Next: CS 3000, 10:00 \u2013 11:05 AM", RoomsText.followUpNote(RoomAvailability.Status.Free(600), today))
         assertEquals("No more classes today.", RoomsText.followUpNote(RoomAvailability.Status.Free(null), today))
         assertEquals("No classes are scheduled here today.", RoomsText.followUpNote(RoomAvailability.Status.Free(null), emptyList()))
         val busy = RoomAvailability.status(today, 620) as RoomAvailability.Status.Busy
