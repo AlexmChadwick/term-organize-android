@@ -9,6 +9,9 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,8 +22,11 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import app.termorganize.core.banner.FakeBannerClient
 import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
+import app.termorganize.data.CatalogStore
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.ui.AddCourseContent
@@ -31,6 +37,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -38,6 +45,7 @@ import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -66,9 +74,9 @@ class AddCoursePlanTest {
         termsReady.complete(Unit)
     }
 
-    private fun loadedModel(): AppModel {
+    private fun loadedModel(restoration: StateRestorationTester = StateRestorationTester(rule)): AppModel {
         val model = rule.runOnUiThread { ViewModelProvider(rule.activity)[AppModel::class.java] }
-        rule.setContent {
+        restoration.setContent {
             // Exercise the editor and search together without a second Android window.
             Box {
                 DegreePlanEditor(model, onImportPdf = {}) { plan, term, _ ->
@@ -111,6 +119,79 @@ class AddCoursePlanTest {
         assertEquals(1, model.degreePlanSnapshot().terms.count { it.code == "202710" })
     }
 
+    @Test fun semesterSearchDoesNotCacheAnUnrelatedDownload() {
+        val model = loadedModel()
+        val store = CatalogStore(File(rule.activity.filesDir, "catalogs"))
+        val older = Term("202610", "Fall 2025 Semester")
+        val course = Course("ZZZZ", "9001", "First version")
+        store.save(TermCatalog(term = older, courses = listOf(course)))
+        model.addCourseSearchState("CS 3000", DegreePlanTerm(season = PlanSeason.SPRING, year = 2027))
+        store.save(TermCatalog(term = older, courses = listOf(course.copy(title = "New version"))))
+        val fall = DegreePlanTerm(season = PlanSeason.FALL, year = 2025)
+        assertEquals("New version", model.addCourseSearchState(course.code, fall).searchIndex?.course(course.key)?.title)
+    }
+
+    @Test fun mergedSearchDoesNotRetainEveryDownloadedIndex() {
+        val model = loadedModel()
+        val store = CatalogStore(File(rule.activity.filesDir, "catalogs"))
+        val course = Course("ZZZZ", "9001", "First version")
+        val terms = listOf("202630", "202610", "202530").map { Term(it, "Term $it") }
+        terms.forEach { store.save(TermCatalog(term = it, courses = listOf(course))) }
+        val future = DegreePlanTerm(season = PlanSeason.FALL, year = 2030)
+        fun title() = model.addCourseSearchState(course.code, future).results.first { it.course.key == course.key }.course.title
+        assertEquals("First version", title())
+        store.save(TermCatalog(term = terms.first(), courses = listOf(course.copy(title = "New version"))))
+        assertEquals("New version", title())
+    }
+
+    @Test fun catalogAddKeepsFixedAndVariableCreditChoices() {
+        val model = loadedModel()
+        rule.runOnIdle {
+            model.addDegreePlan()
+            val id = model.user.value.degreePlans.single().id
+            model.addTerm(id, PlanSeason.SPRING, 2027)
+            val termId = model.user.value.degreePlans.single().terms.single().id
+            model.addCourseToSemester(id, termId, Course("CS", "2001", "Lab", minCredits = 1.0, maxCredits = 1.0))
+            model.addCourseToSemester(
+                id, termId, Course("CS", "4999", "Research", minCredits = 1.0, maxCredits = 6.0, creditHours = 3.0),
+            )
+        }
+        val (lab, research) = model.user.value.degreePlans.single().terms.single().courses
+        assertEquals("Lab", lab.title)
+        assertEquals(1.0, lab.credits, 0.0)
+        assertNull(lab.creditLow)
+        assertNull(lab.creditHigh)
+        assertEquals("Research", research.title)
+        assertEquals(3.0, research.credits, 0.0)
+        assertEquals(1.0, research.creditLow!!, 0.0)
+        assertEquals(6.0, research.creditHigh!!, 0.0)
+    }
+
+    @Test fun restoringTheEditorKeepsThePlanSemesterAndQuery() {
+        val restoration = StateRestorationTester(rule)
+        val model = loadedModel(restoration)
+        rule.runOnIdle {
+            model.addDegreePlan()
+            val id = model.user.value.degreePlans.single().id
+            model.addTerm(id, PlanSeason.FALL, 2026)
+            model.addTerm(id, PlanSeason.SPRING, 2027)
+            model.duplicateDegree(id)
+        }
+        val (primary, copy) = model.user.value.degreePlans
+        rule.onNodeWithText(copy.name).performScrollTo().performClick()
+        rule.onAllNodesWithTag("add-course-button")[1].performScrollTo().performClick()
+        rule.onNodeWithTag("add-course-field").performTextReplacement("ZZZZ 9999")
+        restoration.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText(copy.name).assertIsSelected()
+        rule.onNodeWithTag("add-course-field").assert(hasText("ZZZZ 9999"))
+        awaitTag("add-by-code")
+        rule.onNodeWithTag("add-by-code").performClick()
+        val plans = model.user.value.degreePlans
+        assertEquals(primary, plans.first())
+        assertTrue(plans.last().terms.first().courses.isEmpty())
+        assertEquals(CourseKey("ZZZZ", "9999"), plans.last().terms.last().courses.single().key)
+    }
+
     @Test fun openQuerySwitchesFromMergedResultsToANewlyLoadedSemester() {
         termsReady.complete(Unit)
         val model = loadedModel()
@@ -130,6 +211,14 @@ class AddCoursePlanTest {
         rule.onNodeWithTag("add-course-result").assertDoesNotExist()
         rule.onNodeWithText("Add CS 3000").assertExists()
         rule.onNodeWithText("The Fall 2027 catalog is unavailable.", substring = true).assertDoesNotExist()
+
+        rule.onNodeWithTag("add-course-field").performTextReplacement("CS 2001")
+        awaitTag("add-by-code")
+        rule.onNodeWithTag("add-by-code").performClick()
+        val lab = model.user.value.degreePlans.single().terms.single().courses.single()
+        assertEquals("Lab for CS 2000", lab.title)
+        assertEquals(1.0, lab.credits, 0.0)
+        rule.onNodeWithText("Add CS 2001 to Fall 2027 for 1 credit.").assertExists()
     }
 
     @Test fun bothAddActionsStayInTheDuplicateUntilItsSemesterDisappears() {
@@ -165,6 +254,12 @@ class AddCoursePlanTest {
         assertEquals(listOf(CourseKey("CS", "3000"), CourseKey("ZZZZ", "9999")), edited.terms.first().courses.map { it.key })
         assertEquals(4.0, edited.terms.first().courses.last().credits, 0.0)
         assertEquals(copy.terms.last(), edited.terms.last())
+
+        val duplicate = rule.onNodeWithText("Already in Fall 2026. Adding it again keeps both copies.")
+        duplicate.assertExists()
+        rule.onNodeWithTag("add-by-code").performClick()
+        duplicate.assertExists()
+        assertEquals(2, model.user.value.degreePlans.last().terms.first().courses.count { it.key == CourseKey("ZZZZ", "9999") })
 
         rule.runOnIdle { model.updateDegree(copy.id) { it.copy(terms = it.terms.drop(1)) } }
         field.assertDoesNotExist()

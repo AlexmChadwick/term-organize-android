@@ -5,7 +5,11 @@ package app.termorganize
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -65,6 +69,41 @@ class AddCourseDialogTest {
     private fun advanceSearch() {
         rule.mainClock.advanceTimeBy(300)
         rule.waitForIdle()
+    }
+
+    private fun assertPolite(text: String) {
+        rule.onNodeWithText(text).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test fun searchAndNoMatchArePoliteLiveRegions() {
+        val lookup = CompletableDeferred<AddCourseSearchState>()
+        show { lookup.await() }
+        field.performTextReplacement("Unlisted title")
+        advanceSearch()
+        assertPolite("Searching…")
+        lookup.complete(AddCourseSearchState(hasCatalogs = true))
+        advanceSearch()
+        assertPolite("No courses match \"Unlisted title\".")
+    }
+
+    @Test fun catalogAndCodeAddsAnnounceSuccessUntilTheNextEdit() {
+        show { if (it == "CS 3000") match else AddCourseSearchState(hasCatalogs = true) }
+        field.performTextReplacement("CS 3000")
+        advanceSearch()
+        row.performClick()
+        assertPolite("Added CS 3000 to Spring 2027")
+        field.performTextReplacement("CS 3520")
+        advanceSearch()
+        rule.onNodeWithText("Added CS 3000 to Spring 2027").assertDoesNotExist()
+        assertPolite("Add CS 3520 to Spring 2027 for 4 credits.")
+        button.performClick()
+        assertPolite("Added CS 3520 to Spring 2027")
+        field.performTextReplacement("CS 4999")
+        advanceSearch()
+        rule.onNodeWithText("Added CS 3520 to Spring 2027").assertDoesNotExist()
+        field.performImeAction()
+        advanceSearch()
+        assertPolite("Added CS 4999 to Spring 2027")
     }
 
     @Test fun editInvalidatesTheRowAndDoneWaitsForTheMatchingLookupOnce() {

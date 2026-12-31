@@ -160,6 +160,24 @@ class DegreePlanCatalogTests {
         assertEquals("Already in your completed courses. Adding it again keeps both copies.", planNote(lab, plan, term))
     }
 
+    @Test fun aLaterZeroCreditAttemptMattersEvenWhenTheFirstCopyEarnedCredit() {
+        val course = course("CS", "3000", "Algorithms")
+        val fall = semester(PlanSeason.FALL, 2026, "CS 3000")
+        val spring = semester(PlanSeason.SPRING, 2027).copy(
+            courses = listOf(DegreePlanCourse.of(course.key, course.title, 0.0)),
+        )
+        val summer = semester(PlanSeason.SUMMER_A, 2027)
+        val plan = DegreePlan(name = "Plan", terms = listOf(fall, spring, summer))
+        assertEquals(
+            "Already planned in Fall 2026. Adding it again keeps both copies.",
+            planNote(course, plan, summer),
+        )
+        assertEquals(
+            "Already in your completed courses. Adding it again keeps both copies.",
+            planNote(course, plan.copy(completed = fall.courses), summer),
+        )
+    }
+
     @Test fun planNoteNamesWhereTheCourseAlreadySits() {
         val algorithms = course("CS", "3000", "Algorithms")
         val fall2026 = semester(PlanSeason.FALL, 2026, "CS 3000")
