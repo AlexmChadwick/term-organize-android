@@ -5,6 +5,7 @@ AndroidX: The Android Open Source Project
 Kotlin: Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors.
 Kotlin collections: Derived from GWT, (C) 2007-08 Google Inc.
 Kotlin UnsignedJVM: Derived from Guava's UnsignedLongs, (C) 2011 The Guava Authors
+JetBrains Java Annotations: JetBrains s.r.o.
 Ktor: JetBrains s.r.o.
 OkHttp and Okio: Square, Inc.
 Guava ListenableFuture and AutoService annotations: Google LLC and the project authors
