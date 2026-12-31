@@ -4,7 +4,7 @@
 
 | Step | Status | Evidence or remaining action |
 | --- | --- | --- |
-| 1. Review existing work | done | [Draft #44](https://github.com/AlexmChadwick/term-organize-android/pull/44) includes [#39](https://github.com/AlexmChadwick/term-organize-android/pull/39) through [3bde564](https://github.com/AlexmChadwick/term-organize-android/commit/3bde5640d0623efc9ddefba7d82ff959aa070447). Review #39 first. |
+| 1. Review existing work | done | [Draft #44](https://github.com/AlexmChadwick/term-organize-android/pull/44) includes [#39](https://github.com/AlexmChadwick/term-organize-android/pull/39) through [842f158](https://github.com/AlexmChadwick/term-organize-android/commit/842f1586ead14148e4eda19902f285036a736395). Review #39 first. |
 | 2. Check app identity | done | `app.termorganize`, version 1.1.0, code 3, min SDK 26, compile and target SDK 36. The existing GitHub draft `v1.1.0-rc.1` used code 2. Do not ship its files. |
 | 3. Confirm Play history | needs Alex | Check every track and App Bundle Explorer for the package, highest used code and signing identity. If 3 is taken or too low, increment it in Gradle, the verifier, changelog filename, F-Droid metadata and docs. Rerun all checks. |
 | 4. Check sources and notices | done | Settings displays the AGPL-3.0 source offer and opens the [Android repository](https://github.com/AlexmChadwick/term-organize-android). `SettingsRowTest` checks the text and browser intent. `LegalNoticesTest` checks the exact URL, the offer in [NOTICE.md](../NOTICE.md) and the full AGPL-3.0-only, Apache 2.0 and MPL 2.0 texts. Settings opens these licenses offline. Keep the notices, license and original catalogs intact. |
