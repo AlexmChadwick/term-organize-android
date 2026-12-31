@@ -1,6 +1,3 @@
-import com.android.build.api.variant.HasHostTestsBuilder
-import com.android.build.api.variant.HostTestBuilder
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -13,7 +10,11 @@ fun signingValue(name: String): String? =
     System.getenv(name)?.takeIf { it.isNotBlank() }
         ?: findProperty(name)?.toString()?.takeIf { it.isNotBlank() }
 
+val releaseSmoke = providers.gradleProperty("releaseSmoke").orNull == "true"
+
 android {
+    // AGP registers instrumentation tasks for only one build type per invocation.
+    testBuildType = if (releaseSmoke) "release" else "debug"
     namespace = "app.termorganize"
     compileSdk = 36
     buildToolsVersion = "36.0.0"
@@ -83,12 +84,20 @@ android {
     }
 
     sourceSets {
+        // The existing suites need the debug Banner override. Keep those sources
+        // and their fixtures out of both release test compilations.
         getByName("test") {
             assets.srcDir("src/main/assets")
-            java.srcDir("src/testSupport/java")
+            java.setSrcDirs(emptyList<String>())
         }
+        maybeCreate("testDebug").java.srcDirs("src/test/java", "src/testSupport/java")
+        maybeCreate("testRelease").java.srcDir("src/releaseSmoke/java")
         getByName("androidTest") {
-            java.srcDir("src/testSupport/java")
+            if (releaseSmoke) {
+                java.setSrcDirs(listOf("src/releaseSmoke/java"))
+            } else {
+                java.srcDir("src/testSupport/java")
+            }
         }
     }
 
@@ -111,24 +120,14 @@ tasks.withType<Test>().configureEach {
     }
 }
 
-tasks.register("prepareDebugUnitTests") {
-    val debugUnitTests = provider { tasks.named<Test>("testDebugUnitTest").get() }
-    dependsOn(debugUnitTests.map { it.taskDependencies.getDependencies(it) })
-    doLast {
-        // Resolve test runtime artifacts before CI enters the network namespace.
-        debugUnitTests.get().inputs.files.files
-    }
-}
-
-androidComponents {
-    beforeVariants(selector().withBuildType("release")) { builder ->
-        // Release unit tests stay off. Robolectric resolves activities from the
-        // release-manifest resource APK, and ui-test-manifest is debugImplementation,
-        // so ComponentActivity is missing. Release unit tests do not run R8 anyway.
-        // https://github.com/robolectric/robolectric/pull/4736
-        // https://developer.android.com/develop/ui/compose/testing#setup
-        // https://github.com/android/compose-samples/issues/969
-        (builder as HasHostTestsBuilder).hostTests.getValue(HostTestBuilder.UNIT_TEST_TYPE).enable = false
+for (variant in listOf("Debug", "Release")) {
+    tasks.register("prepare${variant}UnitTests") {
+        val tests = provider { tasks.named<Test>("test${variant}UnitTest").get() }
+        dependsOn(tests.map { it.taskDependencies.getDependencies(it) })
+        doLast {
+            // Resolve test runtime artifacts before CI enters the network namespace.
+            tests.get().inputs.files.files
+        }
     }
 }
 

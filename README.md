@@ -1,8 +1,8 @@
 # Term Organize for Android
 
-**Unofficial.** Term Organize is not affiliated with or endorsed by Northeastern University. It is not an official audit, registration, or advising tool.
+**Unofficial.** Term Organize is not affiliated with or endorsed by Northeastern University or Sandbox. It is not an official audit, registration, or advising tool.
 
-This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern courses, building a weekly schedule, and checking a degree plan against catalog requirements. It is an Android port of [Term Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize). The in-app disclaimer (`app/src/main/res/values/strings.xml`) also says it is not affiliated with Sandbox. Course listings come from Northeastern's public Banner class search. Program pages, when you load one, come from the public academic catalog.
+This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern courses, building a weekly schedule, and checking a degree plan against catalog requirements. It is an Android port of [Term Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize). Course listings come from Northeastern's public Banner class search. Program pages, when you load one, come from the public academic catalog.
 
 The app is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and seat-alert rules are derived from [SearchNEU](https://github.com/sandboxnu/searchneu). See [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE). Course and catalog text is published by Northeastern University and is not covered by the AGPL grant.
 
@@ -59,9 +59,9 @@ Presets cover morning person, night owl, long weekends, and compact days (`logic
 
 ## Instructor emails and your data
 
-Instructor email addresses are kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The check is ASCII and case-insensitive, and the domain must be the whole domain: `husky.neu.edu`, `ece.northeastern.edu`, a trailing dot, a second `@`, and non-ASCII lookalikes are dropped. Several addresses in one field are split on spaces, commas, semicolons, and angle brackets. Only the exact-domain ones are kept. An obfuscated string that is not one of those addresses is dropped with the rest (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
+Instructor email addresses must have the exact ASCII domain `northeastern.edu` or `neu.edu`, ignoring case. The filter rejects fields with leading or trailing whitespace. Within a field, spaces, commas, semicolons and angle brackets separate addresses. Subdomains, a trailing dot, a second `@` and non-ASCII lookalikes in the domain are rejected (`core/model/Models.kt`, `Instructor.institutionalEmail`). The app applies the filter to Banner results (`core/banner/Banner.kt`) and when loading or saving catalogs (`data/CatalogStore.kt`).
 
-The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). They stay in the on-device document.
+The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). JSON backups also include saved plan details. Check both kinds of export before sharing. Android backup is enabled in `AndroidManifest.xml`.
 
 Widget state is `widget-schedule.json` in app files (`data/Store.kt`). Downloaded catalogs are `files/catalogs/term-<code>.json` (`data/CatalogStore.kt`). Offering history is `files/course-info/offering-history.json`, and extra course info is `files/course-info/course-info.json` (`logic/offering/OfferingHistoryRepository.kt`, `logic/offering/CourseInfoRepository.kt`).
 
@@ -89,26 +89,35 @@ echo "sdk.dir=$HOME/android-sdk" > local.properties
 ./gradlew assemble
 ```
 
-`./gradlew test` runs the debug unit-test variant. Release unit tests are not registered: Compose hosts need `ui-test-manifest`, and that dependency stays on `debugImplementation` so the test activity is not in the release APK (`app/build.gradle.kts`). `:app:testDebugUnitTest` runs the same suite.
+`./gradlew test` runs the debug suite (`:app:testDebugUnitTest`) and the release Robolectric smoke test (`:app:testReleaseUnitTest`). Debug fixtures and the Compose test activity stay out of the release APK.
 
 `assemble` writes:
 
 - `app/build/outputs/apk/debug/app-debug.apk`
 - `app/build/outputs/apk/release/app-release.apk`
 
-With no `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD`, the release build is signed with the debug keystore. No signing keys are stored in this repository (`app/build.gradle.kts`).
+The release build uses the debug keystore unless all four signing settings are supplied through environment variables or Gradle properties (`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`). Release minification is disabled (`app/build.gradle.kts`).
 
 Copy the debug APK to the phone. In Settings, Apps, Special app access, Install unknown apps, allow the file manager. Open the APK and install it. Android Studio can also run the `app` configuration.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `./gradlew test`, lint, and `assembleDebug` on Ubuntu with JDK 17, and uploads the debug APK. The same lint task locally is `./gradlew :app:lint`.
+The [CI workflow](.github/workflows/ci.yml) runs two jobs on Ubuntu with JDK 17.
+
+- `android` checks production sources for `FakeBannerClient`, runs `tools/verify-seat-parity.py` and `tools/verify-banner-release.sh`, runs `:app:lint`, builds and uploads the debug APK and compiles the debug instrumentation tests. It runs `./gradlew --offline --no-daemon test` with only loopback networking. The job also tests the JUnit report checker.
+- `release-smoke` checks airplane mode, network routes and connectivity on a fresh API 35 emulator. It runs release instrumentation first, then the debug UI test in a separate Gradle invocation.
+
+Both jobs use `tools/verify_test_results.py` to require a passing `offlineReleaseJourney` in the release results. The host job also requires passing debug tests.
 
 Unit tests read the bundled catalogs because the test source set includes `src/main/assets` (`app/build.gradle.kts`). The loader accepts `catalog/term-<code>.json.gz` or `catalog/term-<code>.json`, and decompresses gzip bytes (`ui/AppModel.kt`).
 
-`app/src/androidTest` has one instrumented test (`AppInstrumentedTest.kt`). It needs a device:
+Instrumentation targets debug by default. Run the debug UI test on a device with `./gradlew :app:connectedDebugAndroidTest`.
+
+For release smoke testing, use a fresh, disposable emulator with airplane mode on and Wi-Fi and mobile data off. The test writes a schedule to the Room database (`term-organize.db`), a widget snapshot (`files/widget-schedule.json`), a test catalog under `files/catalogs/`, and an ICS file and JSON backup under `cacheDir/share/`. Loading a term also starts on-device AppSearch indexing. Run release instrumentation separately because Gradle creates instrumentation tasks for one build type at a time.
 
 ```bash
-./gradlew :app:connectedDebugAndroidTest
+./gradlew -PreleaseSmoke=true :app:connectedReleaseAndroidTest
 ```
+
+The device test launches `MainActivity` and makes changes to its `AppModel` on the main thread. The API 33 Robolectric test constructs the model directly and checks that the live Banner provider rejects the host JVM. Both load the bundled catalog, search, add a course, generate a schedule, pin a section by CRN and check its recurring event in the ICS export. They export a JSON backup, verify deletion and restoration in Room, then switch terms and reopen the cached catalog. Neither test drives screen controls or writes to the device calendar.
 
 ## License
 

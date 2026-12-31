@@ -311,6 +311,7 @@ data class Instructor(
         }
 
         fun institutionalEmail(email: String?): String? = email
+            ?.takeIf { it == it.trim() }
             ?.split(emailSeparators)
             ?.filter(::isInstitutionalAddress)
             ?.joinToString(" ")
@@ -371,7 +372,7 @@ data class CourseSection(
         waitlistCount > 0 -> "Waitlist $waitlistCount"
         else -> null
     }
-    val availabilityLabel: String get() = if (seatsRemaining <= 0) "Full" else if (isWaitlisted) "Waitlist" else "Open"
+    val availabilityLabel: String get() = if (isOpen) "Open" else if (seatsRemaining > 0) "Waitlist" else "Full"
     val hasWaitlist: Boolean get() = waitlistCapacity > 0
     val isFull: Boolean get() = !isOpen
     val isOnline: Boolean
