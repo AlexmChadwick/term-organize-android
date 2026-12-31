@@ -5,11 +5,11 @@ package app.termorganize
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -38,6 +38,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -75,7 +76,12 @@ class AddCoursePlanTest {
     }
 
     private fun loadedModel(restoration: StateRestorationTester = StateRestorationTester(rule)): AppModel {
-        val model = rule.runOnUiThread { ViewModelProvider(rule.activity)[AppModel::class.java] }
+        val model = rule.runOnUiThread {
+            // Like MainActivity, bind to this test's application instead of a prior test's cached factory.
+            val factory = ViewModelProvider.AndroidViewModelFactory(rule.activity.application)
+            ViewModelProvider(rule.activity, factory)[AppModel::class.java]
+        }
+        assertSame(rule.activity.application, model.getApplication<TermOrganizeApp>())
         restoration.setContent {
             // Exercise the editor and search together without a second Android window.
             Box {
@@ -121,10 +127,11 @@ class AddCoursePlanTest {
 
     @Test fun semesterSearchDoesNotCacheAnUnrelatedDownload() {
         val model = loadedModel()
-        val store = CatalogStore(File(rule.activity.filesDir, "catalogs"))
+        val store = CatalogStore(File(rule.activity.application.filesDir, "catalogs"))
         val older = Term("202610", "Fall 2025 Semester")
         val course = Course("ZZZZ", "9001", "First version")
         store.save(TermCatalog(term = older, courses = listOf(course)))
+        assertTrue(model.degreePlanSnapshot().terms.any { it.code == older.code })
         model.addCourseSearchState("CS 3000", DegreePlanTerm(season = PlanSeason.SPRING, year = 2027))
         store.save(TermCatalog(term = older, courses = listOf(course.copy(title = "New version"))))
         val fall = DegreePlanTerm(season = PlanSeason.FALL, year = 2025)
@@ -133,10 +140,12 @@ class AddCoursePlanTest {
 
     @Test fun mergedSearchDoesNotRetainEveryDownloadedIndex() {
         val model = loadedModel()
-        val store = CatalogStore(File(rule.activity.filesDir, "catalogs"))
+        val store = CatalogStore(File(rule.activity.application.filesDir, "catalogs"))
         val course = Course("ZZZZ", "9001", "First version")
         val terms = listOf("202630", "202610", "202530").map { Term(it, "Term $it") }
         terms.forEach { store.save(TermCatalog(term = it, courses = listOf(course))) }
+        val codes = model.degreePlanSnapshot().terms.map { it.code }
+        assertTrue(codes.containsAll(terms.map { it.code }))
         val future = DegreePlanTerm(season = PlanSeason.FALL, year = 2030)
         fun title() = model.addCourseSearchState(course.code, future).results.first { it.course.key == course.key }.course.title
         assertEquals("First version", title())
