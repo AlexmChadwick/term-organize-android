@@ -147,7 +147,8 @@ class ControlAccessibilityTest {
         more.assertIsNotEnabled().assert(twoCredits)
         fewer.assertIsEnabled().assert(twoCredits)
         rule.onNodeWithContentDescription("More credits for CS 4973").assertIsEnabled().assert(oneCredit)
-        rule.onNodeWithContentDescription("Remove CS 4973 (2)").assertTextEquals("Remove").performClick()
+        rule.onNodeWithContentDescription("Remove CS 4973").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithContentDescription("Remove CS 4973 (2)").assertTextEquals("Remove").assertHeightIsAtLeast(48.dp).performClick()
         assertEquals(listOf(second.id), removed)
     }
 }

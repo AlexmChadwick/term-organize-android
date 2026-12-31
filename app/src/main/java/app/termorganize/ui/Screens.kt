@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -139,6 +140,7 @@ import app.termorganize.core.model.PrerequisiteListing
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.NUPath
 import app.termorganize.core.model.Requisite
+import app.termorganize.core.model.Term
 import app.termorganize.core.model.TimeOfDay
 import app.termorganize.logic.degree.CourseNumberLimit
 import app.termorganize.logic.degree.DegreeAudit
@@ -153,6 +155,7 @@ import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -369,6 +372,25 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
     val user by model.user.collectAsState()
     val terms by model.availableTerms.collectAsState()
     val sync by model.syncLabel.collectAsState()
+    HomeContent(index, user, terms, sync, status, loading, { model.openTerm(it) }, { model.refreshOpenTerm() }, open)
+}
+
+/**
+ * Home without its model. The term chips, the loading or refresh line, and the counts keep their space
+ * while the catalog loads, so the buttons under them stay put when it arrives.
+ */
+@Composable
+internal fun HomeContent(
+    index: CatalogIndex?,
+    user: UserData,
+    terms: List<Term>,
+    sync: String,
+    status: String,
+    loading: Boolean,
+    openTerm: (Term) -> Unit,
+    refresh: () -> Unit,
+    open: (String) -> Unit,
+) {
     val plan = user.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() }
     val next = remember(plan, index) {
         val meetings = plan?.selectedCRNs.orEmpty().mapNotNull { index?.section(it) }.flatMap { section ->
@@ -391,25 +413,27 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
     ) {
         Text("Term Organize", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
         Text(index?.term?.name ?: "Catalog", style = MaterialTheme.typography.titleLarge)
-        if (terms.isNotEmpty()) {
-            Row(
-                Modifier
-                    .layout { measurable, constraints ->
-                        val extra = 16.dp.roundToPx()
-                        val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + extra * 2))
-                        layout(constraints.maxWidth, placeable.height) { placeable.placeRelative(-extra, 0) }
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            if (terms.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .layout { measurable, constraints ->
+                            val extra = 16.dp.roundToPx()
+                            val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + extra * 2))
+                            layout(constraints.maxWidth, placeable.height) { placeable.placeRelative(-extra, 0) }
+                        }
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    terms.forEach { term ->
+                        FilterChip(
+                            selected = term.code == index?.term?.code,
+                            onClick = { openTerm(term) },
+                            label = { Text(if (term.college == app.termorganize.core.model.Term.College.NEU) term.shortName else term.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
                     }
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                terms.forEach { term ->
-                    FilterChip(
-                        selected = term.code == index?.term?.code,
-                        onClick = { model.openTerm(term) },
-                        label = { Text(if (term.college == app.termorganize.core.model.Term.College.NEU) term.shortName else term.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
                 }
             }
         }
@@ -418,12 +442,14 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
             Text(sync, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text(stringResource(R.string.disclaimer), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (loading) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(status.ifBlank { "Loading the catalog…" }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (index != null) {
-            TextButton(onClick = { model.refreshOpenTerm() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh this term from Banner") }
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (loading) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(status.ifBlank { "Loading the catalog…" }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (index != null) {
+                TextButton(onClick = refresh, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh this term from Banner") }
+            }
         }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -440,13 +466,14 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
                 }
             }
         }
-        val loadedIndex = index
-        if (loadedIndex != null) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Stat(loadedIndex.courses.size.toString(), "courses", Modifier.weight(1f))
-                Stat(loadedIndex.catalog.sections.size.toString(), "sections", Modifier.weight(1f))
-                Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (index != null) {
+                Stat(index.courses.size.toString(), "courses", Modifier.weight(1f))
+                Stat(index.catalog.sections.size.toString(), "sections", Modifier.weight(1f))
+            } else {
+                repeat(2) { Spacer(Modifier.weight(1f)) }
             }
+            Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
         }
         Button(onClick = { open("search") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Search the catalog") }
         OutlinedButton(onClick = { open("schedule") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open the schedule builder") }
@@ -1147,7 +1174,7 @@ internal data class ScheduleStamp(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) -> Unit) {
+internal fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) -> Unit) {
     val user by model.user.collectAsState()
     val index by model.index.collectAsState()
     val term = index?.term?.code
@@ -1535,7 +1562,7 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
+internal fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     val user by model.user.collectAsState()
     val index by model.index.collectAsState()
     val program by model.program.collectAsState()
