@@ -63,7 +63,7 @@ The app does not create an account and does not upload plans, searches, or the w
 
 The app itself sends that document nowhere, but the manifest leaves Android's backup on (`android:allowBackup="true"` in `AndroidManifest.xml`). If backup is on for the phone, Android may copy the app's data, including an imported plan's student name and ID, to the backup account or to a new phone during setup.
 
-The [privacy policy](app/src/main/assets/legal/PRIVACY.txt) is available offline under More > Settings and legal > Privacy policy. Opening a degree plan can send individual course codes to Banner to check details and past offerings. Watches can trigger background lookups even if notifications are blocked. Turn off Background seat checks in Settings to stop those requests.
+The [privacy policy](app/src/main/assets/legal/PRIVACY.txt) is available offline under More > Settings and legal > Privacy policy.
 
 Widget state is `widget-schedule.json` in app files (`data/Store.kt`). Downloaded catalogs are `files/catalogs/term-<code>.json` (`data/CatalogStore.kt`). Offering history is `files/course-info/offering-history.json`, and extra course info is `files/course-info/course-info.json` (`logic/offering/OfferingHistoryRepository.kt`, `logic/offering/CourseInfoRepository.kt`).
 

@@ -1,10 +1,10 @@
 Term Organize is an unofficial course planner. It is not affiliated with Northeastern University or Sandbox.
 
-Look up a course by number, title, instructor or CRN. Filter sections by campus, meeting time, credits or open seats. See which prerequisites are listed and whether a waitlist has formed.
+Look up a course by number, title, instructor or CRN. Find courses by minimum credits, campus, meeting time or open seats. See which prerequisites are listed and whether a waitlist has formed.
 
-Build a week that fits around your other commitments. Generate and compare schedules without overlapping classes. See the week on a grid, share a calendar file or check the next class on your home screen.
+Generate and compare schedules without overlapping classes. See the week on a grid, share a calendar file or check the next class on your home screen.
 
-Plan beyond one term. Import a View Plan PDF, edit a semester and compare your courses with published program requirements. Check for repeated courses and missing prerequisites before meeting with an advisor.
+PDF import reads only uncompressed text PDFs in View Plan format. Edit a semester and compare your courses with published program requirements. Check for repeated courses and missing prerequisites before meeting with an advisor.
 
 The app includes Fall 2026 and Spring 2027 course snapshots. You can search those offline. It uses Northeastern's public Banner and academic catalog sites for updates, course details and program requirements. A watchlist can check for openings in the background. Seat counts can change between checks.
 
