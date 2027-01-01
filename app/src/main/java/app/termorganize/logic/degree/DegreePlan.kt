@@ -523,6 +523,7 @@ object DegreePlanAnalysis {
         title: String,
         enteredCredits: Double,
         listed: Course? = null,
+        explicitZero: Boolean = enteredCredits == 0.0,
     ): DegreePlanCourse {
         val parsedKey = CourseKey.parse(code)
         val seeded = VariableCredits.seedChosen(listed, enteredCredits)
@@ -535,7 +536,7 @@ object DegreePlanAnalysis {
             fallbackLabel,
             creditLow = seeded.low,
             creditHigh = seeded.high,
-        )
+        ).copy(explicitZero = seeded.credits == 0.0 && explicitZero)
     }
 
     private fun planRows(plan: DegreePlan): List<DegreePlanCourse> =
@@ -714,7 +715,12 @@ object DegreePlanAutofill {
         for (plan in ordered) {
             val candidates = plan.terms.mapNotNull { planTerm ->
                 val rows = missing(planTerm.courses.mapNotNull { course ->
-                    course.key?.let { SyncedRow(it, course.manualCRN, course.credits, course.creditLow, course.creditHigh) }
+                    course.key?.let {
+                        SyncedRow(
+                            it, course.manualCRN, course.credits, course.creditLow, course.creditHigh,
+                            explicitZero = course.credits == 0.0 && course.zeroIsExplicit,
+                        )
+                    }
                 })
                 if (rows.isEmpty()) null else Triple(planTerm, rows, abs(planTerm.monthIndex - target))
             }
@@ -738,6 +744,7 @@ object DegreePlanAutofill {
                     credits,
                     lows,
                     highs,
+                    courseExplicitZeros = offered.map { it.explicitZero },
                 )
             }
             if (isExact) exact += suggestion else closest += suggestion
@@ -851,11 +858,13 @@ object DegreePlanAutofill {
                         else -> null
                     }
                     val keepRange = choice == null || (course == null && section == null && choice.low == null)
-                    target[at] = claimed.copy(
+                    val next = claimed.copy(
                         credits = choice?.credits ?: claimed.credits,
                         creditLow = if (keepRange) claimed.creditLow else choice?.low,
                         creditHigh = if (keepRange) claimed.creditHigh else choice?.high,
-                    )
+                    ).keepingExplicitZero(claimed)
+                    val recorded = next.credits == 0.0 && row.credits != null && row.zeroIsExplicit
+                    target[at] = if (recorded) next.copy(explicitZero = true) else next
                     continue
                 }
                 added += DegreePlanCourse.of(
@@ -866,7 +875,7 @@ object DegreePlanAutofill {
                     crn = row.manualCRN,
                     creditLow = credits.low,
                     creditHigh = credits.high,
-                )
+                ).copy(explicitZero = credits.credits == 0.0 && row.credits != null && row.zeroIsExplicit)
             }
             terms[position] = terms[position].copy(courses = added)
             draft = draft.copy(terms = terms)

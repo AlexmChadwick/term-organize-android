@@ -31,14 +31,17 @@ internal fun PlanCourse.matchingCRNs(section: CourseSection?): List<String?> {
 }
 
 /** A section replaces a zero default that it excludes. A zero outside the old range records an attempt. */
-internal fun PlanCourse.sectionChoice(section: CourseSection?): VariableCredits.Seed? {
-    val allowsZero = creditLow == 0.0 || creditHigh == 0.0
-    return VariableCredits.sectionChoice(section, credits, keepZero = explicitZero || !allowsZero)
-}
+internal fun PlanCourse.sectionChoice(section: CourseSection?): VariableCredits.Seed? =
+    VariableCredits.sectionChoice(section, credits, keepZero = zeroIsExplicit)
+
+/** Keeps a chosen zero chosen when a new range would make it look like a seeded default. */
+internal fun DegreePlanCourse.keepingExplicitZero(from: DegreePlanCourse): DegreePlanCourse =
+    if (credits == 0.0 && from.zeroIsExplicit && !zeroIsExplicit) copy(explicitZero = true) else this
 
 /**
  * The range a degree row can be edited in, or null when its hours are fixed or not known.
- * A pinned section's own limits come first. The course's range applies when the section lists none.
+ * A pinned section's own limits come first, then those of the generated section on the paired
+ * row in [schedules]. The course's range applies when the section lists none.
  */
 internal fun DegreePlan.creditRange(
     row: DegreePlanCourse, index: CatalogIndex?, schedules: List<SchedulePlan> = emptyList(),
@@ -50,7 +53,14 @@ internal fun DegreePlan.creditRange(
             term.degreePlanBannerCode == catalog.term.code && term.courses.any { it.id == row.id }
         }
     }
-    val section = pin?.let { open?.section(it) }?.takeIf { it.courseKey == row.key }
+    val section = if (pin != null) {
+        open?.section(pin)?.takeIf { it.courseKey == row.key }
+    } else {
+        terms.firstNotNullOfOrNull { term ->
+            open?.takeIf { it.term.code == term.degreePlanBannerCode }
+                ?.let { CreditSync.generatedSection(schedules, term, row.id, it::section) }
+        }?.second
+    }
     val choice = VariableCredits.sectionChoice(section, row.credits)
     val listed = row.key?.let { open?.course(it) }?.takeIf { it.isVariableCredit }
     val low = if (choice != null) choice.low else row.creditLow ?: listed?.minCredits
@@ -76,7 +86,10 @@ object CreditSync {
                 val index = term.courses.indexOfFirst { it.id == courseId }
                 if (index < 0) return@map term
                 val row = term.courses[index]
-                val next = row.with(row.limits(term, catalogIndex, credits) ?: chosen(row.hours, credits))
+                val code = term.degreePlanBannerCode
+                val generated = catalogIndex(code)?.takeIf { it.term.code == code }
+                    ?.let { generatedSection(data.plans, term, courseId, it::section) }?.second
+                val next = row.with(row.limits(term, catalogIndex, credits, generated) ?: chosen(row.hours, credits))
                 touched = term to next
                 term.copy(courses = term.courses.toMutableList().also { it[index] = next })
             },
@@ -131,13 +144,16 @@ object CreditSync {
                 if (term.degreePlanBannerCode != catalog.term.code) return@termLoop term
                 var termChanged = false
                 val courses = term.courses.map { row ->
-                    val section = row.manualCRN?.let { byCRN[it] }?.takeIf { it.courseKey == row.key }
-                    val choice = VariableCredits.sectionChoice(section, row.credits)
+                    val pinned = row.manualCRN?.let { byCRN[it] }?.takeIf { it.courseKey == row.key }
+                    // Pairs against the saved schedules, as they stood before this refresh.
+                    val generated = generatedSection(data.plans, term, row.id) { byCRN[it] }
+                    val keepZero = generated == null || row.zeroIsExplicit || generated.first.zeroIsExplicit
+                    val choice = VariableCredits.sectionChoice(pinned ?: generated?.second, row.credits, keepZero)
                     val next = if (choice != null) {
                         row.copy(credits = choice.credits, creditLow = choice.low, creditHigh = choice.high)
                     } else {
                         clampDegree(row, row.key?.let { byKey[it] })
-                    }
+                    }.keepingExplicitZero(row)
                     if (next != row) termChanged = true
                     next
                 }
@@ -169,7 +185,7 @@ object CreditSync {
         val degreeIndex = term.courses.indexOfFirst { it.id == source.id }
         return plans.map { plan ->
             if (plan.termCode != code) return@map plan
-            val index = aligned(plan, term.courses, catalogIndex(code)).firstOrNull { it.second == degreeIndex }?.first
+            val index = aligned(plan, term.courses, lookup(catalogIndex, code)).firstOrNull { it.second == degreeIndex }?.first
                 ?: return@map plan
             val row = plan.courses[index]
             val limits = plan.limits(row, catalogIndex, source.credits)
@@ -185,25 +201,49 @@ object CreditSync {
         val termIndex = degree.terms.indexOfFirst { it.degreePlanBannerCode == schedule.termCode }
         if (termIndex < 0) return degree
         val term = degree.terms[termIndex]
-        val index = aligned(schedule, term.courses, catalogIndex(schedule.termCode)).firstOrNull { it.first == scheduleIndex }?.second
+        val section = lookup(catalogIndex, schedule.termCode)
+        val index = aligned(schedule, term.courses, section).firstOrNull { it.first == scheduleIndex }?.second
             ?: return degree
         val credits = source.credits ?: return degree
         val row = term.courses[index]
-        val limits = row.limits(term, catalogIndex, credits)
+        val generated = section?.takeIf { row.manualCRN == null }?.let { schedule.creditSection(source, it) }
+        val limits = row.limits(term, catalogIndex, credits, generated)
         val next = row.with(limits ?: mirrored(row.hours, source.hours, credits, row.manualCRN != null))
         val terms = degree.terms.toMutableList()
         terms[termIndex] = term.copy(courses = term.courses.toMutableList().also { it[index] = next })
         return degree.copy(terms = terms)
     }
 
+    /** Section lookup in the catalog of a Banner term, or null when that catalog is not loaded. */
+    private fun lookup(catalogIndex: (String) -> CatalogIndex?, code: String): ((String) -> CourseSection?)? =
+        catalogIndex(code)?.takeIf { it.term.code == code }?.let { it::section }
+
+    /**
+     * The schedule row and generated section that supply limits to an unpinned degree row, without
+     * pinning it. [section] looks up the term's catalog. The primary schedule wins when several match.
+     */
+    internal fun generatedSection(
+        plans: List<SchedulePlan>, term: DegreePlanTerm, courseId: String, section: (String) -> CourseSection?,
+    ): Pair<PlanCourse, CourseSection>? {
+        val at = term.courses.indexOfFirst { it.id == courseId }
+        if (at < 0 || term.courses[at].manualCRN != null) return null
+        val inTerm = plans.filter { it.termCode == term.degreePlanBannerCode }.sortedByDescending { it.isPrimary }
+        for (plan in inTerm) {
+            val match = aligned(plan, term.courses, section).firstOrNull { it.second == at } ?: continue
+            val row = plan.courses[match.first]
+            return plan.creditSection(row, section)?.let { row to it }
+        }
+        return null
+    }
+
     /** Pairs rows as they stood before an edit, so changing a row to or from zero still reaches its partner. */
     private fun aligned(
-        schedule: SchedulePlan, degree: List<DegreePlanCourse>, index: CatalogIndex?,
+        schedule: SchedulePlan, degree: List<DegreePlanCourse>, section: ((String) -> CourseSection?)?,
     ): List<Pair<Int, Int>> {
         val used = HashSet<Int>()
         val pairs = mutableListOf<Pair<Int, Int>>()
         for ((scheduleIndex, row) in schedule.courses.withIndex()) {
-            val crns = row.matchingCRNs(schedule.creditSection(row, index))
+            val crns = row.matchingCRNs(section?.let { schedule.creditSection(row, it) })
             val degreeIndex = crns.firstNotNullOfOrNull { crn ->
                 degree.indices.firstOrNull { i ->
                     i !in used && degree[i].key == row.key && degree[i].manualCRN == crn &&
@@ -228,7 +268,10 @@ object CreditSync {
         copy(credits = hours.credits, creditLow = hours.low, creditHigh = hours.high, explicitZero = hours.credits == 0.0)
 
     private fun DegreePlanCourse.with(hours: Hours) =
-        copy(credits = hours.credits ?: credits, creditLow = hours.low, creditHigh = hours.high)
+        copy(
+            credits = hours.credits ?: credits, creditLow = hours.low, creditHigh = hours.high,
+            explicitZero = (hours.credits ?: credits) == 0.0,
+        )
 
     /** [credits] inside the limits the catalog lists for a row. Null when the catalog does not settle it. */
     private fun listed(section: CourseSection?, course: Course?, credits: Double): Hours? {
@@ -243,11 +286,11 @@ object CreditSync {
     }
 
     private fun DegreePlanCourse.limits(
-        term: DegreePlanTerm, catalogIndex: (String) -> CatalogIndex?, credits: Double,
+        term: DegreePlanTerm, catalogIndex: (String) -> CatalogIndex?, credits: Double, generated: CourseSection?,
     ): Hours? {
         val code = term.degreePlanBannerCode
         val index = catalogIndex(code)?.takeIf { it.term.code == code }
-        val section = manualCRN?.let { index?.section(it) }?.takeIf { it.courseKey == key }
+        val section = manualCRN?.let { index?.section(it) }?.takeIf { it.courseKey == key } ?: generated
         return listed(section, key?.let { index?.course(it) }, credits)
     }
 

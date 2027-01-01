@@ -42,6 +42,8 @@ data class PlanCourse(
     val id: CourseKey get() = key
     val manualCRN: String? get() = crn?.trim()?.takeIf { it.isNotEmpty() }
     val isVariableCredit: Boolean get() = app.termorganize.core.model.VariableCredits.isVariable(creditLow, creditHigh)
+    /** A zero is a default only when the row's range starts at zero and no edit recorded it. */
+    val zeroIsExplicit: Boolean get() = explicitZero || (creditLow != 0.0 && creditHigh != 0.0)
 }
 
 @Serializable
@@ -204,6 +206,8 @@ data class DegreePlanCourse(
 ) {
     val manualCRN: String? get() = crn?.trim()?.takeIf { it.isNotEmpty() }
     val isVariableCredit: Boolean get() = app.termorganize.core.model.VariableCredits.isVariable(creditLow, creditHigh)
+    /** A zero is a default only when the row's range starts at zero and no edit recorded it. */
+    val zeroIsExplicit: Boolean get() = explicitZero || (creditLow != 0.0 && creditHigh != 0.0)
     val isCoop: Boolean get() = isCoop(key, title)
 
     /**
@@ -608,7 +612,10 @@ class UserDataStore(var data: UserData = UserData()) {
     fun scheduleForDegreePlan(semester: DegreePlanTerm, termCode: String): ScheduleFromDegree? {
         val rows = semester.courses.mapNotNull { course ->
             course.key?.let { key ->
-                SyncedRow(key, course.manualCRN, course.credits, course.creditLow, course.creditHigh)
+                SyncedRow(
+                    key, course.manualCRN, course.credits, course.creditLow, course.creditHigh,
+                    explicitZero = course.credits == 0.0 && course.zeroIsExplicit,
+                )
             }
         }
         if (rows.isEmpty()) return null

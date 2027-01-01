@@ -1728,6 +1728,8 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         val parsedKey = CourseKey.parse(code)
         val listedCourse = parsedKey?.let { index?.course(it) }
         val enteredCredits = DegreePlanAnalysis.draftCredits(credits, listedCourse)
+        // A blank or untouched Hours field saves the course's default, not a chosen zero.
+        val explicitZero = enteredCredits == 0.0 && !credits.isNullOrBlank()
         val hoursHint = DegreePlanAnalysis.draftCreditsHint(listedCourse, unusable = enteredCredits == null)
         OutlinedTextField(
             credits ?: enteredCredits?.let(CreditFormatter::number).orEmpty(),
@@ -1750,7 +1752,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 val hours = enteredCredits ?: return@Button
                 model.addCompleted(
                     plan.id,
-                    DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse),
+                    DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse, explicitZero),
                 )
             }) { Text("Completed") }
             val next = DegreePlanAutofill.nextSemesters(plan, 1).firstOrNull()
@@ -1762,7 +1764,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     model.addPlanned(
                         plan.id,
                         termId,
-                        DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse),
+                        DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse, explicitZero),
                     )
                 }) { Text("Next semester") }
             }
@@ -2011,6 +2013,7 @@ private fun CourseRow(
         )
     } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
     val termName = if (completed) null else plan.terms.getOrNull(termIndex)?.shortName
+    val user by model.user.collectAsState()
     DegreeCourseRow(
         plan = plan,
         course = course,
@@ -2020,6 +2023,7 @@ private fun CourseRow(
         offeredForZero = { courseInfo.offeredForZero(it, index) },
         onSetCredits = { model.setDegreeCredits(plan.id, course.id, it) },
         onRemove = { model.removeDegreeCourse(plan.id, course.id) },
+        schedules = user.plans,
     )
 }
 
@@ -2033,6 +2037,7 @@ internal fun DegreeCourseRow(
     offeredForZero: (CourseKey) -> Boolean = { false },
     onSetCredits: (Double) -> Unit = {},
     onRemove: () -> Unit = {},
+    schedules: List<app.termorganize.logic.degree.SchedulePlan> = emptyList(),
 ) {
     val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName, offeredForZero)
     val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)
@@ -2049,7 +2054,7 @@ internal fun DegreeCourseRow(
                 if (course.title.isNotBlank()) {
                     Text(course.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                val range = plan.creditRange(course, index)
+                val range = plan.creditRange(course, index, schedules)
                 if (range != null) {
                     CreditStepper(courseLabel, course.credits, range.first, range.second, allowsZero = true, onChange = onSetCredits)
                 } else {
