@@ -372,6 +372,11 @@ class PreferencesSentenceTests {
         assertEquals(done, SchedulePreferences(latestEnd = TimeLimit(17 * 60, PreferenceStrength.REQUIRED)), parse(done))
     }
 
+    @Test fun aRefusalOrWishInTheNextSentenceNamesNoCommitment() {
+        assertBlocks("Tuesdays 1-3. I have no preference")
+        assertBlocks("Tuesdays 1-3. I have nothing else")
+    }
+
     @Test fun aContrastStopsWeekdaysFromSpreadingInEitherDirection() {
         for (contrast in listOf("however", "whereas", "otherwise")) {
             val forward = "On Fridays, nothing before 10, $contrast I need to be done by 5"
