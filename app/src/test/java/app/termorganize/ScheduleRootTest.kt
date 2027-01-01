@@ -65,6 +65,11 @@ class ScheduleRootTest {
     private val equivalent = CourseKey("ZZQA", "1001")
     private val stalled = CourseKey("ZZQA", "9004")
     private var summerResponse: CompletableDeferred<Unit>? = null
+    private val terms = mutableListOf(
+        Term("202730", "Spring 2027 Semester"), Term("202710", "Fall 2026 Semester"), Term("202650", "Summer Full 2026 Semester"),
+    )
+    private var newestResponse: CompletableDeferred<Unit>? = null
+    private val stalledOfferingStarted = CompletableDeferred<Unit>()
     private val partner = CourseKey("AACE", "6000")
     private val requests = java.util.concurrent.CopyOnWriteArrayList<List<CourseKey>>()
 
@@ -84,12 +89,17 @@ class ScheduleRootTest {
 
     @get:Rule(order = 1)
     val fakeBannerRule = FakeBannerRule {
-        object : FakeBannerClient(
-            listOf(Term("202730", "Spring 2027 Semester"), Term("202710", "Fall 2026 Semester"), Term("202650", "Summer Full 2026 Semester")),
-        ) {
+        object : FakeBannerClient() {
+            override suspend fun fetchTerms(): List<Term> = terms.toList()
+
             override suspend fun fetchOfferedCourses(term: String, courses: List<CourseKey>): Set<CourseKey> {
                 requests.add(courses)
                 if (term == "202650") summerResponse?.await()
+                if (term == "202750") newestResponse?.await()
+                if (stalled in courses) {
+                    stalledOfferingStarted.complete(Unit)
+                    awaitCancellation()
+                }
                 return if (term == "202710") courses.intersect(setOf(fallOnly, missingPrerequisite, needsEquivalent)) else emptySet()
             }
 
@@ -293,6 +303,39 @@ class ScheduleRootTest {
         val degree = movePlan(fallOnly)
         model.update { it.copy(plans = listOf(plan), degreePlans = listOf(degree)) }
         summerResponse = CompletableDeferred()
+        runTest {
+            val result = model.scheduleMoves(plan, degree, index, listOf(fallOnly), StandardTestDispatcher(testScheduler))
+            assertTrue(result.historyKnown)
+            assertTrue("Offered in Fall 2026" in result.options.single().reasons)
+        }
+    }
+
+    @Test fun aStalledNewestTermKeepsCachedOlderTerms() {
+        terms.add(0, Term("202750", "Summer Full 2027 Semester"))
+        openSchedule()
+        val index = model.index.value!!
+        val plan = model.user.value.plans.single().copy(courses = listOf(PlanCourse(fallOnly)), selectedCRNs = emptyList())
+        val degree = movePlan(fallOnly)
+        model.update { it.copy(plans = listOf(plan), degreePlans = listOf(degree)) }
+        newestResponse = CompletableDeferred<Unit>().apply { completeExceptionally(java.io.IOException("unreachable")) }
+        runBlocking { model.scheduleMoves(plan, degree, index, listOf(fallOnly)) }
+        newestResponse = CompletableDeferred()
+        runTest {
+            val result = model.scheduleMoves(plan, degree, index, listOf(fallOnly), StandardTestDispatcher(testScheduler))
+            assertTrue(result.historyKnown)
+            assertTrue("Offered in Fall 2026" in result.options.single().reasons)
+        }
+    }
+
+    @Test fun cachedTermsAnswerWhileTheDegreeLookupHoldsTheLock() {
+        openSchedule()
+        val index = model.index.value!!
+        val plan = model.user.value.plans.single().copy(courses = listOf(PlanCourse(fallOnly)), selectedCRNs = emptyList())
+        val degree = movePlan(fallOnly)
+        model.update { it.copy(plans = listOf(plan), degreePlans = listOf(degree)) }
+        runBlocking { model.scheduleMoves(plan, degree, index, listOf(fallOnly)) }
+        rule.runOnIdle { model.refreshOffering(movePlan(fallOnly, stalled)) }
+        rule.waitUntil(timeoutMillis = 10_000) { stalledOfferingStarted.isCompleted }
         runTest {
             val result = model.scheduleMoves(plan, degree, index, listOf(fallOnly), StandardTestDispatcher(testScheduler))
             assertTrue(result.historyKnown)

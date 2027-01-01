@@ -1946,6 +1946,22 @@ class ScheduleReorderBridgeTests {
         }
     }
 
+    @Test fun movingARowWhoseCrnMatchesNoScheduleRowRemovesTheFirstPin() {
+        val base = degreePlan()
+        val key = CourseKey("CS", "3386")
+        val repeated = listOf(DegreePlanCourse.of(key, "Topics", 4.0, crn = "11111"), planned("CS 3386"))
+        val degree = base.copy(terms = listOf(base.terms.first().copy(courses = repeated), base.terms.last()))
+        val option = moves(degree, "CS 3386").single()
+        val data = userData(degree, selected = listOf("33333"))
+        val plan = data.plans.single().copy(courses = listOf(PlanCourse(key, crn = "33333")))
+        val after = requireNotNull(
+            ScheduleReorderApplication.apply(option, plan.id, data.copy(plans = listOf(plan)), catalog("33333" to "CS 3386")),
+        )
+        assertEquals(repeated.drop(1), after.degreePlans.single().terms.first().courses)
+        assertTrue(after.plans.single().courses.isEmpty())
+        assertTrue(after.plans.single().selectedCRNs.isEmpty())
+    }
+
     @Test fun repeatedRowsDoNotCrowdOutALaterBlocker() {
         val base = degreePlan()
         val repeated = (1..5).map { planned("CS 3386") }

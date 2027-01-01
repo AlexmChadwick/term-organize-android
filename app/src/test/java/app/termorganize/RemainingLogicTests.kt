@@ -140,6 +140,23 @@ class OfferingHistoryTests {
         assertEquals("Offered every summer", history.summary(key("CS 2500"), PlanSeason.SUMMER_A))
     }
 
+    @Test fun mergingAPartialHistoryDoesNotMarkUncheckedTermsAsNotOffered() {
+        val blocked = key("CS 3386")
+        val later = key("CS 3800")
+        val partial = history(mapOf("CS 3386" to listOf("202630")), checked = listOf("202710", "202630"), keys = listOf("CS 3386"))
+        val complete = history(mapOf("CS 3800" to listOf("202710")), checked = listOf("202710", "202650", "202630"), keys = listOf("CS 3800"))
+        for (merged in listOf(partial.merging(complete), complete.merging(partial))) {
+            assertNull(merged.isLikelyOffered(blocked, PlanSeason.SUMMER_A))
+            assertEquals("Offering history unknown", merged.summary(blocked, PlanSeason.SUMMER_A))
+            assertEquals(true, merged.isLikelyOffered(blocked, PlanSeason.SPRING))
+            assertEquals(false, merged.isLikelyOffered(later, PlanSeason.SUMMER_A))
+            assertEquals(merged, OfferingHistory.fromJson(merged.toJson()))
+        }
+        val empty = OfferingHistory(checkedKeys = setOf(blocked)).merging(complete)
+        assertFalse(empty.isChecked(blocked))
+        assertEquals("Offering history unknown", empty.summary(blocked))
+    }
+
     @Test fun historiesMergeAndRoundTrip() {
         val first = history(mapOf("CS 3386" to listOf("202630")), checked = listOf("202710", "202630"), keys = listOf("CS 3386"))
         val second = history(mapOf("CS 3800" to listOf("202710")), checked = listOf("202710", "202610"), keys = listOf("CS 3800"))
