@@ -205,6 +205,17 @@ class PreferencesSentenceTests {
         assertBands("No mornings on Fridays but I prefer evenings", preferred = listOf(EVENING))
     }
 
+    @Test fun weekdayQualifiedBandListsAddNoWeeklyWish() {
+        assertUntouched(
+            "No mornings on Fridays or in the evenings",
+            "I don't want mornings on Fridays or in the evenings",
+            "No mornings on Fridays, afternoons or evenings",
+            "No mornings on Monday and Friday or evenings",
+        )
+        assertBands("No mornings on Fridays but I prefer evenings", preferred = listOf(EVENING))
+        assertBands("mornings", preferred = listOf(MORNING))
+    }
+
     @Test fun aWeekdayAppliesToAllConnectedLimitsInEitherDirection() {
         assertUntouched(
             "On Fridays nothing before 10 or after 4",
@@ -339,6 +350,26 @@ class PreferencesSentenceTests {
         val text = "Morning courses Tuesdays 9 a.m. to 11 a.m. preferred"
         assertBlocks(text)
         assertBands(text, preferred = listOf(MORNING))
+    }
+
+    @Test fun aPeriodBeforeIAfterADottedTimeStaysASentenceEnd() {
+        val work = "No classes before 10 a.m. I work Mondays 1-3"
+        assertLimits(work, 10 * 60, null)
+        assertBlocks(work, listOf("Work", DaySet.MONDAY, 13 * 60, 15 * 60))
+        val choir = "No classes before 10 a.m. I have choir Tuesdays 6-8pm"
+        assertLimits(choir, 10 * 60, null)
+        assertBlocks(choir, listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60))
+        val cutoff = "On Fridays, nothing before 10 a.m. I need to be done by 5"
+        assertEquals(cutoff, SchedulePreferences(latestEnd = TimeLimit(17 * 60, PreferenceStrength.REQUIRED)), parse(cutoff))
+        val evenings = "On Fridays, nothing before 10 a.m. I prefer evenings"
+        assertBands(evenings, preferred = listOf(EVENING))
+        assertLimits(evenings, null, null)
+        assertBlocks(evenings)
+        // A dotted range still continues into "Every day" and into a trailing commitment name.
+        assertBlocks("I work 9 a.m. to 5 p.m. Every day", listOf("Work", DaySet.ALL, 9 * 60, 17 * 60))
+        assertBlocks("Tuesdays 6 p.m. to 8 p.m. I have choir", listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60))
+        val done = "On Fridays, nothing before 10 a.m. Done by 5"
+        assertEquals(done, SchedulePreferences(latestEnd = TimeLimit(17 * 60, PreferenceStrength.REQUIRED)), parse(done))
     }
 
     @Test fun aContrastStopsWeekdaysFromSpreadingInEitherDirection() {
@@ -593,6 +624,41 @@ class PreferencesSentenceTests {
         assertBlocks(text)
         assertFormat(text, FormatPreference.ONLINE)
         assertBands(text, preferred = listOf(MORNING))
+    }
+
+    @Test fun courseWishesSurviveTimedDayRemoval() {
+        for (text in listOf(
+            "Online courses Tuesdays 1-3 are great, morning courses Fridays 9-11",
+            "Online courses Tuesdays 1-3 are preferable, morning courses Fridays 9-11",
+        )) {
+            assertBlocks(text)
+            assertFormat(text, FormatPreference.ONLINE)
+            assertBands(text, preferred = listOf(MORNING))
+        }
+        assertUntouched(
+            "Online courses Tuesdays 1-3 are fine, morning courses Fridays 9-11",
+            "Morning courses Tuesdays 9-11 are fine, evening courses Thursdays 6-8",
+        )
+        val bothBands = "Morning courses Tuesdays 9-11 are great, evening courses Thursdays 6-8"
+        assertBlocks(bothBands)
+        assertFormat(bothBands, FormatPreference.NO_PREFERENCE)
+        assertBands(bothBands, preferred = listOf(MORNING, EVENING))
+        for (text in listOf(
+            "I want online courses Tuesdays 1-3 and on Thursdays 1-3, morning courses Fridays 9-11",
+            "I want online courses on Mondays 1-3, on Tuesdays 1-3, morning courses Fridays 9-11",
+            "I want online courses Tuesdays 1-3, every Thursday 1-3, morning courses Fridays 9-11",
+        )) {
+            assertBlocks(text)
+            assertFormat(text, FormatPreference.ONLINE)
+            assertBands(text, preferred = listOf(MORNING))
+        }
+        val softened = "Online courses Tuesdays 1-3 are great, preferably Fridays 9-11"
+        assertBlocks(softened)
+        assertFormat(softened, FormatPreference.ONLINE)
+        assertBands(softened)
+        // Without a wish cue the same words stay commitments.
+        assertBlocks("yoga class Tuesdays 6-7", listOf("Yoga class", DaySet.TUESDAY, 18 * 60, 19 * 60))
+        assertBlocks("morning courses Tuesdays 9-11", listOf("Morning courses", DaySet.TUESDAY, 9 * 60, 11 * 60))
     }
 
     @Test fun indifferenceCarriesAcrossASecondTimedDay() {
