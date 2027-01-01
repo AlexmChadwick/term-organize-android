@@ -205,7 +205,8 @@ internal class SentenceReader(description: String) {
             val refused = polarity == Polarity.UNWANTED
             val busy = BUSY.containsMatchIn(lead)
             val stated = polarity != Polarity.UNSTATED || AVAILABLE.containsMatchIn(lead) || label.isNotEmpty()
-            val continues = previousEnd >= 0 && CONNECTOR.matches(text.substring(previousEnd, start))
+            val link = if (previousEnd >= 0) BLOCK_CONNECTOR.matchEntire(text.substring(previousEnd, start)) else null
+            val continues = link != null
             if (!continues) courseStart = if (isCourseList(lead)) start - lead.length else -1
             var readTo = end
             val name = when {
@@ -213,11 +214,11 @@ internal class SentenceReader(description: String) {
                 !aboutClasses && !refused && !AVAILABLE.containsMatchIn(lead) -> label
                 // "I want classes Tuesdays 10-2" and "no choir Tuesdays" are not commitments.
                 stated -> null
-                continues -> previousLabel
+                link != null && link.groupValues[1].isEmpty() -> previousLabel
+                // "And then Thursdays 6-8 I have band" names its own commitment. Without a name it keeps the last one.
                 else -> trailingLabel(end, daysFirst)?.let { (trail, base) ->
-                    readTo = base + trail.range.last + 1
-                    label(trail.groupValues[1]).ifEmpty { null }
-                }
+                    label(trail.groupValues[1]).ifEmpty { null }?.also { readTo = base + trail.range.last + 1 }
+                } ?: previousLabel.takeIf { continues }
             }
             val work = WORKING.containsMatchIn(lead) || (name != null && WORKING.containsMatchIn(name)) || (continues && previousWork)
             val times = range(startToken, endToken)
@@ -244,7 +245,8 @@ internal class SentenceReader(description: String) {
      * The commitment name that follows a block, as in "from 18:00 to 20:00 on Mondays I have chess club".
      * A day-first range ending in AM or PM keeps its name across one sentence period, as in "Tuesdays
      * 6 p.m. to 8 p.m. I have choir". The next sentence must start with "I have", "I work" or the like,
-     * refuse nothing, and name no day, time, format or class of its own.
+     * refuse nothing, and have no start or finish limit, timed day, daily cap, weekday, part of the day,
+     * format or class of its own.
      */
     private fun trailingLabel(end: Int, daysFirst: Boolean): Pair<MatchResult, Int>? {
         if (daysFirst && text.startsWith(". ", end) && MERIDIEM_END.containsMatchIn(text.substring(0, end))) {
@@ -268,8 +270,19 @@ internal class SentenceReader(description: String) {
             return CLASS_WORD.containsMatchIn(lead) || isCourseList(wished) || (wished.isBlank() && FORMAT.containsMatchIn(lead))
         }
         if (polarity == Polarity.UNWANTED || !isCourseList(lead)) return false
-        return SOFT_WISH_AFTER.containsMatchIn(text.substring(end)) ||
-            polarityAfter(after(end)) in setOf(Polarity.WANTED, Polarity.INDIFFERENT)
+        val last = lastConnectedBlockEnd(end)
+        return SOFT_WISH_AFTER.containsMatchIn(text.substring(last)) ||
+            polarityAfter(after(last)) in setOf(Polarity.WANTED, Polarity.INDIFFERENT)
+    }
+
+    /** In "Tuesdays 9-11 and Thursdays 9-11 are great" the cue after the last timed day covers every day before it. */
+    private fun lastConnectedBlockEnd(end: Int): Int {
+        var position = end
+        while (true) {
+            val link = BLOCK_CONNECTOR.matchAt(text, position) ?: return position
+            val block = BLOCK.matchAt(text, link.range.last + 1) ?: return position
+            position = block.range.last + 1
+        }
     }
 
     /** Only formats, parts of the day and class words, so "yoga class" and "evening shift" are not course lists. */
@@ -510,19 +523,26 @@ internal class SentenceReader(description: String) {
                 Polarity.UNWANTED -> avoided += time
                 Polarity.INDIFFERENT -> Unit
                 // A band that only continues a weekday-qualified clause is about those weekdays, and the
-                // draft holds only weekly wishes, so it adds nothing.
-                Polarity.UNSTATED -> if (!continuesWeekdayClause(group.first)) preferred += time
+                // draft holds only weekly wishes, so it adds nothing. The end of a refused list is no wish either.
+                Polarity.UNSTATED -> if (!continuesWeekdayClause(group.first) && !endsRefusedList(group.first)) preferred += time
                 else -> preferred += time
             }
         }
     }
 
     /** True when the clause before [position] qualifies a band with weekdays and this band only continues it. */
-    private fun continuesWeekdayClause(position: Int): Boolean {
+    private fun continuesWeekdayClause(position: Int): Boolean = WEEKDAY_BAND_LINK.containsMatchIn(clauseBefore(position))
+
+    /** True when "or" joins a band to a refusal, as in "no mornings on Fridays, small classes, or evenings". */
+    private fun endsRefusedList(position: Int): Boolean {
+        val clause = clauseBefore(position)
+        return ALTERNATIVE_LINK.containsMatchIn(clause) && polarityBefore(clause) == Polarity.UNWANTED
+    }
+
+    private fun clauseBefore(position: Int): String {
         val prefix = text.substring(0, position)
         val floor = SCOPE_END.findAll(prefix).lastOrNull()?.range?.last?.plus(1) ?: 0
-        val clause = prefix.substring(floor)
-        return WEEKDAY_BAND_LINK.containsMatchIn(clause)
+        return prefix.substring(floor)
     }
 
     // Days off
@@ -668,8 +688,13 @@ internal class SentenceReader(description: String) {
                 .replace(Regex("[\u2010-\u2015\u2212]"), "-")
                 .replace(Regex("""\s*[\n\r]+\s*"""), "; ")
                 .replace(WHITESPACE, " ")
-                // A dotted range continues into "Daily", "Every day" or "Each Monday", but not "Every Friday off".
-                .replace(Regex("""($DOTTED_RANGE)([aApP])\. ?[mM]\.(?= ?$REPEATS\b(?! (?:off|free)\b))"""), "$1$2m")
+                // A dotted range continues into "Daily", "Every day" or "Each Monday" when the sentence or clause ends
+                // there. "Every Friday should be free" and "Daily max of 3 classes" are sentences of their own.
+                .replace(DOTTED_REPEAT) {
+                    val (classes, range, letter, request) = it.destructured
+                    // So is "Every Friday, nothing after 3" when the range before it is already a full request.
+                    if (classes.isNotEmpty() && request.isNotEmpty()) it.value else classes + range + letter + "m"
+                }
                 // A capital can start another sentence ("10 a.m. Done by 5", "10 a.m. I work Mondays") or continue
                 // a shift ("5 p.m. Mondays"). A period before "I" stays a sentence end; readBlockedTimes looks
                 // past it for a trailing commitment name.
@@ -772,7 +797,13 @@ internal class SentenceReader(description: String) {
         private const val DAY = """\b(?:mon(?:days?)?|tue(?:s|sdays?)?|wed(?:s|nesdays?)?|thu(?:r|rs|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?|weekdays?|(?<!long )weekends?|mwf|tth|tuth)\b"""
         private const val DAY_SEPARATOR = """(?:\s*,\s*(?:(?:and|or|nor|&)\s+)?|\s+(?:and|or|nor|&)\s+|\s*/\s*|\s*-\s*|\s+(?:to|through|thru)\s+)(?:(?:on|my|every|any|also)\s+){0,12}"""
         private const val DAYS = """(?>$DAY(?:$DAY_SEPARATOR$DAY){0,12})"""
-        private const val REPEATS = """(?:(?:[eE]very|[eE]ach) +(?:[dD]ays?|(?i:$DAY))|[dD]aily)"""
+        private const val REPEATS = """(?:(?:[eE]very|[eE]ach) +(?:[dD]ay|(?i:$DAYS))|[dD]aily)"""
+        private const val REPEAT_REQUEST = """(?i:(?:no|nothing|avoid|keep|only|max(?:imum)?|at most|up to|i(?:'d)? (?:want|need|like|prefer))\b)"""
+        private const val REPEAT_END = """(?:\s*(?:[,;.!?()]|$)|\s+(?:and|or|nor|but|except|plus|then|so|because|since|while|though|although|yet|unless)\b)"""
+        private val DOTTED_REPEAT = Regex(
+            """((?i:\b(?:class(?:es)?|nothing|anything) (?:(?:from|between) )?)?)($DOTTED_RANGE)([aApP])\. ?[mM]\.""" +
+                """(?= ?$REPEATS(?:\s*,\s*($REPEAT_REQUEST)|$REPEAT_END))""",
+        )
         private val DAY_TOKEN = Regex(DAY)
         private val DAY_LIST = Regex(DAYS)
         private val DAY_RANGE = Regex("""\s*(?:-|to|through|thru)\s*""")
@@ -833,6 +864,8 @@ internal class SentenceReader(description: String) {
         private val BLOCK = Regex("""($DAYS|every day|each day|daily)(?:,| at)? $RANGE|\b$RANGE (?:on |every |each )?($DAYS|every day|each day|daily)(?! (?:off|free)\b)""")
         private val AND_RANGE = Regex("""$CLOCK\s+and\s+$CLOCK""")
         private val CONNECTOR = Regex("""\s*,?\s*(?:(?:and|or|nor|&)\s+)?(?:(?:classes|class|anything|on|from)\s+){0,12}""")
+        /** Joins two timed days. Group 1 holds "then" or "also". */
+        private val BLOCK_CONNECTOR = Regex("""\s*,?\s*(?:(?:and|or|nor|&)\s+)?((?:(?:then|also)\s+){0,2})(?:(?:classes|class|anything|on|from)\s+){0,12}""")
         private val TRAILING_LABEL = Regex("""^ (?:(?:i have|i've got|i got|for|is|there's|i'm at) |(?=i work\b|(?:$JOBS)\b))([a-z][a-z' -]*)""")
         private val NEXT_SENTENCE_LABEL = Regex("""^ (?:(?:i have|i've got|i got|i'm at) |(?=i work\b))([a-z][a-z' -]*)""")
         private val MERIDIEM_END = Regex("""[ap]m$""")
@@ -906,6 +939,7 @@ internal class SentenceReader(description: String) {
         private val BAND_AFTER = Regex("""^ $BANDS""")
         private val DAY_BEFORE = Regex("""$DAY $""")
         private val DAY_AFTER = Regex("""^$BAND_DAY""")
+        private val ALTERNATIVE_LINK = Regex("""\b(?:or|nor)\s+(?:(?:in|on|the|any|my|at|during)\s+){0,12}$""")
         /** A band tied to weekdays, as in "mornings on Fridays, or in the " or "Friday mornings, ". */
         private val WEEKDAY_BAND_LINK = Regex(
             """(?:$BANDS$BAND_DAYS|$DAY $BANDS(?: (?:class(?:es)?|courses?|sections?))?)""" +
@@ -954,6 +988,6 @@ internal class SentenceReader(description: String) {
         private val FULL_CLASSES = Regex("""\b(?:full|closed) (?:class|section)(?:es|s)?\b""")
 
         /** A sentence naming any of these says something of its own, so it names no earlier time block. */
-        private val OWN_SUBJECTS = listOf(DAY_TOKEN, BAND, FORMAT, CLASS_WORD, OWN_REQUEST)
+        private val OWN_SUBJECTS = listOf(LIMIT, BLOCK, COUNT, DAY_TOKEN, BAND, FORMAT, CLASS_WORD, OWN_REQUEST)
     }
 }
