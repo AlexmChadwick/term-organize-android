@@ -1,12 +1,12 @@
 # Term Organize for Android
 
-**Unofficial.** Term Organize is not affiliated with or endorsed by Northeastern University. It is not an official audit, registration, or advising tool.
+**Unofficial.** Term Organize is not affiliated with or endorsed by Northeastern University or Sandbox. It is not an official audit, registration, or advising tool.
 
 This is a Kotlin and Jetpack Compose app (Material 3) for searching Northeastern courses, building a weekly schedule, and checking a degree plan against catalog requirements. It is an Android port of [Term Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize). The in-app disclaimer (`app/src/main/res/values/strings.xml`) also says it is not affiliated with Sandbox. Course listings come from Northeastern's public Banner class search. Program pages, when you load one, come from the public academic catalog.
 
 The app is free software under the GNU Affero General Public License, version 3 only. Portions of the Banner client, catalog builder, requisites, schedule generator, and seat-alert rules are derived from [SearchNEU](https://github.com/sandboxnu/searchneu). See [NOTICE.md](NOTICE.md) and [LICENSE](LICENSE). Course and catalog text is published by Northeastern University and is not covered by the AGPL grant.
 
-There is no store listing in this repository. Build an APK and install it yourself. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 2). Settings shows that version name.
+This repository contains instructions for building and installing an APK locally. The version in `app/build.gradle.kts` is 1.1.0 (`versionCode` 2). Settings shows that version name.
 
 Paths below are under `app/src/main/java/app/termorganize/` unless another path is given.
 
@@ -36,15 +36,17 @@ Fall 2026 (`assets/catalog/term-202710.json.gz`) and Spring 2027 (`assets/catalo
 
 **Schedule.** Named plans for the open term, a week grid, and online or TBA sections listed under the grid (`ui/Screens.kt`). Overlapping meetings get a conflict dot and an error-colored border. The spoken description of that block says it conflicts with another class (`logic/schedule/CalendarEvent.kt`, `logic/schedule/CalendarLayout.kt`, `ui/Screens.kt`). A variable-credit row has a stepper. The choice is a whole number inside Banner's low and high (`core/model/VariableCredits.kt`, `ui/Screens.kt`).
 
-Presets cover morning person, night owl, long weekends, and compact days (`logic/schedule/Schedule.kt`). A short description of the week ("nothing after 4pm", "Fridays off", "in person") is parsed on the device (`logic/nl/PreferencesParser.kt`, `ui/Screens.kt`). Generate builds non-overlapping combinations, scores them, and shows reasons. When nothing fits, the screen lists blockers, conflicts, and move suggestions (`logic/schedule/ScheduleEngine.kt`, `ui/Screens.kt`). A matching semester on a degree plan can fill the schedule (`ui/AppModel.kt`).
+Presets cover morning person, night owl, long weekends, and compact days (`logic/schedule/Schedule.kt`). A short description of the week ("nothing after 4pm", "Fridays off", "in person") is parsed on the device (`logic/nl/PreferencesParser.kt`, `ui/Screens.kt`). Generate builds non-overlapping combinations, scores them and shows reasons. Choosing an option saves its sections and keeps the other options available for comparison. Generating again uses the current selections. A pinned CRN must belong to its course and pass the row’s filters and exclusions. Remove an unavailable selection to unpin it. When nothing fits, Schedule names the courses you can make optional, explains overlaps and walking time, and lists rule changes that found schedules (`logic/schedule/ScheduleSupport.kt`, `ui/Screens.kt`).
 
-**Calendar export.** Share an `.ics` file with one event per weekly meeting and each final, or insert those events through `CalendarContract` (calendar permission). Also share a PNG of the schedule and copy CRNs (`logic/schedule/ScheduleExport.kt`, `ui/AppModel.kt`, `ui/Screens.kt`).
+A matching degree-plan semester can fill a schedule. If a blocker belongs to that semester in the primary degree plan, Schedule checks offerings and prerequisites before suggesting moves or swaps. If a lookup times out, Schedule uses the course details and complete terms it already has. Applying a move updates both plans. A new arrival needs sections in the open term. Undo move restores the previous plans, selections and favorites while the action is available and neither plan has changed.
 
-**Degree plan.** Import a degree-audit "View Plan" PDF from the system picker or by opening the file in the app, edit completed and planned courses, and export a PDF in the same layout (`logic/degree/DegreePlan.kt`, `logic/degree/DegreePlanPdf.kt`, `AndroidManifest.xml`, `ui/Screens.kt`). The plan warns about a course added twice and about a missing prerequisite. Variable-credit rows use the same stepper. You can record that one course counts as another, and ask for suggestions when a number looks retired (`core/model/EquivalenceSuggester.kt`, `ui/Screens.kt`).
+**Calendar export.** Share an `.ics` file or insert events through `CalendarContract` with calendar permission. Export includes timed weekly meetings with usable dates and each section’s first final if it has a valid start date. You can also share a PNG listing up to 12 selected sections and copy CRNs (`logic/schedule/ScheduleExport.kt`, `ui/AppModel.kt`, `ui/Screens.kt`).
+
+**Degree plan.** Import a degree-audit "View Plan" PDF from the system picker or by opening the file in the app, edit completed and planned courses, and export a PDF with the plan, program, semesters and courses (`logic/degree/DegreePlan.kt`, `logic/degree/DegreePlanPdf.kt`, `AndroidManifest.xml`, `ui/Screens.kt`). The plan warns about a course added twice and about a missing prerequisite. Variable-credit rows use the same stepper. You can record that one course counts as another, and ask for suggestions when a number looks retired (`core/model/EquivalenceSuggester.kt`, `ui/Screens.kt`).
 
 **Degree audit.** Load programs from `catalog.northeastern.edu` and run the audit on the device. The screen shows how many requirements are satisfied, each rule's status, note checks (including NUpath), unused courses, petition questions about course numbers, and a waive action (`logic/degree/ProgramCatalog.kt`, `logic/degree/DegreeAudit.kt`, `logic/degree/AuditEngine.kt`, `logic/degree/DegreePetitionQuestions.kt`, `ui/Screens.kt`). The same screen states the unofficial-app disclaimer.
 
-**Offering history.** For courses on the plan, the app keeps about two years of Northeastern terms and can suggest moving a course that is not taught in the semester where it is planned (`logic/offering/OfferingHistoryRepository.kt`, `ui/Screens.kt`).
+**Offering history.** The app checks a two-year window of Northeastern terms, including summers. It marks missing history as unknown. Past offerings do not guarantee future availability (`logic/offering/OfferingHistoryRepository.kt`, `ui/Screens.kt`).
 
 **Watchlist.** "Alert me if a seat opens" stores the CRN. WorkManager checks watched sections about every 15 minutes when background checks are on. If a seat opens, or a waitlist spot opens on a section that is still not open, it posts one notification for the first opening in that check (`logic/watchlist/Watchlist.kt`, `work/SeatWorker.kt`, `ui/Screens.kt`).
 
@@ -59,13 +61,15 @@ Presets cover morning person, night owl, long weekends, and compact days (`logic
 
 ## Instructor emails and your data
 
-Instructor email addresses are kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The check is ASCII and case-insensitive, and the domain must be the whole domain: `husky.neu.edu`, `ece.northeastern.edu`, a trailing dot, a second `@`, and non-ASCII lookalikes are dropped. Several addresses in one field are split on spaces, commas, semicolons, and angle brackets. Only the exact-domain ones are kept. An obfuscated string that is not one of those addresses is dropped with the rest (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
+Instructor email addresses are kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The domain check is ASCII and case-insensitive. Subdomains, trailing dots, surrounding whitespace, extra `@` signs and non-ASCII domain lookalikes are rejected. Several addresses in one field are split on spaces, commas, semicolons, and angle brackets. Only the exact-domain ones are kept. An obfuscated string that is not one of those addresses is dropped with the rest (`core/model/Models.kt`, `Instructor.institutionalEmail`). Banner results pass through that filter (`core/banner/Banner.kt`). A catalog is filtered again when it is loaded or saved (`data/CatalogStore.kt`).
 
-The app does not create an account and does not upload plans, searches, or the watchlist to a Term Organize server. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). A degree-plan PDF can include a Student line and a Student ID line. The parser keeps both on the local plan (`logic/degree/DegreePlan.kt`). Exporting that plan as a PDF writes them back when a student name is present (`ui/AppModel.kt`). They stay in the on-device document.
+The app requires no account. It stores plans, searches and the watchlist locally. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). The manifest allows Android backup.
+
+Degree-plan import skips student name and ID headers and does not save the source filename or path. The app ignores these fields in older JSON documents and omits them from new PDF and JSON exports. When the app starts and finds these fields in its stored document, it saves the document again without them. Older exports, earlier Android backups and unused database space can still contain them. Plan names and other free text remain in exports, so keep personal details out of those fields and review files before sharing.
 
 Widget state is `widget-schedule.json` in app files (`data/Store.kt`). Downloaded catalogs are `files/catalogs/term-<code>.json` (`data/CatalogStore.kt`). Offering history is `files/course-info/offering-history.json`, and extra course info is `files/course-info/course-info.json` (`logic/offering/OfferingHistoryRepository.kt`, `logic/offering/CourseInfoRepository.kt`).
 
-Live sections, the term list, seat checks, and offering history are read from `https://nubanner.neu.edu/StudentRegistrationSsb/ssb/` (`core/banner/BannerClient.kt`). Program requirements are read from `https://catalog.northeastern.edu/` when you tap Load catalog programs (`logic/degree/ProgramCatalog.kt`, `ui/AppModel.kt`).
+Schedule and Degree can request course details and offering history by course code and term. These requests, live sections, the term list and seat checks use `https://nubanner.neu.edu/StudentRegistrationSsb/ssb/` (`core/banner/BannerClient.kt`). Program requirements are read from `https://catalog.northeastern.edu/` when you tap Load catalog programs (`logic/degree/ProgramCatalog.kt`, `ui/AppModel.kt`).
 
 ## Build and run
 
@@ -100,7 +104,7 @@ With no `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS
 
 Copy the debug APK to the phone. In Settings, Apps, Special app access, Install unknown apps, allow the file manager. Open the APK and install it. Android Studio can also run the `app` configuration.
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `./gradlew test`, lint, and `assembleDebug` on Ubuntu with JDK 17, and uploads the debug APK. The same lint task locally is `./gradlew :app:lint`.
+GitHub Actions (`.github/workflows/ci.yml`) runs lint, assembles the debug APK, compiles the instrumentation tests and release Kotlin, checks the release Banner client, and runs `./gradlew test` with loopback only. A successful run uploads the debug APK as a workflow artifact. The tag workflow in `.github/workflows/release.yml` is separate and creates a draft release.
 
 Unit tests read the bundled catalogs because the test source set includes `src/main/assets` (`app/build.gradle.kts`). The loader accepts `catalog/term-<code>.json.gz` or `catalog/term-<code>.json`, and decompresses gzip bytes (`ui/AppModel.kt`).
 

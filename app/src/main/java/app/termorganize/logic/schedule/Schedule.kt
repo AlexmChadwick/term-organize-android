@@ -453,9 +453,7 @@ data class ScheduleCourseInput(
     val excludedCRNs: Set<String> = emptySet(),
     val minCredits: Int = 0,
     val maxCredits: Int = 0,
-    /** The only section is a section the user already chose. Filters must not replace it. */
-    val locked: Boolean = false,
-    /** Set when [locked] is true and that CRN is no longer in the catalog. Sections stay empty. */
+    /** The chosen CRN when the catalog no longer lists it for this course. Sections stay empty. */
     val unavailableCRN: String? = null,
 ) {
     companion object
@@ -528,7 +526,6 @@ data class ScheduleDiagnostics(
     val courses: List<CourseReport> = emptyList(),
     val conflictingPairs: List<ConflictPair> = emptyList(),
     val countProblem: CountProblem? = null,
-    val suggestions: List<String> = emptyList(),
     val filters: ScheduleFilters = ScheduleFilters(),
     val preferences: SchedulePreferences = SchedulePreferences(),
 ) {
@@ -757,24 +754,6 @@ object ScheduleGenerator {
         preferences: SchedulePreferences = SchedulePreferences(),
         includeCourseRelaxations: Boolean = true,
     ): List<ScheduleSuggestion> = ScheduleEngine.suggestRelaxations(courses, filters, preferences.normalized(), includeCourseRelaxations)
-
-    fun suggestions(courses: List<ScheduleCourseInput>, kept: List<List<CourseSection>>, filters: ScheduleFilters, prefs: SchedulePreferences): List<String> {
-        val out = mutableListOf<String>()
-        courses.forEachIndexed { i, course ->
-            if (course.isRequired && kept.getOrNull(i)?.isEmpty() == true) {
-                val pin = course.unavailableCRN
-                out += if (pin == null) "${course.key.description} has no section that fits the current constraints."
-                else "CRN $pin is unavailable"
-            }
-        }
-        if (filters.earliestStart != null) out += "Try an earlier start than ${TimeOfDay.label(filters.earliestStart)}."
-        if (filters.latestEnd != null) out += "Try a later finish than ${TimeOfDay.label(filters.latestEnd)}."
-        if (!filters.freeDays.isEmpty) out += "Allow classes on ${filters.freeDays.shortLabel}."
-        if (filters.hideFullSections || filters.minSeats > 0 || prefs.seats == SeatPolicy.OPEN_ONLY) out += "Include full sections or a waitlist."
-        if (prefs.activeBlockedTimes.isNotEmpty()) out += "Shorten or turn off a blocked time."
-        if (out.isEmpty()) out += "Two required courses overlap in every combination. Move one to another semester if your degree plan allows it."
-        return out.distinct()
-    }
 }
 
 object SchedulePreferenceRules {
@@ -818,7 +797,8 @@ object SchedulePreferenceRules {
         return reasons
     }
 
-    fun isFull(section: CourseSection) = section.seatCapacity > 0 && !section.isOpen
+    // Preserve the unlimited-section exception only when there is no queue.
+    private fun isFull(section: CourseSection) = section.isFull && (section.seatCapacity > 0 || section.isWaitlisted)
 
     fun tooClose(a: CourseSection, aMeetings: List<Meeting>, b: CourseSection, bMeetings: List<Meeting>, minutes: Int): Boolean {
         if (minutes <= 0 || a.isOnline || b.isOnline) return false
@@ -1021,11 +1001,11 @@ object SchedulePreferenceRules {
         }
         when (p.seats) {
             SeatPolicy.ANY -> Unit
-            SeatPolicy.OPEN_ONLY -> pro("All sections open", "chair.lounge")
+            SeatPolicy.OPEN_ONLY -> if (sections.all { it.isOpen }) pro("All sections open", "chair.lounge")
             SeatPolicy.WAITLIST_OK -> {
                 val waitlisted = sections.count { isFull(it) }
-                if (waitlisted == 0) pro("All sections open", "chair.lounge")
-                else con(if (waitlisted == 1) "1 waitlisted section" else "$waitlisted waitlisted sections", "chair.lounge")
+                if (sections.all { it.isOpen }) pro("All sections open", "chair.lounge")
+                else if (waitlisted > 0) con(if (waitlisted == 1) "1 waitlisted section" else "$waitlisted waitlisted sections", "chair.lounge")
             }
         }
         for (block in p.blockedTimes) {

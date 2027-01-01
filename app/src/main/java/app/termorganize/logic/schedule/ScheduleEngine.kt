@@ -119,10 +119,6 @@ internal object ScheduleEngine {
             val remaining = ArrayList<CourseSection>()
             val rejections = LinkedHashMap<ScheduleFilterReason, Int>()
             for (section in course.sections) {
-                if (course.locked) {
-                    remaining += section
-                    continue
-                }
                 val reasons = ScheduleGenerator.rejectionReasons(section, filters, preferences, course.excludedCRNs)
                 if (reasons.isEmpty()) remaining += section
                 else reasons.forEach { rejections[it] = (rejections[it] ?: 0) + 1 }
@@ -140,19 +136,17 @@ internal object ScheduleEngine {
         val target = filters.courseCount?.takeIf { it > 0 }
         val credit = preferences.creditTarget
         if (required.any { kept[it].isEmpty() }) {
-            return ScheduleGenerationResult(diagnostics = diagnostics.copy(suggestions = ScheduleGenerator.suggestions(courses, kept, filters, preferences)))
+            return ScheduleGenerationResult(diagnostics = diagnostics)
         }
         if (target != null) {
             if (required.size > target) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.TooManyRequired(required.size, target),
-                    suggestions = listOf("More required courses (${required.size}) than the $target you asked for."),
                 ))
             }
             if (required.size + optional.size < target) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.TooFewCourses(required.size + optional.size, target),
-                    suggestions = listOf("Only ${required.size + optional.size} courses can be scheduled, and you asked for $target."),
                 ))
             }
         }
@@ -161,14 +155,12 @@ internal object ScheduleEngine {
             if (requiredCredits > credit.upper) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.CreditsOverTarget(requiredCredits, credit.upper),
-                    suggestions = listOf("Required courses are already $requiredCredits credits, above the ${credit.upper} credit limit."),
                 ))
             }
             val available = required.sumOf { courses[it].maxCredits } + optional.sumOf { courses[it].maxCredits }
             if (available < credit.lower) {
                 return ScheduleGenerationResult(diagnostics = diagnostics.copy(
                     countProblem = CountProblem.CreditsUnderTarget(available, credit.lower),
-                    suggestions = listOf("These courses add up to $available credits, short of the ${credit.lower} you asked for."),
                 ))
             }
         }
@@ -252,10 +244,7 @@ internal object ScheduleEngine {
         }
         if (totalFound == 0) {
             val pairs = if (exhaustive) conflictingPairs(search, slots, courses) else emptyList()
-            diagnostics = diagnostics.copy(
-                conflictingPairs = pairs,
-                suggestions = ScheduleGenerator.suggestions(courses, kept, filters, preferences),
-            )
+            diagnostics = diagnostics.copy(conflictingPairs = pairs)
             return ScheduleGenerationResult(totalFound = 0, isExhaustive = exhaustive, diagnostics = diagnostics)
         }
         val schedules = ArrayList<GeneratedSchedule>(collector.count)

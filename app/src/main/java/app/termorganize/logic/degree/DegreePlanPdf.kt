@@ -16,11 +16,11 @@ object DegreePlanPdf {
     private const val LAST = 774
     private val INDENT = intArrayOf(36, 96, 126)
 
-    fun render(plan: DegreePlan, printedAt: Long = System.currentTimeMillis(), includeStudent: Boolean): ByteArray {
+    fun render(plan: DegreePlan, printedAt: Long = System.currentTimeMillis()): ByteArray {
         data class Line(val indent: Int, val text: String, val header: Boolean)
         val blank = Line(0, " ", false)
         val lines = mutableListOf(blank, blank)
-        DegreePlanFormat.headerLines(plan, printedAt, includeStudent).forEach { lines += Line(0, it, true) }
+        DegreePlanFormat.headerLines(plan, printedAt).forEach { lines += Line(0, it, true) }
         DegreePlanFormat.bodyLines(plan).forEach { lines += Line(it.first, it.second, false) }
         lines += blank
         lines += blank

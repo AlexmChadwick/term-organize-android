@@ -30,7 +30,6 @@ import app.termorganize.core.model.HONORS_ATTRIBUTE_CODE
 import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.DaySet
-import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
@@ -82,9 +81,13 @@ import app.termorganize.logic.schedule.PlanEditing
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
+import app.termorganize.logic.schedule.ScheduleReorderApplication
 import app.termorganize.logic.schedule.ScheduleReorderOption
+import app.termorganize.logic.schedule.ScheduleReorderUndo
+import app.termorganize.logic.schedule.ScheduleReorderResult
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.inputs
+import app.termorganize.logic.schedule.selectedSections
 import app.termorganize.logic.schedule.ScheduleExporter
 import app.termorganize.logic.schedule.ScheduleFilters
 import app.termorganize.logic.schedule.ScheduleGenerationResult
@@ -105,7 +108,11 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -137,7 +144,9 @@ class AppModel internal constructor(
     private val _otherTerms = MutableStateFlow<List<Term>>(emptyList())
     private val _olderNote = MutableStateFlow<String?>(null)
     private val _availableTerms = MutableStateFlow<List<Term>>(emptyList())
+    private val userWrites = Mutex()
     private val courseInfoLock = Mutex()
+    private val offeringLock = Mutex()
     private val courseDetailsWrites = Mutex()
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
@@ -167,8 +176,13 @@ class AppModel internal constructor(
     init {
         viewModelScope.launch {
             try {
-                val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
-                if (stored != null) _user.value = stored
+                val saved = withContext(Dispatchers.IO) { dao.get()?.json }
+                val stored = saved?.let { withContext(Dispatchers.IO) { UserJson.decode(it) } }
+                if (stored != null) {
+                    _user.value = stored
+                    // Older versions stored identity fields. Rewrite the record without them.
+                    if (UserJson.hasRetiredFields(saved)) update { it }
+                }
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -184,12 +198,7 @@ class AppModel internal constructor(
 
     private fun adopt(catalog: TermCatalog) {
         val clamped = CreditSync.clampSaved(_user.value, catalog)
-        if (clamped !== _user.value) {
-            _user.value = clamped
-            viewModelScope.launch(Dispatchers.IO) {
-                dao.upsert(UserRow(json = UserJson.encode(clamped)))
-            }
-        }
+        if (clamped !== _user.value) update { clamped }
         _index.value = CatalogIndex.build(catalog)
         _status.value = ""
         _syncLabel.value = ""
@@ -302,7 +311,7 @@ class AppModel internal constructor(
             val loaded = listOfNotNull(_index.value)
             val history = runCatching {
                 withContext(Dispatchers.IO) {
-                    OfferingHistoryRepository(BannerOfferingFetcher(banner), offeringDirectory).history(keys, loaded)
+                    offeringLock.withLock { courseInfos.offeringHistory(keys, loaded) }
                 }
             }.getOrElse { OfferingHistory(checkedKeys = keys.toSet()) }
             _offering.value = history
@@ -367,18 +376,8 @@ class AppModel internal constructor(
     private fun offeredForZero(key: CourseKey): Boolean =
         _courseInfo.value.offeredForZero(key, _index.value)
 
-    private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup {
-        val course = _index.value?.course(key)
-        if (course != null && course.detailsLoaded) {
-            val prereqs: Requisite? = course.prereqs
-            return if (prereqs == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(prereqs)
-        }
-        val known = _courseInfo.value.lookup()(key)
-        return when (known) {
-            is RequisiteAnswer.Known -> if (known.requisite == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(known.requisite)
-            RequisiteAnswer.Unknown -> PrerequisiteLookup.Unknown
-        }
-    }
+    private fun prerequisitesOf(key: CourseKey): PrerequisiteLookup =
+        _courseInfo.value.prerequisite(key, _index.value)
 
     fun courseIndexHits(query: String): List<CourseAppSearch.Hit> = CourseAppSearch.search(getApplication(), query)
 
@@ -410,7 +409,10 @@ class AppModel internal constructor(
         val next = block(_user.value)
         _user.value = next
         viewModelScope.launch(Dispatchers.IO) {
-            dao.upsert(UserRow(json = UserJson.encode(next)))
+            // A slower write from before a move or undo must not replace the latest document.
+            userWrites.withLock {
+                if (_user.value == next) dao.upsert(UserRow(json = UserJson.encode(next)))
+            }
         }
     }
 
@@ -512,22 +514,91 @@ class AppModel internal constructor(
         return result.copy(noResults = ScheduleGenerator.analyzeEmptyResult(inputs, plan.filters, preferences, result.diagnostics))
     }
 
-    fun scheduleMoves(blocking: List<CourseKey>): List<ScheduleReorderOption> {
-        if (blocking.isEmpty()) return emptyList()
-        val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return emptyList()
-        val term = _index.value?.term ?: return emptyList()
-        val origin = degree.sorted().termMatching(term) ?: return emptyList()
-        if (blocking.none { key -> origin.courses.any { it.key == key } }) return emptyList()
-        val suggestions = DegreePlanReordering.suggestions(
-            degree, origin.id, blocking, _offering.value, ::prerequisitesOf, degree.declaredEquivalences,
-            offeredForZero = ::offeredForZero,
+    /** Use this schedule's catalog and degree plan even when the Degree tab has never been opened. */
+    suspend fun scheduleMoves(
+        plan: SchedulePlan,
+        degree: DegreePlan,
+        index: CatalogIndex,
+        blocking: List<CourseKey>,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ): ScheduleReorderResult = withContext(dispatcher) {
+        val origin = degree.sorted().termMatching(index.term)
+        if (plan.termCode != index.term.code || origin == null ||
+            ScheduleReorderSuggestions.candidates(blocking, origin).isEmpty()
+        ) return@withContext ScheduleReorderResult()
+
+        val loaded = listOf(index)
+        val planned = (degree.completed + degree.terms.flatMap { it.courses }).mapNotNull { it.key }.distinct()
+        val info = lookupOrDefault(fallback = {
+            val known = courseInfos.infosSnapshot()
+            val equivalents = courseInfos.derivedEquivalences(known.values, loaded)
+            CourseInfoSnapshot(known, equivalents.merging(degree.declaredEquivalences))
+        }) {
+            courseInfoLock.withLock {
+                courseInfos.load(planned, loaded)
+                CourseInfoSnapshot(courseInfos.infosSnapshot(), courseInfos.equivalences(degree))
+            }
+        }
+        val result = ScheduleReorderSuggestions.load(
+            blocking, degree, index.term,
+            historyOf = { keys ->
+                var partial = OfferingHistory(checkedKeys = emptySet())
+                // A timeout also keeps what the catalog and cache hold, even while another lookup runs.
+                lookupOrDefault(fallback = { courseInfos.cachedOfferingHistory(keys, loaded).merging(partial) }) {
+                    offeringLock.withLock { courseInfos.offeringHistory(keys, loaded) { partial = it } }
+                }
+            },
+            prerequisites = { info.prerequisite(it, index) },
+            equivalences = info.equivalences,
+            offeredForZero = { info.offeredForZero(it, index) },
         )
-        return suggestions.map { ScheduleReorderSuggestions.option(it, origin) }
+        val data = _user.value
+        if (index === _index.value && degree == data.degreePlans.firstOrNull { it.isPrimary } && plan in data.plans) {
+            result
+        } else ScheduleReorderResult()
     }
 
-    fun applyReorder(option: ScheduleReorderOption) {
-        val degree = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: return
-        updateDegree(degree.id) { option.apply(it) }
+    private suspend fun <T : Any> lookupOrDefault(fallback: () -> T, lookup: suspend () -> T): T {
+        val result = try {
+            withTimeoutOrNull(30_000) { lookup() }
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        return result ?: fallback()
+    }
+
+    /** The screen passes the same snapshots it used to obtain the suggestion. */
+    fun applyReorder(
+        plan: SchedulePlan,
+        degree: DegreePlan,
+        index: CatalogIndex,
+        option: ScheduleReorderOption,
+    ): ScheduleReorderUndo? {
+        val data = _user.value
+        val changed = if (index === _index.value && plan in data.plans && degree == data.degreePlans.firstOrNull { it.isPrimary }) {
+            ScheduleReorderApplication.apply(option, plan.id, data, index) { key, color ->
+                seededPlanCourse(key, color, null)
+            }
+        } else null
+        if (changed == null) {
+            report("The schedule, degree plan or catalog changed. Generate again to see updated suggestions.")
+            return null
+        }
+        update { changed }
+        publishWidget()
+        return ScheduleReorderUndo(option.appliedText, plan, degree, changed)
+    }
+
+    fun undoReorder(undo: ScheduleReorderUndo): Boolean {
+        val restored = undo.restore(_user.value)
+        if (restored == null) {
+            report("The schedule or degree plan changed. This move can no longer be undone.")
+            return false
+        }
+        update { restored }
+        publishWidget()
+        return true
     }
 
     fun updatePlan(id: String, block: (SchedulePlan) -> SchedulePlan) {
@@ -582,13 +653,7 @@ class AppModel internal constructor(
     }
 
     fun forgetSections(planId: String, crns: List<String>) {
-        val drop = crns.toSet()
-        updatePlan(planId) { plan ->
-            plan.copy(
-                selectedCRNs = plan.selectedCRNs.filter { it !in drop },
-                favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in drop } },
-            )
-        }
+        updatePlan(planId) { PlanEditing.removeStaleCRNs(crns, it) }
     }
 
     fun setPreferences(planId: String, preferences: SchedulePreferences) = updatePlan(planId) { it.copy(preferences = preferences) }
@@ -599,8 +664,11 @@ class AppModel internal constructor(
 
     fun setFilters(planId: String, filters: ScheduleFilters) = updatePlan(planId) { it.copy(filters = filters) }
 
-    fun selectCombination(planId: String, crns: List<String>) = updatePlan(planId) { plan ->
-        PlanEditing.applyCombination(crns, plan) { crn -> _index.value?.section(crn)?.courseKey }
+    fun selectCombination(plan: SchedulePlan, catalog: CatalogIndex?, crns: List<String>): SchedulePlan? {
+        if (catalog == null || catalog !== _index.value || plan !in _user.value.plans) return null
+        val selected = PlanEditing.applyCombination(crns, plan) { crn -> catalog.section(crn)?.courseKey }
+        updatePlan(plan.id) { selected }
+        return selected
     }
 
     fun applyAutofill(planId: String, suggestion: ScheduleAutofillSuggestion) {
@@ -805,9 +873,9 @@ class AppModel internal constructor(
         }
     }
 
-    fun importText(name: String, text: String) {
+    private fun importText(text: String) {
         try {
-            val parsed = DegreePlanFormat.parse(text, name)
+            val parsed = DegreePlanFormat.parse(text)
             update { data ->
                 val primary = data.degreePlans.isEmpty()
                 data.copy(degreePlans = data.degreePlans.map { it.copy(isPrimary = if (primary) false else it.isPrimary) } + parsed.plan.copy(isPrimary = primary || parsed.plan.isPrimary))
@@ -821,17 +889,16 @@ class AppModel internal constructor(
     fun importUri(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val resolver = getApplication<Application>().contentResolver
-            val name = uri.lastPathSegment ?: "plan.pdf"
             val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: return@launch
-            val text = if (name.endsWith(".pdf", true) || bytes.size >= 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte()) {
+            val text = if (uri.lastPathSegment?.endsWith(".pdf", true) == true || bytes.size >= 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte()) {
                 DegreePlanPdf.textFrom(bytes) ?: bytes.decodeToString()
             } else bytes.decodeToString()
-            withContext(Dispatchers.Main) { importText(name, text) }
+            withContext(Dispatchers.Main) { importText(text) }
         }
     }
 
     fun exportPlanPdf(plan: DegreePlan): Uri {
-        val bytes = DegreePlanPdf.render(plan, includeStudent = plan.studentName != null)
+        val bytes = DegreePlanPdf.render(plan)
         return writeShare("${plan.name.ifBlank { "Degree Plan" }} \u2013 view-plan.pdf", bytes, "application/pdf")
     }
 
@@ -843,7 +910,7 @@ class AppModel internal constructor(
         return writeShare("$name.ics", text.toByteArray(), "text/calendar")
     }
 
-    /** Writes every weekly meeting and every final into the device calendar. */
+    /** Uses the same dated weekly meetings and first final per section as the calendar file. */
     fun insertCalendar(plan: SchedulePlan): String {
         val index = _index.value ?: return "Open a catalog before adding classes to the calendar."
         val (events, summary) = ScheduleExporter.events(plan, index)
@@ -858,7 +925,7 @@ class AppModel internal constructor(
 
     fun shareImage(plan: SchedulePlan): Uri {
         val index = _index.value
-        val sections = plan.selectedCRNs.mapNotNull { index?.section(it) }
+        val sections = plan.selectedSections(index)
         val bitmap = Bitmap.createBitmap(1200, 800, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(Color.WHITE)
@@ -875,13 +942,13 @@ class AppModel internal constructor(
     }
 
     fun copyCrns(plan: SchedulePlan) {
-        val text = plan.selectedCRNs.joinToString(", ")
+        val text = plan.selectedSections(_index.value).joinToString(", ") { it.crn }
         val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("CRNs", text))
     }
 
     fun calendarIntent(plan: SchedulePlan): Intent? {
-        val section = plan.selectedCRNs.firstNotNullOfOrNull { _index.value?.section(it) } ?: return null
+        val section = plan.selectedSections(_index.value).firstOrNull() ?: return null
         val meeting = section.weeklyMeetings.firstOrNull() ?: return null
         return Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
             .putExtra(CalendarContract.Events.TITLE, "${section.courseKey.description} ${section.title}")
@@ -986,17 +1053,16 @@ class AppModel internal constructor(
             val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }?.decodeToString() ?: return@launch
             val decoded = runCatching { UserJson.decode(text) }.getOrNull() ?: return@launch
             withContext(Dispatchers.Main) {
-                _user.value = decoded
-                dao.upsert(UserRow(json = UserJson.encode(decoded)))
+                update { decoded }
                 publishWidget()
             }
         }
     }
 
     fun publishWidget() {
-        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
         val index = _index.value ?: return
-        val meetings = plan.selectedCRNs.mapNotNull { index.section(it) }.flatMap { section ->
+        val plan = _user.value.plans.firstOrNull { it.isPrimary && it.termCode == index.term.code } ?: return
+        val meetings = plan.selectedSections(index).flatMap { section ->
             section.weeklyMeetings.flatMap { meeting ->
                 meeting.days.indices.map { day ->
                     WidgetMeeting(
@@ -1073,6 +1139,16 @@ data class CourseInfoSnapshot(
     fun lookup(): (CourseKey) -> RequisiteAnswer = { key ->
         val info = infos[key]
         if (info == null) RequisiteAnswer.Unknown else RequisiteAnswer.Known(info.prerequisites)
+    }
+
+    fun prerequisite(key: CourseKey, catalog: CatalogIndex?): PrerequisiteLookup {
+        val course = catalog?.course(key)
+        val requisite = when {
+            course?.detailsLoaded == true -> course.prereqs
+            key in infos -> infos.getValue(key).prerequisites
+            else -> return PrerequisiteLookup.Unknown
+        }
+        return if (requisite == null) PrerequisiteLookup.None else PrerequisiteLookup.Needs(requisite)
     }
 
     fun offeredForZero(key: CourseKey): Boolean = infos[key]?.isOfferedForZeroCredit == true

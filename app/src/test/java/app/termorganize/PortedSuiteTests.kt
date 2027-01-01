@@ -66,7 +66,10 @@ import app.termorganize.logic.search.browseSummaryText
 import app.termorganize.logic.search.popularSubjects
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -849,6 +852,35 @@ class CourseInfoStoreTests {
     private val clock = StoreClock()
     private val bannerTerms = listOf("202710", "202655", "202650", "202632", "202630", "202610", "202560", "202550", "202540", "202530", "202510", "202460").map { Term(it, it) }
 
+    @Test fun cancellationKeepsFinishedCoursesAndAllowsTheStalledCourseToRetry() = runTest {
+        val directory = tempDir()
+        val ready = key("CS 3386")
+        val slow = key("CS 4050")
+        val banner = StoreBanner(clock, bannerTerms)
+        banner.list(info("CS 3386", "202710", equivalents = listOf(key("CS 2386"))), "202710")
+        banner.list(info("CS 4050", "202710"), "202710")
+        var stall = true
+        val fetcher = object : CourseInfoFetching by banner {
+            override suspend fun catalogEntry(key: CourseKey, term: String): CourseInfo? {
+                if (key == slow && stall) awaitCancellation()
+                return banner.catalogEntry(key, term)
+            }
+        }
+        val store = CourseInfoStore(CourseInfoRepository(fetcher, directory), OfferingHistoryRepository(banner, directory))
+        try {
+            assertNull(withTimeoutOrNull(30_000) { store.load(listOf(ready, slow), emptyList()) })
+            assertEquals(ready, store.info(ready)?.key)
+            assertTrue(store.equivalences(null).areEquivalent(ready, key("CS 2386")))
+            assertEquals(CourseInfoStore.LookupState.Unknown, store.state(slow))
+            stall = false
+            store.load(listOf(ready, slow), emptyList())
+            assertEquals(slow, store.info(slow)?.key)
+            assertEquals(listOf(ready, slow), banner.entryCalls.map { it.first })
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun loadsInfoForCoursesTheTermDoesNotList() = runBlocking {
         val directory = tempDir()
         val banner = StoreBanner(clock, bannerTerms)
@@ -1318,14 +1350,12 @@ class CatalogAndDegreePresentationTests {
         val plan = DegreePlan(
             name = "Plan",
             isPrimary = true,
-            importedFrom = "pdf",
             completed = listOf(DegreePlanCourse.of(key("CS 1800"), "", 4.0)),
             terms = listOf(DegreePlanTerm(season = PlanSeason.SPRING, year = 2027, courses = listOf(DegreePlanCourse.of(key("CS 3000"), "", 4.0)))),
         )
         val copy = DegreePlanEditing.duplicate(plan, listOf(plan.name))
         assertEquals("Plan copy", copy.name)
         assertFalse(copy.isPrimary)
-        assertNull(copy.importedFrom)
         assertNotEquals(plan.id, copy.id)
         assertNotEquals(plan.completed[0].id, copy.completed[0].id)
         assertNotEquals(plan.terms[0].id, copy.terms[0].id)

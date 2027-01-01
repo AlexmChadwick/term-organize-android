@@ -339,12 +339,9 @@ data class DegreePlan(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val program: String? = null,
-    val studentName: String? = null,
-    val studentID: String? = null,
     val completed: List<DegreePlanCourse> = emptyList(),
     val terms: List<DegreePlanTerm> = emptyList(),
     val isPrimary: Boolean = false,
-    val importedFrom: String? = null,
     val printedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
@@ -440,6 +437,14 @@ data class UserData(
 object UserJson {
     fun encode(data: UserData): String = AppJson.user.encodeToString(UserData.serializer(), data)
     fun decode(text: String): UserData = decodeElement(AppJson.user.parseToJsonElement(text))
+
+    /** Whether a stored document still names a student or an imported file. */
+    fun hasRetiredFields(text: String): Boolean {
+        val plans = AppJson.user.parseToJsonElement(text).jsonObject["degreePlans"] as? JsonArray ?: return false
+        return plans.any { plan -> plan is JsonObject && retiredFields.any { it in plan } }
+    }
+
+    private val retiredFields = listOf("studentName", "studentID", "importedFrom")
 
     fun decodeElement(element: JsonElement): UserData {
         val obj = element.jsonObject

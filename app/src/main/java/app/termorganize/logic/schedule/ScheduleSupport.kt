@@ -20,6 +20,7 @@ import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.degree.ScheduleAutofillSuggestion
 import app.termorganize.logic.degree.ScheduleCourseSync
 import app.termorganize.logic.degree.SchedulePlan
+import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.offering.OfferingHistory
@@ -55,17 +56,18 @@ object PlanEditing {
         return plan.copy(courses = courses, selectedCRNs = selected)
     }
 
-    /** Keeps every manually chosen CRN. A generated section of that course number does not replace it. */
+    /** Keep each row pin, but select an optional pin only when the combination includes it. */
     fun applyCombination(crns: List<String>, plan: SchedulePlan, keyOf: (String) -> CourseKey?): SchedulePlan {
-        val pins = plan.courses.mapNotNull { it.manualCRN }
-        val kept = crns.filter { crn ->
-            val key = keyOf(crn) ?: return@filter true
-            val pinnedForKey = plan.courses.filter { it.key == key }.mapNotNull { it.manualCRN }
-            pinnedForKey.isEmpty() || crn in pinnedForKey
+        val merged = crns.filterTo(LinkedHashSet()) { crn ->
+            val key = keyOf(crn) ?: return@filterTo false
+            val owner = plan.courses.firstOrNull { it.manualCRN == crn }
+            if (owner != null) owner.key == key
+            else plan.courses.none { it.key == key } || plan.courses.any { it.key == key && it.manualCRN == null }
         }
-        val merged = LinkedHashSet<String>()
-        merged += kept
-        merged += pins
+        for (row in plan.courses) {
+            val pin = row.manualCRN ?: continue
+            if (row.isRequired && keyOf(pin) == row.key) merged += pin
+        }
         return plan.copy(selectedCRNs = merged.toList())
     }
 
@@ -95,7 +97,11 @@ object PlanEditing {
 
     fun removeStaleCRNs(crns: List<String>, plan: SchedulePlan): SchedulePlan {
         val stale = crns.toSet()
-        return plan.copy(selectedCRNs = plan.selectedCRNs.filter { it !in stale })
+        return plan.copy(
+            courses = plan.courses.map { if (it.manualCRN in stale) it.copy(crn = null) else it },
+            selectedCRNs = plan.selectedCRNs.filter { it !in stale },
+            favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in stale } },
+        )
     }
 
     fun pruneOrphans(index: CatalogIndex, plan: SchedulePlan): Triple<SchedulePlan, List<String>, List<List<String>>> {
@@ -156,6 +162,7 @@ object PlanEditing {
         val protected = kept.mapNotNull { it.manualCRN }.toSet()
         val targetManual = target.manualCRN
         val drop = when {
+            kept.none { it.key == key } -> sectionsOfCourse + listOfNotNull(targetManual)
             targetManual != null -> setOf(targetManual)
             kept.any { it.key == key && it.manualCRN == null } -> emptySet()
             else -> sectionsOfCourse
@@ -234,6 +241,14 @@ object ScheduleFormat {
         if (section.sectionNumber.isEmpty()) section.classType else "${section.classType} ${section.sectionNumber}"
 }
 
+/** A catalog refresh can reassign a saved row's CRN, even to another course in the same plan. */
+fun SchedulePlan.selectedSections(index: CatalogIndex?, crns: List<String> = selectedCRNs): List<CourseSection> =
+    crns.distinct().mapNotNull { crn ->
+        index?.section(crn)?.takeIf { section ->
+            courses.none { it.manualCRN == crn && it.key != section.courseKey }
+        }
+    }
+
 class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
     class Entry(
         val planCourse: PlanCourse,
@@ -264,10 +279,7 @@ class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
     val credits: Pair<Double, Double>
 
     init {
-        val bySection = HashMap<String, CourseSection>()
-        if (index != null) {
-            for (crn in plan.selectedCRNs) index.section(crn)?.let { bySection[crn] = it }
-        }
+        val bySection = plan.selectedSections(index).associateBy { it.crn }
         val built = ArrayList<Entry>()
         val claimed = HashSet<String>()
         for ((row, planCourse) in plan.courses.withIndex()) {
@@ -291,7 +303,12 @@ class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
             built += Entry(planCourse, index?.course(planCourse.key), all, selected, index != null)
         }
         entries = built
-        val unclaimed = if (index == null) emptyList() else plan.selectedCRNs.filter { it !in claimed }
+        val unclaimed = if (index == null) emptyList() else {
+            val unavailable = plan.courses.mapNotNull { row ->
+                row.manualCRN?.takeIf { index.section(it)?.courseKey != row.key }
+            }
+            (plan.selectedCRNs + unavailable).distinct().filter { it !in claimed }
+        }
         unlistedCRNs = unclaimed.filter { bySection[it] == null }
         orphanedCRNs = unclaimed.filter { bySection[it] != null }
         val sections = entries.flatMap { it.selected }.distinctBy { it.crn }
@@ -439,8 +456,8 @@ object ScheduleNotices {
             items += ScheduleNotice(
                 "unlisted",
                 ScheduleNotice.Severity.INFO,
-                if (unlisted.size == 1) "A saved section is no longer listed" else "${unlisted.size} saved sections are no longer listed",
-                listOf("CRN ${unlisted.joinToString(", ")} isn’t in the current $termName catalog."),
+                if (unlisted.size == 1) "A saved section is unavailable" else "${unlisted.size} saved sections are unavailable",
+                listOf("The $termName catalog no longer lists these selections for their courses: ${unlisted.joinToString { "CRN $it" }}. Remove them to unpin the sections."),
                 ScheduleNotice.Fix(unlisted),
             )
         }
@@ -458,12 +475,38 @@ object ScheduleNotices {
     }
 }
 
+/**
+ * One input per plan row. A row with its own CRN offers only that section. Otherwise the plan's selected
+ * CRNs for that course are the alternatives, and with none selected every section is offered.
+ * A pin never changes whether the row is required, and the usual filters and exclusions still apply to it.
+ */
 fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex): List<ScheduleCourseInput> {
-    val result = ArrayList<ScheduleCourseInput>()
-    val claimed = HashSet<String>()
-    for (planCourse in plan.courses) {
+    val rowPins = plan.courses.mapNotNull { it.manualCRN }.toSet()
+    val loose = plan.selectedCRNs.distinct().filter { it !in rowPins }
+    fun selectedFor(key: CourseKey) = loose.mapNotNull { index.section(it) }.filter { it.courseKey == key }
+    // With only unresolved selections, no distinct, unpinned row can safely substitute a section.
+    val dropped = loose.firstOrNull()?.takeIf { loose.all { index.section(it) == null } }
+    return plan.courses.map { planCourse ->
+        val manual = planCourse.manualCRN
+        val siblings = plan.courses.count { it.key == planCourse.key } > 1
+        val selected = if (siblings) emptyList() else selectedFor(planCourse.key)
+        var unavailable: String? = null
+        val sections = when {
+            manual != null -> {
+                // Banner can give a CRN to another course. That section is not this row's pin.
+                val section = index.section(manual)?.takeIf { it.courseKey == planCourse.key }
+                if (section == null) unavailable = manual
+                listOfNotNull(section)
+            }
+            selected.isNotEmpty() -> selected
+            dropped != null && !siblings -> {
+                unavailable = dropped
+                emptyList()
+            }
+            else -> index.sections(planCourse.key).filter { it.crn !in rowPins }
+        }
         val course = index.course(planCourse.key)
-        val points = if (course == null) 0 else ceil(
+        val credits = if (course == null) 0 else ceil(
             app.termorganize.core.model.VariableCredits.accounted(
                 planCourse.credits,
                 planCourse.creditLow,
@@ -471,78 +514,41 @@ fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex
                 course,
             ),
         ).toInt()
-        val min = points
-        val max = points
-        val manual = planCourse.manualCRN
-        if (manual != null) {
-            claimed += manual
-            result += lockedInput(planCourse, index.section(manual), min, max)
-            continue
-        }
-        val pins = plan.selectedCRNs.filter { it !in claimed }.mapNotNull { crn ->
-            val section = index.section(crn) ?: return@mapNotNull null
-            if (section.courseKey != planCourse.key) return@mapNotNull null
-            if (plan.courses.any { it.manualCRN == crn }) return@mapNotNull null
-            crn
-        }.distinct()
-        if (pins.isEmpty()) {
-            val missing = plan.selectedCRNs.filter { crn ->
-                crn !in claimed && index.section(crn) == null && plan.courses.none { it.manualCRN == crn }
-            }
-            val open = plan.courses.filter { course ->
-                course.manualCRN == null && plan.selectedCRNs.none { crn -> index.section(crn)?.courseKey == course.key }
-            }
-            if (missing.isNotEmpty() && open.size == 1 && open[0].key == planCourse.key) {
-                claimed += missing.first()
-                result += lockedInput(planCourse.copy(crn = missing.first()), null, min, max)
-            } else {
-                result += ScheduleCourseInput(
-                    planCourse.key,
-                    planCourse.isRequired,
-                    index.sections(planCourse.key),
-                    planCourse.excludedCRNs,
-                    min,
-                    max,
-                )
-            }
-        } else {
-            pins.forEachIndexed { offset, crn ->
-                claimed += crn
-                result += lockedInput(
-                    planCourse,
-                    index.section(crn),
-                    if (offset == 0) min else 0,
-                    if (offset == 0) max else 0,
-                )
-            }
-        }
+        ScheduleCourseInput(
+            key = planCourse.key,
+            isRequired = planCourse.isRequired,
+            sections = sections,
+            excludedCRNs = planCourse.excludedCRNs,
+            minCredits = credits,
+            maxCredits = credits,
+            unavailableCRN = unavailable,
+        )
     }
-    return result
 }
-
-private fun lockedInput(planCourse: PlanCourse, section: CourseSection?, min: Int, max: Int) = ScheduleCourseInput(
-    planCourse.key,
-    isRequired = true,
-    sections = listOfNotNull(section),
-    excludedCRNs = emptySet(),
-    minCredits = min,
-    maxCredits = max,
-    locked = true,
-    unavailableCRN = if (section == null) planCourse.manualCRN else null,
-)
 
 fun GeneratedSchedule.Companion.favorites(plan: SchedulePlan, index: CatalogIndex, preferences: SchedulePreferences): List<GeneratedSchedule> {
     val order = plan.courses.mapIndexed { indexInPlan, course -> course.key to indexInPlan }.toMap()
     return plan.favoriteCombinations.asReversed().mapNotNull { crns ->
-        val sections = crns.mapNotNull { index.section(it) }
+        val sections = plan.selectedSections(index, crns)
         if (sections.size != crns.size || sections.isEmpty() || sections.any { order[it.courseKey] == null }) return@mapNotNull null
         val ordered = sections.sortedBy { order[it.courseKey] ?: Int.MAX_VALUE }
         GeneratedSchedule.measured(ordered, preferences)
     }
 }
 
-data class ScheduleBlockerOption(val courses: List<CourseKey>, val scheduleCount: Int, val isLowerBound: Boolean) {
-    val id: String get() = courses.joinToString("+") { it.description }
+data class ScheduleBlockerOption(
+    val courses: List<CourseKey>,
+    val scheduleCount: Int,
+    val isLowerBound: Boolean,
+    val rows: List<Int>,
+) {
+    /** Use the exact rows the generator relaxed, even for two topics with the same course number. */
+    fun makeOptional(plan: SchedulePlan): SchedulePlan {
+        if (rows.map { plan.courses.getOrNull(it)?.key } != courses) return plan
+        return plan.copy(courses = plan.courses.mapIndexed { i, row ->
+            if (i in rows) row.copy(isRequired = false) else row
+        })
+    }
 }
 
 data class ScheduleBlockerAnalysis(
@@ -552,6 +558,7 @@ data class ScheduleBlockerAnalysis(
     val options: List<ScheduleBlockerOption> = emptyList(),
     val conflictingPairs: List<ConflictPair> = emptyList(),
     val isIncomplete: Boolean = false,
+    val unavailable: List<CourseKey> = emptyList(),
 ) {
     fun clashes(key: CourseKey): List<CourseKey> = conflictingPairs.mapNotNull { pair ->
         when (key) {
@@ -561,7 +568,7 @@ data class ScheduleBlockerAnalysis(
         }
     }
 
-    val unschedulable: List<CourseKey> get() = notOffered + filteredOut
+    val unschedulable: List<CourseKey> get() = notOffered + unavailable + filteredOut
     val blockingCourses: List<CourseKey> get() = options.firstOrNull()?.courses.orEmpty()
     val allBlockingCourses: List<CourseKey>
         get() {
@@ -606,11 +613,17 @@ fun ScheduleGenerator.analyzeBlockers(
     }
     val dead = ArrayList<Int>()
     val notOffered = ArrayList<CourseKey>()
+    val unavailable = ArrayList<CourseKey>()
     val filteredOut = ArrayList<CourseKey>()
     for (index in required) {
         if (!base.courses[index].isBlocked) continue
         dead += index
-        if (base.courses[index].totalSections == 0) notOffered += courses[index].key else filteredOut += courses[index].key
+        val report = base.courses[index]
+        when {
+            report.unavailableCRN != null -> unavailable += report.key
+            report.totalSections == 0 -> notOffered += report.key
+            else -> filteredOut += report.key
+        }
     }
     val others = required.filter { it !in dead }
     var probes = 0
@@ -621,7 +634,8 @@ fun ScheduleGenerator.analyzeBlockers(
         val relaxed = courses.mapIndexed { index, course -> if (index in drop) course.copy(isRequired = false) else course }
         val result = generate(relaxed, filters, preferences, limits = ScheduleGenerator.Limits.blockerProbe)
         if (result.totalFound <= 0) return null
-        return ScheduleBlockerOption(drop.sorted().map { courses[it].key }, result.totalFound, !result.isExhaustive)
+        val rows = drop.sorted()
+        return ScheduleBlockerOption(rows.map { courses[it].key }, result.totalFound, !result.isExhaustive, rows)
     }
     var found = emptyList<ScheduleBlockerOption>()
     if (dead.isNotEmpty()) probe(dead)?.let { found = listOf(it) }
@@ -651,7 +665,15 @@ fun ScheduleGenerator.analyzeBlockers(
         found = hits
     }
     val options = found.sortedWith(compareBy<ScheduleBlockerOption> { it.courses.size }.thenByDescending { it.scheduleCount })
-    return ScheduleBlockerAnalysis(required.size, notOffered, filteredOut, options, base.conflictingPairs, incomplete)
+    return ScheduleBlockerAnalysis(
+        requiredCount = required.size,
+        notOffered = notOffered,
+        unavailable = unavailable,
+        filteredOut = filteredOut,
+        options = options,
+        conflictingPairs = base.conflictingPairs,
+        isIncomplete = incomplete,
+    )
 }
 
 object ScheduleNoResultsText {
@@ -670,8 +692,9 @@ object ScheduleNoResultsText {
         else -> "These courses can’t all be taken together with the current rules."
     }
 
-    fun list(keys: List<CourseKey>): String {
-        val names = keys.map { it.description }
+    fun list(keys: List<CourseKey>): String = listNames(keys.map { it.description })
+
+    private fun listNames(names: List<String>): String {
         return when (names.size) {
             0 -> ""
             1 -> names[0]
@@ -679,22 +702,33 @@ object ScheduleNoResultsText {
         }
     }
 
-    fun detail(option: ScheduleBlockerOption, blockers: ScheduleBlockerAnalysis, termName: String): String {
-        val parts = ArrayList<String>()
-        val noun = if (option.scheduleCount == 1 && !option.isLowerBound) "schedule" else "schedules"
-        parts += if (option.isLowerBound) "${option.scheduleCount}+ $noun" else "${option.scheduleCount} $noun"
-        for (key in option.courses) {
-            when (key) {
-                in blockers.notOffered -> parts += "${key.description} isn’t offered in $termName"
-                in blockers.filteredOut -> parts += "your rules rule out every ${key.description} section"
+    private fun count(value: Int, isLowerBound: Boolean): String = when {
+        isLowerBound -> "$value+ schedules"
+        value == 1 -> "1 schedule"
+        else -> "$value schedules"
+    }
+
+    fun summary(option: ScheduleBlockerOption): String =
+        "${count(option.scheduleCount, option.isLowerBound)} without ${list(option.courses)}"
+
+    fun optionalAction(option: ScheduleBlockerOption, plan: SchedulePlan): String {
+        val names = option.rows.map { i ->
+            val row = plan.courses[i]
+            val pin = row.manualCRN
+            when {
+                pin != null -> "${row.key.description} (CRN $pin)"
+                plan.courses.count { it.key == row.key } > 1 -> "${row.key.description} (row ${i + 1})"
+                else -> row.key.description
             }
         }
-        if (option.courses.size == 1) {
-            val clashes = blockers.clashes(option.courses.first())
-            if (clashes.isNotEmpty()) parts += "overlaps ${list(clashes)}"
-        }
-        return parts.joinToString(" · ")
+        return "Make ${listNames(names)} optional"
     }
+
+    fun summary(suggestion: ScheduleSuggestion): String =
+        "${suggestion.relaxation.title} · ${count(suggestion.scheduleCount, suggestion.isLowerBound)}"
+
+    const val UNKNOWN_HISTORY =
+        "Some offering history is unavailable. Check when these courses are taught before you move them."
 
     fun isUncertain(reason: String): Boolean =
         reason.contains("unknown", ignoreCase = true) || reason.contains("couldn’t", ignoreCase = true)
@@ -702,12 +736,12 @@ object ScheduleNoResultsText {
     fun reasons(diagnostics: ScheduleDiagnostics, termName: String): List<Reason> {
         val result = ArrayList<Reason>()
         for (report in diagnostics.courses) {
-            if (!report.isBlocked || !report.isRequired) continue
+            if (!report.isBlocked || (!report.isRequired && report.unavailableCRN == null)) continue
             if (report.unavailableCRN != null) {
                 result += Reason(
                     "questionmark.folder",
                     "CRN ${report.unavailableCRN} is unavailable",
-                    "That section is no longer in the $termName catalog, so another section of ${report.key.description} is not used.",
+                    "The $termName catalog no longer lists that CRN for ${report.key.description}. Another section is not used in its place.",
                 )
             } else if (report.totalSections == 0) {
                 result += Reason("questionmark.folder", "${report.key.description} isn’t offered in $termName", "Remove it from the schedule or make it optional.")
@@ -724,8 +758,8 @@ object ScheduleNoResultsText {
                 )
                 ConflictReason.TRAVEL_TIME -> Reason(
                     "figure.walk",
-                    "${pair.first.description} and ${pair.second.description} are always too close together",
-                    "Every combination leaves less than ${diagnostics.preferences.minimumBreakMinutes} minutes between them in different buildings. Lower the walking time or make one optional.",
+                    "Not enough walking time between ${pair.first.description} and ${pair.second.description}",
+                    "Even when the classes meet at separate times, the gap is under ${diagnostics.preferences.minimumBreakMinutes} minutes. Lower the walking time or make one course optional.",
                 )
             }
         }
@@ -891,6 +925,7 @@ object SchedulePlanActions {
         val protected = plan.courses.mapNotNull { it.manualCRN }.filter { it != entry.planCourse.manualCRN }.toSet()
         val crns = entry.courseCRNs.toMutableSet()
         crns += entry.selected.map { it.crn }
+        entry.planCourse.manualCRN?.let { crns += it }
         if (index != null && entry.planCourse.manualCRN == null) crns += index.sections(entry.key).map { it.crn }
         crns -= protected
         val rowIndex = plan.courses.indexOfFirst { it === entry.planCourse }.takeIf { it >= 0 }
@@ -980,6 +1015,8 @@ data class ScheduleReorderOption(
     val addsSemester: Boolean,
     val movedAway: List<CourseKey>,
     val movedIn: List<CourseKey>,
+    val originId: String? = null,
+    val moves: List<DegreePlanReordering.Move> = emptyList(),
     val apply: (DegreePlan) -> DegreePlan,
 ) {
     val appliedText: String
@@ -1012,7 +1049,100 @@ data class ScheduleReorderResult(
     val historyKnown: Boolean = true,
 )
 
+/** Undo only the two plans changed by the last move. Never overwrite a later edit. */
+class ScheduleReorderUndo(
+    val message: String,
+    private val schedule: SchedulePlan,
+    private val degree: DegreePlan,
+    after: UserData,
+) {
+    val updatedSchedule = after.plans.first { it.id == schedule.id }
+    val updatedDegree = after.degreePlans.first { it.id == degree.id }
+
+    fun restore(current: UserData): UserData? {
+        if (updatedSchedule !in current.plans || updatedDegree != current.degreePlans.firstOrNull { it.isPrimary }) return null
+        return current.copy(
+            plans = current.plans.map { if (it.id == schedule.id) schedule else it },
+            degreePlans = current.degreePlans.map { if (it.id == degree.id) degree else it },
+        )
+    }
+}
+
+object ScheduleReorderApplication {
+    /**
+     * Applies [option] to the primary degree plan and to the schedule it was suggested for. Courses that leave
+     * the semester come out of the schedule. Courses that enter it are added when [index] lists sections.
+     * Returns null, changing nothing, when either plan is gone or the suggestion no longer fits the degree plan.
+     */
+    fun apply(
+        option: ScheduleReorderOption,
+        planId: String,
+        data: UserData,
+        index: CatalogIndex,
+        now: Long = System.currentTimeMillis(),
+        newCourse: (CourseKey, Int) -> PlanCourse = { key, color -> PlanCourse(key, colorIndex = color) },
+    ): UserData? {
+        val degree = data.degreePlans.firstOrNull { it.isPrimary } ?: return null
+        var schedule = data.plans.firstOrNull { it.id == planId } ?: return null
+        if (schedule.termCode != index.term.code || option.originId == null ||
+            degree.sorted().termMatching(index.term)?.id != option.originId
+        ) return null
+        val departures = option.moves.filter { it.from == option.originId }
+        if (departures.isEmpty() || departures.any { !schedule.contains(it.course) }) return null
+        val moved = option.apply(degree)
+        if (moved.terms == degree.terms) return null
+        for (move in departures) {
+            val next = remove(move, option.originId, moved, schedule, index)
+            if (next == schedule) return null
+            schedule = next
+        }
+        for (key in option.movedIn) {
+            if (index.sections(key).isEmpty() || !schedule.admitsCourse(key, null)) continue
+            schedule = schedule.copy(courses = schedule.courses + newCourse(key, schedule.nextColorIndex))
+        }
+        return data.copy(
+            degreePlans = data.degreePlans.map { if (it.id == degree.id) moved.copy(updatedAt = now) else it },
+            plans = data.plans.map { if (it.id == planId) schedule.copy(updatedAt = now) else it },
+        )
+    }
+
+    /** Removes one row while the semester still has another copy of the course, and otherwise every row of it. */
+    private fun remove(
+        move: DegreePlanReordering.Move,
+        originId: String?,
+        degree: DegreePlan,
+        plan: SchedulePlan,
+        index: CatalogIndex,
+    ): SchedulePlan {
+        val sections = index.sections(move.course).map { it.crn }.toSet()
+        val remains = degree.terms.any { term -> term.id == originId && term.courses.any { it.key == move.course } }
+        if (remains) {
+            val pin = move.crn?.trim()?.takeIf { it.isNotEmpty() }
+            // With no degree pin, removeCourse prefers an unpinned row, then the first matching pin.
+            if (pin == null) return PlanEditing.removeCourse(plan, move.course, sectionsOfCourse = sections)
+            val siblings = plan.courses.filter { it.key == move.course }
+            val target = siblings.firstOrNull { it.manualCRN == pin }
+                ?: siblings.firstOrNull { it.manualCRN == null } ?: siblings.firstOrNull() ?: return plan
+            return PlanEditing.removeCourse(plan, move.course, target.manualCRN, sectionsOfCourse = sections)
+        }
+        var next = plan
+        while (next.courses.any { it.key == move.course }) {
+            next = PlanEditing.removeCourse(next, move.course, sectionsOfCourse = sections)
+        }
+        return next
+    }
+}
+
 object ScheduleReorderSuggestions {
+    /** Limit the search before filtering to courses in the matching semester. */
+    fun candidates(blocking: List<CourseKey>, origin: DegreePlanTerm): List<CourseKey> {
+        val inSemester = origin.courses.mapNotNull { it.key }.toSet()
+        return blocking.distinct().take(4).filter { it in inSemester }
+    }
+
+    private fun preferSingleMoves(found: List<DegreePlanReordering.Suggestion>): List<DegreePlanReordering.Suggestion> =
+        found.filter { it.moves.size == 1 }.ifEmpty { found }
+
     fun semester(plan: SchedulePlan, degreePlan: DegreePlan?, terms: List<Term>, index: CatalogIndex?): Pair<DegreePlan, Term>? {
         degreePlan ?: return null
         val term = ScheduleAutofillSupport.term(plan.termCode, terms, index)
@@ -1028,26 +1158,37 @@ object ScheduleReorderSuggestions {
         blocking: List<CourseKey>,
         degreePlan: DegreePlan,
         term: Term,
-        indexes: List<CatalogIndex>,
-        historyOf: suspend (List<CourseKey>) -> OfferingHistory = { OfferingHistory(checkedKeys = it.toSet()) },
-        prerequisites: (CourseKey) -> PrerequisiteLookup = { PrerequisiteLookup.None },
+        historyOf: suspend (List<CourseKey>) -> OfferingHistory,
+        prerequisites: (CourseKey) -> PrerequisiteLookup = { PrerequisiteLookup.Unknown },
         equivalences: CourseEquivalences = CourseEquivalences.none,
+        offeredForZero: (CourseKey) -> Boolean = { false },
     ): ScheduleReorderResult {
         val plan = degreePlan.sorted()
-        val origin = plan.terms.firstOrNull { it.matches(term) } ?: return ScheduleReorderResult()
-        val inSemester = origin.courses.mapNotNull { it.key }.toSet()
-        val candidates = blocking.filter { it in inSemester }
+        val origin = plan.termMatching(term) ?: return ScheduleReorderResult()
+        val candidates = candidates(blocking, origin)
         if (candidates.isEmpty()) return ScheduleReorderResult()
-        val later = plan.terms.dropWhile { it.id != origin.id }.drop(1).flatMap { termRow -> termRow.courses.mapNotNull { it.key } }
+        val later = plan.terms.dropWhile { it.id != origin.id }.drop(1)
+            .flatMap { row -> row.courses.mapNotNull { it.key } }.distinct() - candidates.toSet()
         var history = historyOf(candidates)
-        fun suggestions() = DegreePlanReordering.suggestions(degreePlan, origin.id, candidates, history, prerequisites, equivalences)
+        fun suggestions() = preferSingleMoves(DegreePlanReordering.suggestions(
+            degreePlan, origin.id, candidates, history, prerequisites, equivalences,
+            firstRowPerCourse = true, offeredForZero = offeredForZero,
+        ))
         var found = suggestions()
-        if (found.any { it.moves.size == 1 }) found = found.filter { it.moves.size == 1 }
-        else if (later.isNotEmpty()) {
-            history = history.merging(historyOf(later))
-            found = suggestions()
+        if (found.none { it.moves.size == 1 } && later.isNotEmpty()) {
+            val partnerHistory = historyOf(later)
+            if (partnerHistory.checkedTerms.isNotEmpty()) {
+                history = history.merging(partnerHistory)
+                found = suggestions()
+            }
         }
-        return ScheduleReorderResult(found.map { option(it, origin) }, history.checkedTerms.isNotEmpty())
+        val known = found.all { suggestion ->
+            suggestion.moves.all { move ->
+                val target = plan.terms.firstOrNull { it.id == move.to } ?: suggestion.addsSemester
+                target != null && history.isLikelyOffered(move.course, target.season) != null
+            }
+        }
+        return ScheduleReorderResult(found.map { option(it, origin) }, known)
     }
 
     fun option(suggestion: DegreePlanReordering.Suggestion, origin: DegreePlanTerm): ScheduleReorderOption =
@@ -1058,6 +1199,8 @@ object ScheduleReorderSuggestions {
             addsSemester = suggestion.addsSemester != null,
             movedAway = suggestion.moves.filter { it.from == origin.id }.map { it.course },
             movedIn = suggestion.moves.filter { it.to == origin.id }.map { it.course },
+            originId = origin.id,
+            moves = suggestion.moves,
             apply = { DegreePlanReordering.apply(suggestion, it) },
         )
 }

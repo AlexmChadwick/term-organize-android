@@ -58,14 +58,9 @@ private val weekdayCodes = listOf("SU", "MO", "TU", "WE", "TH", "FR", "SA")
 
 /** One event per weekly meeting of every chosen section, plus each final exam. */
 fun ScheduleExporter.events(plan: SchedulePlan, index: CatalogIndex): Pair<List<ScheduleExportEvent>, ScheduleExportSummary> {
-    val selected = LinkedHashMap<String, CourseSection>()
-    for (crn in plan.selectedCRNs) {
-        val section = index.section(crn) ?: continue
-        selected.putIfAbsent(crn, section)
-    }
     val summary = ScheduleExportSummary()
     val events = ArrayList<ScheduleExportEvent>()
-    for (section in selected.values) {
+    for (section in plan.selectedSections(index)) {
         summary.classCount += 1
         val code = section.courseKey.description
         val catalogTitle = index.course(section.courseKey)?.title.orEmpty()

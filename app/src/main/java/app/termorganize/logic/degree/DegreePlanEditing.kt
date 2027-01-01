@@ -86,7 +86,6 @@ object DegreePlanEditing {
             id = UUID.randomUUID().toString(),
             name = uniqueName("${plan.name} copy", existingNames),
             isPrimary = false,
-            importedFrom = null,
             printedAt = null,
             createdAt = now,
             updatedAt = now,

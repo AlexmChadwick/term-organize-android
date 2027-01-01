@@ -8,9 +8,10 @@ import app.termorganize.core.model.CourseInfo
 import app.termorganize.core.model.CourseKey
 import app.termorganize.core.model.Term
 import app.termorganize.logic.search.CatalogIndex
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
@@ -61,32 +62,43 @@ class CourseInfoRepository(
     suspend fun lookup(key: CourseKey, indexes: List<CatalogIndex> = emptyList()): CourseInfoLookup =
         lookup(listOf(key), indexes)[key] ?: CourseInfoLookup.Failed
 
-    suspend fun lookup(keys: List<CourseKey>, indexes: List<CatalogIndex> = emptyList()): Map<CourseKey, CourseInfoLookup> {
+    suspend fun lookup(
+        keys: List<CourseKey>,
+        indexes: List<CatalogIndex> = emptyList(),
+        onResult: (CourseKey, CourseInfoLookup) -> Unit = { _, _ -> },
+    ): Map<CourseKey, CourseInfoLookup> {
         loadIfNeeded()
         val results = HashMap<CourseKey, CourseInfoLookup>()
+        fun publish(key: CourseKey, result: CourseInfoLookup) {
+            results[key] = result
+            onResult(key, result)
+        }
         val pending = ArrayList<CourseKey>()
         for (key in unique(keys)) {
             val known = fromLoaded(key, indexes)?.let { CourseInfoLookup.Found(it) } ?: cachedLookup(key)
-            if (known != null) results[key] = known else pending += key
+            if (known != null) publish(key, known) else pending += key
         }
         if (pending.isEmpty()) return results
         val terms = try {
             catalogTerms()
         } catch (_: Exception) {
-            for (key in pending) results[key] = staleOrFailed(key)
+            currentCoroutineContext().ensureActive()
+            for (key in pending) publish(key, staleOrFailed(key))
             return results
         }
         val limit = minOf(concurrency, pending.size)
         val semaphore = Semaphore(limit)
-        val resolved = coroutineScope {
-            pending.map { key ->
-                async {
-                    semaphore.withPermit { key to resolve(key, terms) }
+        coroutineScope {
+            for (key in pending) {
+                launch {
+                    val answer = semaphore.withPermit { search(key, terms) }
+                    // Fetch in parallel, but update the cache and store one answer at a time.
+                    synchronized(results) {
+                        remember(key, answer)
+                        publish(key, if (answer == CourseInfoLookup.Failed) staleOrFailed(key) else answer)
+                    }
                 }
-            }.awaitAll()
-        }
-        for ((key, result) in resolved) {
-            results[key] = if (result == CourseInfoLookup.Failed) staleOrFailed(key) else result
+            }
         }
         saveIfNeeded()
         return results
@@ -110,8 +122,7 @@ class CourseInfoRepository(
         return codes
     }
 
-    private suspend fun resolve(key: CourseKey, terms: List<String>): CourseInfoLookup {
-        val result = search(key, terms)
+    private fun remember(key: CourseKey, result: CourseInfoLookup) {
         when (result) {
             is CourseInfoLookup.Found -> {
                 found[key] = result.info
@@ -124,7 +135,6 @@ class CourseInfoRepository(
             }
             CourseInfoLookup.Failed -> Unit
         }
-        return result
     }
 
     private suspend fun search(key: CourseKey, terms: List<String>): CourseInfoLookup {
@@ -133,6 +143,7 @@ class CourseInfoRepository(
                 val info = fetcher.catalogEntry(key, term)
                 if (info != null) return CourseInfoLookup.Found(info.copy(isRetired = position > 0))
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 return CourseInfoLookup.Failed
             }
         }

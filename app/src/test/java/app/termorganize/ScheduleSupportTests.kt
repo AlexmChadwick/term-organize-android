@@ -328,7 +328,7 @@ class ScheduleSupportTests {
         assertEquals(listOf("CS 3000 and MATH 2331 always overlap"), reasons.map { it.title })
         val option = analysis.blockers.options.firstOrNull()
         assertNotNull(option)
-        assertTrue(ScheduleNoResultsText.detail(option!!, analysis.blockers, "Fall 2026").startsWith("1 schedule"))
+        assertEquals("1 schedule without CS 3000", ScheduleNoResultsText.summary(option!!))
         assertEquals(
             "CS 3000, MATH 2331 and PHYS 1151",
             ScheduleNoResultsText.list(listOf(CourseKey("CS", "3000"), CourseKey("MATH", "2331"), CourseKey("PHYS", "1151"))),

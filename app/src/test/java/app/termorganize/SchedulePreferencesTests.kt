@@ -44,13 +44,20 @@ import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.PrerequisiteLookup
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.schedule.ScheduleBlockerAnalysis
+import app.termorganize.logic.schedule.ScheduleBlockerOption
+import app.termorganize.logic.schedule.ScheduleNoResultsText
 import app.termorganize.logic.schedule.ScheduleCourseInput
 import app.termorganize.logic.schedule.SchedulePreferencesContext
+import app.termorganize.logic.schedule.ScheduleReorderApplication
+import app.termorganize.logic.schedule.ScheduleReorderUndo
 import app.termorganize.logic.schedule.ScheduleReorderOption
 import app.termorganize.logic.schedule.ScheduleReorderSuggestions
 import app.termorganize.logic.schedule.analyzeBlockers
 import app.termorganize.logic.schedule.analyzeEmptyResult
+import app.termorganize.logic.schedule.favorites
 import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
+import app.termorganize.logic.search.CatalogIndex
 import kotlinx.coroutines.runBlocking
 import app.termorganize.logic.schedule.ScheduleFilterReason
 import app.termorganize.logic.schedule.ScheduleFilters
@@ -82,6 +89,66 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 class ScheduleScoringTests {
+    @Test fun generatedAndSavedSchedulesUseTheSamePresetScores() {
+        val sections = listOf(
+            section("A1", "A", "1", listOf(5), 8.5, 9.5),
+            section("B1", "B", "1", listOf(5), 10.0, 11.0),
+            section("C1", "C", "1", listOf(1), 18.5, 19.5, method = "Online"),
+        )
+        val courses = sections.map { course(it.subject, it.number, listOf(it)) }
+        val base = SchedulePreferences()
+        val compact = SchedulePreset.COMPACT_DAYS.apply(base)
+        // Default days and the half-hour gap cost 13. Time presets replace both comfort penalties.
+        val cases = listOf(
+            base to 77.5,
+            SchedulePreset.MORNING_PERSON.apply(base) to 87.0,
+            SchedulePreset.NIGHT_OWL.apply(base) to 78.0,
+            SchedulePreset.LONG_WEEKENDS.apply(compact) to (100.0 - 14 - 2 - 9 - 12 - 2 - 7.5),
+            base.copy(dayLayout = DayLayout.SPREAD_OUT) to 96.5,
+        )
+        val term = Term("202710", "Fall 2026 Semester")
+        val index = CatalogIndex.build(TermCatalog(term = term, sections = sections))
+        for ((prefs, expected) in cases) {
+            val generated = generate(courses, prefs).schedules.single()
+            assertEquals(prefs.summary(), expected, generated.score, 0.000001)
+            val plan = SchedulePlan(
+                name = "Saved", termCode = term.code, courses = courses.map { PlanCourse(it.key) },
+                preferences = prefs, favoriteCombinations = listOf(generated.sortedCRNs),
+            )
+            val saved = UserJson.decode(UserJson.encode(UserData(plans = listOf(plan)))).plans.single()
+            assertEquals(generated, GeneratedSchedule.favorites(saved, index, saved.preferences!!).single())
+            assertEquals(1, generated.daysOnCampus)
+            assertEquals(2, generated.classDays)
+            assertEquals(30, generated.totalGapMinutes)
+        }
+    }
+
+    @Test fun gapAndBackToBackThresholdsAreIndependent() {
+        val first = section("A1", "A", "1", listOf(1), 9.0, 10.0)
+        val next = section("B1", "B", "1", listOf(1), 10.5, 11.5)
+        val prefs = SchedulePreferences(breaks = BreakPreference.AVOID_BACK_TO_BACK)
+        for ((gap, score) in listOf(19 to 82.0, 20 to 80.0, 29 to 79.1, 30 to 89.0)) {
+            val second = next.copy(meetings = listOf(next.meetings.single().copy(start = 600 + gap)))
+            val measured = GeneratedSchedule.measured(listOf(first, second), prefs)
+            assertEquals("gap $gap", score, measured.score, 0.000001)
+        }
+    }
+
+    @Test fun boundedRankingKeepsTheFirstExactTieAfterReplacingAWorseResult() {
+        val sections = listOf("low", "first", "second").mapIndexed { i, crn ->
+            section(crn, "A", "1", listOf(1), 9.0, 10.0, seats = if (i == 0) 3 else 4)
+        }
+        for (sort in ScheduleSortOption.entries) {
+            val result = ScheduleGenerator.generate(
+                listOf(course("A", "1", sections)), ScheduleFilters(), sort = sort,
+                limits = ScheduleGenerator.Limits(maxResults = 1),
+            )
+            assertEquals(3, result.totalFound)
+            assertTrue(result.isExhaustive)
+            assertEquals(sort.name, listOf("first"), result.schedules.single().crns)
+        }
+    }
+
     @Test fun weightTableFollowsThePreferences() {
         val defaults = ScheduleScoring.Weights()
         assertEquals(100.0, defaults.base, 0.0)
@@ -259,7 +326,19 @@ class SchedulePreferencesFilterTests {
         assertEquals(setOf(setOf("INPERSON"), setOf("FULL")), crnSets(generate(listOf(course), prefs)))
     }
 
-    @Test fun sectionsWithoutASeatLimitAreNeverFull() {
+    @Test fun aQueueBlocksOpenOnlyEvenWithNoSeatOrWaitlistCapacity() {
+        val queued = section("PIN", "CS", "3000", listOf(1), 9.0, 10.0, seats = 5, capacity = 0).copy(waitlistCount = 2)
+        val input = course("CS", "3000", listOf(queued))
+        assertEquals("Waitlist 2", queued.waitlistLabel)
+        assertEquals(0, queued.openSeats)
+        assertEquals(0, generate(listOf(input), SchedulePreferences(seats = SeatPolicy.OPEN_ONLY)).totalFound)
+        assertEquals(0, generate(listOf(input), SchedulePreferences(seats = SeatPolicy.WAITLIST_OK)).totalFound)
+        val saved = GeneratedSchedule.measured(listOf(queued), SchedulePreferences(seats = SeatPolicy.OPEN_ONLY))
+        assertEquals(1, saved.fullSections)
+        assertFalse(saved.reasons.any { it.text == "All sections open" })
+    }
+
+    @Test fun sectionsWithoutASeatLimitOrQueuePassTheSeatPreference() {
         val course = course("CS", "3000", listOf(section("OPEN", "CS", "3000", listOf(1), 9.0, 10.0, seats = 0, capacity = 0)))
         val prefs = SchedulePreferences(seats = SeatPolicy.OPEN_ONLY)
         assertEquals(1, generate(listOf(course), prefs).totalFound)
@@ -328,6 +407,44 @@ class SchedulePreferencesFilterTests {
         val relaxed = generate(courses, required.copy(minimumBreakStrength = PreferenceStrength.PREFERRED))
         assertEquals(1, relaxed.totalFound)
         assertTrue(relaxed.schedules.first().reasons.any { it.isCaveat && it.text == "Tight between buildings" })
+    }
+
+    @Test fun mixedPairsReportWalkingTimeUntilEveryCombinationOverlaps() {
+        val a = course("A", "1", listOf(section("A1", "A", "1", listOf(1), 9.0, 10.0)))
+        val overlap = section("B1", "B", "1", listOf(1), 9.5, 10.5)
+        val walk = section("B2", "B", "1", listOf(1), 10.0, 11.0, building = "SL")
+        val b = course("B", "1", listOf(overlap, walk))
+        val prefs = SchedulePreferences(
+            breaks = BreakPreference.AT_LEAST, minimumBreakMinutes = 15, minimumBreakStrength = PreferenceStrength.REQUIRED,
+        )
+        val courses = listOf(a, b)
+        val diagnostics = generate(courses, prefs).diagnostics
+        assertEquals(ConflictReason.TRAVEL_TIME, diagnostics.conflictingPairs.single().reason)
+        val reason = ScheduleNoResultsText.reasons(diagnostics, "Fall").single()
+        assertEquals("Not enough walking time between A 1 and B 1", reason.title)
+        assertTrue(reason.detail.orEmpty().contains("under 15 minutes"))
+        val blockers = ScheduleGenerator.analyzeBlockers(courses, ScheduleFilters(), prefs, diagnostics)
+        assertEquals(2, blockers.options.size)
+        val onlyOverlap = generate(listOf(a, b.copy(excludedCRNs = setOf("B2"))), prefs).diagnostics
+        assertEquals(ConflictReason.OVERLAP, onlyOverlap.conflictingPairs.single().reason)
+        assertEquals("A 1 and B 1 always overlap", ScheduleNoResultsText.reasons(onlyOverlap, "Fall").single().title)
+    }
+
+    @Test fun aDailyLimitDoesNotImplyATimeConflict() {
+        val courses = listOf(
+            course("A", "1", listOf(section("A1", "A", "1", listOf(1), 9.0, 10.0))),
+            course("B", "1", listOf(section("B1", "B", "1", listOf(1), 11.0, 12.0))),
+        )
+        val prefs = SchedulePreferences(maxClassesPerDay = 1)
+        val result = generate(courses, prefs)
+        assertEquals(0, result.totalFound)
+        assertTrue(result.diagnostics.conflictingPairs.isEmpty())
+        val analysis = ScheduleGenerator.analyzeEmptyResult(courses, ScheduleFilters(), prefs, result.diagnostics)
+        assertEquals(
+            listOf("1 schedule without A 1", "1 schedule without B 1"),
+            analysis.blockers.options.map { ScheduleNoResultsText.summary(it) },
+        )
+        assertEquals("Remove the classes-a-day limit · 1 schedule", ScheduleNoResultsText.summary(analysis.suggestions.single()))
     }
 
     @Test fun halfTermSectionsAtTheSameTimeStillDontConflictWithPreferences() {
@@ -1058,6 +1175,21 @@ class SchedulePreferencesModelTests {
         assertTrue(p.isDefault)
     }
 
+    @Test fun clearingEitherLayoutPresetPreservesTheOtherAndUnrelatedRules() {
+        val base = SchedulePreferences(
+            daysOff = DaySet.MONDAY, daysOffStrength = PreferenceStrength.REQUIRED,
+            earliestStart = TimeLimit(600), lunch = LunchBreak(),
+        )
+        val compact = SchedulePreset.COMPACT_DAYS
+        val weekends = SchedulePreset.LONG_WEEKENDS
+        val both = weekends.apply(compact.apply(base))
+        assertEquals(both, compact.apply(weekends.apply(base)))
+        assertEquals(compact.apply(base), weekends.toggled(both))
+        assertEquals(weekends.apply(base), compact.toggled(both))
+        assertEquals(base, weekends.toggled(compact.toggled(both)))
+        assertEquals(base, compact.toggled(weekends.toggled(both)))
+    }
+
     @Test fun compactDaysSetsLayoutAndGaps() {
         var p = SchedulePreset.COMPACT_DAYS.toggled(SchedulePreferences())
         assertEquals(DayLayout.FEWER_DAYS, p.dayLayout)
@@ -1462,6 +1594,29 @@ class ScheduleDraftTests {
 }
 
 class ScheduleBlockerTests {
+    @Test fun missingPinsAreDistinctFromMissingCoursesAndFilteredSections() {
+        val pinned = course("A", "1", emptyList()).copy(unavailableCRN = "12345")
+        val missing = course("B", "1", emptyList())
+        val early = course("C", "1", listOf(section("C1", "C", "1", listOf(2), 8.0, 9.0)))
+        val viable = course("D", "1", listOf(section("D1", "D", "1", listOf(2), 10.0, 11.0)))
+        val courses = listOf(pinned, missing, early, viable)
+        val filters = ScheduleFilters(earliestStart = 540)
+        val diagnostics = generate(courses, filters = filters).diagnostics
+        val analysis = ScheduleGenerator.analyzeBlockers(courses, filters, diagnostics = diagnostics)
+        assertEquals(listOf(pinned.key), analysis.unavailable)
+        assertEquals(listOf(missing.key), analysis.notOffered)
+        assertEquals(listOf(early.key), analysis.filteredOut)
+        assertEquals(listOf(missing.key, pinned.key, early.key), analysis.unschedulable)
+        val option = analysis.options.single()
+        assertEquals(listOf(pinned.key, missing.key, early.key), option.courses)
+        val reasons = ScheduleNoResultsText.reasons(diagnostics, "Fall")
+        assertEquals(
+            listOf("CRN 12345 is unavailable", "B 1 isn’t offered in Fall", "No C 1 sections left"),
+            reasons.map { it.title },
+        )
+        assertTrue(reasons.first().detail.orEmpty().contains("A 1"))
+    }
+
     @Test fun findsTheCourseThatAlwaysClashes() {
         val courses = listOf(
             course("A", "1", listOf(section("A1", "A", "1", listOf(1), 9.0, 10.0))),
@@ -1609,6 +1764,44 @@ class ScheduleReorderBridgeTests {
         ),
     )
 
+    private fun moves(plan: DegreePlan, vararg keys: String): List<ScheduleReorderOption> {
+        val blockers = ScheduleBlockerAnalysis(options = keys.map {
+            ScheduleBlockerOption(listOf(CourseKey.parse(it)!!), 1, false, listOf(0))
+        })
+        return runBlocking {
+            ScheduleReorderSuggestions.load(
+                blockers.allBlockingCourses, plan, Term("202710", "Fall 2026 Semester"),
+                historyOf = { history() }, prerequisites = { PrerequisiteLookup.None },
+            ).options
+        }
+    }
+
+    @Test fun laterBlockerOptionsCanGiveASimpleMoveWithoutShowingSwaps() {
+        val plan = degreePlan()
+        val option = moves(plan, "CS 9001", "CS 3386").single()
+        assertEquals(listOf(CourseKey.parse("CS 3386")), option.movedAway)
+        assertTrue(option.movedIn.isEmpty())
+        assertFalse(option.addsSemester)
+    }
+
+    @Test fun onlyTheFirstFourDistinctBlockersAreConsidered() {
+        val plan = degreePlan()
+        assertTrue(moves(plan, "CS 9001", "CS 9002", "CS 9003", "CS 9004", "CS 3386").isEmpty())
+        assertEquals(1, moves(plan, "CS 9001", "CS 9001", "CS 9002", "CS 9003", "CS 3386").size)
+    }
+
+    @Test fun swapsRemainAvailableWhenTheNextSemesterIsFull() {
+        val plan = degreePlan()
+        val spring = plan.terms.last().copy(courses = (4100..4104).map { planned("CS $it") })
+        val full = plan.copy(terms = listOf(plan.terms.first(), spring))
+        val options = moves(full, "CS 3386")
+        assertTrue(options.isNotEmpty())
+        assertTrue(options.all { it.movedIn.size == 1 && !it.addsSemester })
+        val changed = options.first().apply(full)
+        assertEquals(20.0, changed.terms.last().credits, 0.0)
+        assertTrue(changed.terms.first().courses.any { it.key == options.first().movedIn.single() })
+    }
+
     @Test fun aSuggestionBecomesAnOptionThatMovesTheCourseOutOfTheSchedule() {
         val plan = degreePlan()
         val origin = plan.terms[0]
@@ -1643,6 +1836,140 @@ class ScheduleReorderBridgeTests {
         assertEquals("CS 3386 comes out of this schedule. CS 4100 will be added to it if it\u2019s offered this term.", option.scheduleEffect)
     }
 
+    private fun userData(degree: DegreePlan, vararg codes: String, selected: List<String> = emptyList()) = UserData(
+        plans = listOf(
+            SchedulePlan(
+                id = "schedule", name = "Plan", termCode = "202710", selectedCRNs = selected,
+                courses = codes.map { PlanCourse(CourseKey.parse(it)!!) },
+            ),
+        ),
+        degreePlans = listOf(degree.copy(isPrimary = true)),
+    )
+
+    private fun catalog(vararg sections: Pair<String, String>) = CatalogIndex.build(
+        TermCatalog(
+            term = Term("202710", "Fall 2026 Semester"),
+            courses = emptyList(),
+            sections = sections.map { (crn, code) ->
+                val key = CourseKey.parse(code)!!
+                section(crn, key.subject, key.number, listOf(1), 9.0, 10.0)
+            },
+        ),
+    )
+
+    @Test fun applyingAMoveAlsoTakesTheCourseOutOfTheSchedule() {
+        val degree = degreePlan()
+        val option = moves(degree, "CS 3386").single()
+        val before = userData(degree, "CS 3386", "CS 3800", selected = listOf("11111", "22222"))
+        val index = catalog("11111" to "CS 3386", "22222" to "CS 3800")
+        val after = ScheduleReorderApplication.apply(option, "schedule", before, index)!!
+        assertEquals(listOf("CS 3800"), after.plans.single().courses.map { it.key.description })
+        assertEquals(listOf("22222"), after.plans.single().selectedCRNs)
+        assertEquals(listOf("CS 4100", "CS 3386"), after.degreePlans.single().terms[1].courses.map { it.key?.description })
+        assertNull(ScheduleReorderApplication.apply(option, "schedule", after, index))
+        assertNull(ScheduleReorderApplication.apply(option, "missing", before, index))
+    }
+
+    @Test fun staleMovesAndUndoLeaveTheCurrentPlansIntact() {
+        val degree = degreePlan()
+        val option = moves(degree, "CS 3386").single()
+        val before = userData(degree, "CS 3386", "CS 3800")
+        val plan = before.plans.single()
+        val index = catalog("11111" to "CS 3386")
+        for (stale in listOf(plan.copy(termCode = "202730"), plan.copy(courses = plan.courses.drop(1)))) {
+            val data = before.copy(plans = listOf(stale))
+            assertNull(ScheduleReorderApplication.apply(option, plan.id, data, index))
+        }
+        val after = ScheduleReorderApplication.apply(option, plan.id, before, index)!!
+        val undo = ScheduleReorderUndo(option.appliedText, plan, before.degreePlans.single(), after)
+        assertNull(undo.restore(after.copy(plans = after.plans.map { it.copy(name = "Edited") })))
+        assertNull(undo.restore(after.copy(degreePlans = after.degreePlans.map { it.copy(name = "Edited") })))
+        val saved = UserJson.decode(UserJson.encode(after.copy(searchHistory = listOf("CS"))))
+        assertEquals(before.copy(searchHistory = listOf("CS")), undo.restore(saved))
+    }
+
+    @Test fun applyingASwapAddsTheIncomingCourseOnlyWhenItHasSections() {
+        val base = degreePlan()
+        val spring = base.terms.last().copy(courses = (4100..4104).map { planned("CS $it") })
+        val degree = base.copy(terms = listOf(base.terms.first(), spring))
+        val option = moves(degree, "CS 3386").first { it.movedIn.single().description == "CS 4100" }
+        val before = userData(degree, "CS 3386", "CS 3800")
+        val offered = ScheduleReorderApplication.apply(option, "schedule", before, catalog("44444" to "CS 4100"))!!
+        assertEquals(listOf("CS 3800", "CS 4100"), offered.plans.single().courses.map { it.key.description })
+        val absent = ScheduleReorderApplication.apply(option, "schedule", before, catalog("22222" to "CS 3800"))!!
+        assertEquals(listOf("CS 3800"), absent.plans.single().courses.map { it.key.description })
+    }
+
+    @Test fun movingOneOfTwoPinnedRowsKeepsTheOtherInTheSchedule() {
+        val key = CourseKey.parse("CS 3386")!!
+        fun pinned(crn: String) = DegreePlanCourse.of(key, "Topics", 4.0, crn = crn)
+        val base = degreePlan()
+        val degree = base.copy(
+            terms = listOf(base.terms[0].copy(courses = listOf(pinned("11111"), pinned("33333"))), base.terms[1]),
+        )
+        val option = moves(degree, "CS 3386").single()
+        val data = userData(degree)
+        val before = data.copy(
+            plans = data.plans.map {
+                it.copy(
+                    courses = listOf(PlanCourse(key, crn = "33333"), PlanCourse(key, crn = "11111")),
+                    selectedCRNs = listOf("33333", "11111"),
+                )
+            },
+        )
+        val after = ScheduleReorderApplication.apply(
+            option, "schedule", before, catalog("11111" to "CS 3386", "33333" to "CS 3386"),
+        )!!
+        assertEquals(listOf("33333"), after.plans.single().courses.map { it.crn })
+        assertEquals(listOf("33333"), after.plans.single().selectedCRNs)
+    }
+
+    @Test fun movingAnUnpinnedRepeatRemovesOnlyTheFirstPinWhenAllScheduleRowsArePinned() {
+        val base = degreePlan()
+        val repeated = listOf(planned("CS 3386"), planned("CS 3386"))
+        val degree = base.copy(terms = listOf(base.terms.first().copy(courses = repeated), base.terms.last()))
+        val option = moves(degree, "CS 3386").single()
+        val key = CourseKey("CS", "3386")
+        val index = catalog("11111" to "CS 3386", "33333" to "CS 3386")
+        for (pins in listOf(listOf("33333"), listOf("33333", "11111"))) {
+            val data = userData(degree, selected = pins)
+            val plan = data.plans.single().copy(
+                courses = pins.map { PlanCourse(key, crn = it) },
+                favoriteCombinations = pins.map { listOf(it) },
+            )
+            val before = data.copy(plans = listOf(plan))
+            val after = requireNotNull(ScheduleReorderApplication.apply(option, plan.id, before, index))
+            assertEquals(repeated.drop(1), after.degreePlans.single().terms.first().courses)
+            assertEquals(plan.courses.drop(1), after.plans.single().courses)
+            assertEquals(pins.drop(1), after.plans.single().selectedCRNs)
+            assertEquals(plan.favoriteCombinations.drop(1), after.plans.single().favoriteCombinations)
+        }
+    }
+
+    @Test fun movingARowWhoseCrnMatchesNoScheduleRowRemovesTheFirstPin() {
+        val base = degreePlan()
+        val key = CourseKey("CS", "3386")
+        val repeated = listOf(DegreePlanCourse.of(key, "Topics", 4.0, crn = "11111"), planned("CS 3386"))
+        val degree = base.copy(terms = listOf(base.terms.first().copy(courses = repeated), base.terms.last()))
+        val option = moves(degree, "CS 3386").single()
+        val data = userData(degree, selected = listOf("33333"))
+        val plan = data.plans.single().copy(courses = listOf(PlanCourse(key, crn = "33333")))
+        val after = requireNotNull(
+            ScheduleReorderApplication.apply(option, plan.id, data.copy(plans = listOf(plan)), catalog("33333" to "CS 3386")),
+        )
+        assertEquals(repeated.drop(1), after.degreePlans.single().terms.first().courses)
+        assertTrue(after.plans.single().courses.isEmpty())
+        assertTrue(after.plans.single().selectedCRNs.isEmpty())
+    }
+
+    @Test fun repeatedRowsDoNotCrowdOutALaterBlocker() {
+        val base = degreePlan()
+        val repeated = (1..5).map { planned("CS 3386") }
+        val degree = base.copy(terms = listOf(base.terms[0].copy(courses = repeated + planned("CS 3387")), base.terms[1]))
+        val moved = moves(degree, "CS 3386", "CS 3387").map { it.movedAway.single().description }
+        assertEquals(listOf("CS 3386", "CS 3387"), moved)
+    }
+
     @Test fun aNewSemesterIsFlagged() {
         val plan = degreePlan().copy(terms = listOf(DegreePlanTerm(season = PlanSeason.FALL, year = 2026, courses = listOf(planned("CS 3386")))))
         val origin = plan.terms[0]
@@ -1660,20 +1987,20 @@ class ScheduleReorderBridgeTests {
         val plan = degreePlan()
         val fall2026 = Term("202710", "Fall 2026 Semester")
         val result = ScheduleReorderSuggestions.load(
-            listOf(CourseKey.parse("CS 9001")!!), plan, fall2026, emptyList(),
+            listOf(CourseKey.parse("CS 9001")!!), plan, fall2026,
             historyOf = { _ -> error("looked up") },
         )
         assertTrue(result.options.isEmpty())
         val summer = Term("202750", "Summer Full 2027 Semester")
         val other = ScheduleReorderSuggestions.load(
-            listOf(CourseKey.parse("CS 3386")!!), plan, summer, emptyList(),
+            listOf(CourseKey.parse("CS 3386")!!), plan, summer,
             historyOf = { _ -> error("looked up") },
         )
         assertTrue(other.options.isEmpty())
     }
 
     @Test fun titlesThatAreNotMovesStillReadSensibly() {
-        val option = ScheduleReorderOption("x", "Something else", emptyList(), false, emptyList(), emptyList()) { it }
+        val option = ScheduleReorderOption("x", "Something else", emptyList(), false, emptyList(), emptyList(), apply = { it })
         assertEquals("Updated your degree plan", option.appliedText)
         assertEquals("", option.scheduleEffect)
     }

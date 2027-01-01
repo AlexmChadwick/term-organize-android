@@ -14,6 +14,7 @@ import app.termorganize.logic.degree.DegreeCourseAttributes
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.RequisiteAnswer
 import app.termorganize.logic.search.CatalogIndex
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Catalog information for courses the open term does not list, plus equivalences derived from
@@ -37,7 +38,8 @@ class CourseInfoStore(
     var version: Int = 0
         private set
 
-    private val infos = HashMap<CourseKey, CourseInfo>()
+    // Schedule can time out waiting for the Degree tab's load and still read completed answers.
+    private val infos = ConcurrentHashMap<CourseKey, CourseInfo>()
     private val notFound = HashSet<CourseKey>()
     private val failedAt = HashMap<CourseKey, Long>()
     private val loading = HashSet<CourseKey>()
@@ -51,10 +53,10 @@ class CourseInfoStore(
 
     fun info(key: CourseKey): CourseInfo? = infos[key]
 
-    fun infosSnapshot(): Map<CourseKey, CourseInfo> = infos.toMap()
+    fun infosSnapshot(): Map<CourseKey, CourseInfo> = HashMap(infos)
 
     fun state(key: CourseKey): LookupState = when {
-        key in infos -> LookupState.Found(infos.getValue(key))
+        infos.containsKey(key) -> LookupState.Found(infos.getValue(key))
         key in loading -> LookupState.Loading
         key in notFound -> LookupState.NotFound
         key in failedAt -> LookupState.Failed
@@ -123,8 +125,14 @@ class CourseInfoStore(
     private fun planKeys(plan: DegreePlan): List<CourseKey> =
         (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { it.key }
 
-    suspend fun offeringHistory(keys: List<CourseKey>, indexes: List<CatalogIndex>? = null): OfferingHistory =
-        offeringRepository.history(keys, indexes ?: this.indexes)
+    suspend fun offeringHistory(
+        keys: List<CourseKey>,
+        indexes: List<CatalogIndex>? = null,
+        onProgress: ((OfferingHistory) -> Unit)? = null,
+    ): OfferingHistory = offeringRepository.history(keys, indexes ?: this.indexes, onProgress)
+
+    fun cachedOfferingHistory(keys: List<CourseKey>, indexes: List<CatalogIndex>): OfferingHistory =
+        offeringRepository.cached(keys, indexes)
 
     suspend fun load(keys: List<CourseKey>, indexes: List<CatalogIndex>) {
         this.indexes = indexes
@@ -150,14 +158,18 @@ class CourseInfoStore(
         if (changed) version += 1
         val now = nowMillis()
         val pending = wanted.filter { key ->
-            key !in infos && key !in notFound && key !in loading &&
+            !infos.containsKey(key) && key !in notFound && key !in loading &&
                 failedAt[key]?.let { now - it > retryDelayMillis } != false
         }
         if (pending.isEmpty()) return
         loading += pending
         version += 1
-        val results = repository.lookup(pending, indexes)
-        for (key in pending) if (key in loading) receive(results[key] ?: CourseInfoLookup.Failed, key)
+        try {
+            repository.lookup(pending, indexes) { key, result -> receive(result, key) }
+        } finally {
+            // A cancelled schedule lookup must leave these courses available to the next plan.
+            loading.removeAll(pending.toSet())
+        }
     }
 
     fun equivalenceSuggestions(
@@ -224,11 +236,16 @@ class CourseInfoStore(
         return list
     }
 
-    private fun rebuildEquivalences(): Boolean {
+    fun derivedEquivalences(known: Collection<CourseInfo>, catalogs: List<CatalogIndex>): CourseEquivalences {
         var result = CourseEquivalences.fromGroups(
-            infos.values.filter { it.equivalents.isNotEmpty() }.map { listOf(it.key) + it.equivalents },
+            known.filter { it.equivalents.isNotEmpty() }.map { listOf(it.key) + it.equivalents },
         )
-        for (index in indexes) result = result.merging(CourseEquivalences.fromCrossListed(index))
+        for (index in catalogs) result = result.merging(CourseEquivalences.fromCrossListed(index))
+        return result
+    }
+
+    private fun rebuildEquivalences(): Boolean {
+        val result = derivedEquivalences(infos.values, indexes)
         if (result.groups == derived.groups) return false
         derived = result
         return true
