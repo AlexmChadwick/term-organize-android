@@ -130,6 +130,7 @@ class AppModel internal constructor(
         bundledCatalog(code)
     }
     private val degreeIndexLock = Any()
+    internal var onCatalogRead: ((String) -> Unit)? = null
     // In addition to the open term, reuse at most one index across edits to a query.
     private var degreeIndex: CatalogIndex? = null
     private val offeringDirectory = File(app.filesDir, "course-info")
@@ -368,7 +369,10 @@ class AppModel internal constructor(
             if (open?.term?.code == code) return open
             return synchronized(degreeIndexLock) { degreeIndex?.takeIf { it.term.code == code } }
         }
-        fun read(code: String) = catalogs.load(code)?.takeIf { it.term.code == code }
+        fun read(code: String): TermCatalog? {
+            onCatalogRead?.invoke(code)
+            return catalogs.load(code)?.takeIf { it.term.code == code }
+        }
 
         return DegreePlanCatalogSnapshot(
             terms = terms,
@@ -389,6 +393,10 @@ class AppModel internal constructor(
             },
         )
     }
+
+    /** The dialog's entry point. */
+    internal suspend fun searchForAdding(query: String, semester: DegreePlanTerm): AddCourseSearchState =
+        withContext(Dispatchers.IO) { addCourseSearchState(query, semester) }
 
     /** File reads and index construction run off the main thread. */
     fun addCourseSearchState(query: String, semester: DegreePlanTerm): AddCourseSearchState {

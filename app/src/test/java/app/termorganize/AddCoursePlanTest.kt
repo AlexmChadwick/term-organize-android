@@ -33,6 +33,10 @@ import app.termorganize.ui.AddCourseContent
 import app.termorganize.ui.AppModel
 import app.termorganize.ui.DegreePlanEditor
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +52,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = TermOrganizeApp::class, qualifiers = "w411dp-h840dp-mdpi")
@@ -151,6 +159,80 @@ class AddCoursePlanTest {
         assertEquals("First version", title())
         store.save(TermCatalog(term = terms.first(), courses = listOf(course.copy(title = "New version"))))
         assertEquals("New version", title())
+    }
+
+    private val olderTerms = listOf("202630", "202610", "202530").map { Term(it, "Term $it") }
+    private val future = DegreePlanTerm(season = PlanSeason.FALL, year = 2030)
+
+    private fun saveOlderCatalogs(title: String = "First version"): CatalogStore {
+        val store = CatalogStore(File(rule.activity.application.filesDir, "catalogs"))
+        olderTerms.forEach { store.save(TermCatalog(term = it, courses = listOf(Course("ZZZZ", "9001", title)))) }
+        return store
+    }
+
+    @Test fun laterWiderSearchesReadOnlyCatalogsThatChanged() {
+        val model = loadedModel()
+        val store = saveOlderCatalogs()
+        val reads = CopyOnWriteArrayList<String>()
+        model.onCatalogRead = { reads += it }
+        fun titles(query: String) = model.addCourseSearchState(query, future).results
+            .filter { it.course.subject == "ZZZZ" }.map { it.course.title }
+        assertEquals(listOf("First version"), titles("ZZZZ 9001"))
+        assertTrue(reads.containsAll(olderTerms.map { it.code }))
+        reads.clear()
+        assertEquals(listOf("First version"), titles("ZZZZ 900"))
+        assertEquals(emptyList<String>(), reads.toList())
+
+        val changed = olderTerms.first()
+        store.save(TermCatalog(term = changed, courses = listOf(Course("ZZZZ", "9001", "A newer version"))))
+        assertEquals(listOf("A newer version"), titles("ZZZZ 9001"))
+        assertEquals(listOf(changed.code), reads.toList())
+    }
+
+    @Test fun cancellingAWiderSearchStopsBeforeTheNextCatalog() {
+        val model = loadedModel()
+        saveOlderCatalogs()
+        val reads = CopyOnWriteArrayList<String>()
+        runBlocking {
+            val job = launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+                model.searchForAdding("ZZZZ 9001", future)
+            }
+            model.onCatalogRead = {
+                reads += it
+                job.cancel()
+            }
+            job.start()
+            job.join()
+            assertTrue(job.isCancelled)
+        }
+        assertEquals(1, reads.size)
+    }
+
+    @Test fun onlyOneWiderSearchReadsCatalogsAtATime() {
+        val model = loadedModel()
+        saveOlderCatalogs()
+        val reads = CopyOnWriteArrayList<String>()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        model.onCatalogRead = {
+            reads += it
+            if (first.getAndSet(false)) {
+                entered.countDown()
+                release.await(30, TimeUnit.SECONDS)
+            }
+        }
+        runBlocking {
+            val one = launch(Dispatchers.IO) { model.searchForAdding("ZZZZ 9001", future) }
+            assertTrue(entered.await(30, TimeUnit.SECONDS))
+            val two = launch(Dispatchers.IO) { model.searchForAdding("ZZZZ 900", future) }
+            Thread.sleep(1_000)
+            val whileBlocked = reads.size
+            release.countDown()
+            one.join()
+            two.join()
+            assertEquals(1, whileBlocked)
+        }
     }
 
     @Test fun catalogAddKeepsFixedAndVariableCreditChoices() {

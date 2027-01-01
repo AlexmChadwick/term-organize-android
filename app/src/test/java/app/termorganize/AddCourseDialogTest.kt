@@ -18,9 +18,12 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextReplacement
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.Term
+import app.termorganize.core.model.TermCatalog
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.logic.search.CourseStats
 import app.termorganize.logic.search.SearchResult
 import app.termorganize.ui.AddCourseContent
@@ -102,6 +105,33 @@ class AddCourseDialogTest {
         field.performImeAction()
         advanceSearch()
         assertPolite("Added CS 4999 to Spring 2027")
+    }
+
+    @Test fun aCodeListedOnlyElsewhereSaysItIsNotInTheSemestersCatalog() {
+        val listed = Course("CS", "2001", "Lab", minCredits = 1.0, maxCredits = 1.0)
+        fun catalog(courses: List<Course>) =
+            CatalogIndex.build(TermCatalog(term = Term("202730", "Spring 2027 Semester"), courses = courses))
+        val own = AddCourseSearchState(hasCatalogs = true, listedByCode = listed, searchIndex = catalog(emptyList()))
+        show {
+            when (it) {
+                "CS 2001" -> own
+                // The semester's catalog has the course.
+                "cs 2001" -> own.copy(searchIndex = catalog(listOf(listed)))
+                // The semester's catalog was not searched.
+                "cs2001" -> own.copy(isMerged = true)
+                else -> AddCourseSearchState(hasCatalogs = true, searchIndex = own.searchIndex)
+            }
+        }
+        val sentence = "Not listed in the Spring 2027 catalog. Title and credits come from another semester."
+        field.performTextReplacement("CS 2001")
+        advanceSearch()
+        rule.onNodeWithText(sentence).assertExists()
+        listOf("cs 2001", "cs2001", "CS 9999").forEach {
+            field.performTextReplacement(it)
+            advanceSearch()
+            button.assertExists()
+            rule.onNodeWithText(sentence).assertDoesNotExist()
+        }
     }
 
     @Test fun editInvalidatesTheRowAndDoneWaitsForTheMatchingLookupOnce() {

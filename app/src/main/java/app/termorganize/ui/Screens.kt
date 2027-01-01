@@ -1834,7 +1834,7 @@ internal fun AddCourseContent(model: AppModel, plan: DegreePlan, term: DegreePla
     // Changing the catalog or term list invalidates results without clearing the field.
     val search =
         remember<suspend (String) -> AddCourseSearchState>(index, availableTerms, otherTerms, term.season, term.year) {
-            { text -> withContext(Dispatchers.IO) { model.addCourseSearchState(text, term) } }
+            { text -> model.searchForAdding(text, term) }
         }
     AddCourseContent(
         plan, term, courseInfo, search,
