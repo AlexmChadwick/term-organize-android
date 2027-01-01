@@ -12,6 +12,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** Banner (or a test double) as the source of which courses had sections. */
 interface OfferingFetching {
@@ -23,7 +24,8 @@ interface OfferingFetching {
  * Offering history for the last two years of Northeastern terms, summers included.
  * A loaded catalog answers a term with no request. Otherwise the disk cache, then Banner.
  * Past terms stay cached; the newest term is read again after a week. A term that could
- * not be reached is left out of [OfferingHistory.checkedTerms].
+ * not be reached is left out of [OfferingHistory.checkedTerms]. [cached] can read while
+ * another caller is inside [history].
  */
 class OfferingHistoryRepository(
     private val fetcher: OfferingFetching,
@@ -33,9 +35,10 @@ class OfferingHistoryRepository(
     private val currentTermLifetime: Double = 7.0 * 24 * 3600,
 ) {
     private val file = File(directory, "offering-history.json")
-    private val cache: HashMap<String, MutableMap<String, OfferingCacheEntry>> = HashMap()
+    private val cache = ConcurrentHashMap<String, MutableMap<String, OfferingCacheEntry>>()
     private var didLoad = false
     private var dirty = false
+    @Volatile private var listed: List<Term> = emptyList()
 
     suspend fun history(
         keys: List<CourseKey>,
@@ -52,6 +55,7 @@ class OfferingHistoryRepository(
             currentCoroutineContext().ensureActive()
             emptyList()
         }
+        if (remote.isNotEmpty()) listed = remote
         terms += remote.filter { it.college == Term.College.NEU }
         for (index in indexes) {
             if (index.term.college == Term.College.NEU && terms.none { it.code == index.term.code }) terms += index.term
@@ -75,6 +79,35 @@ class OfferingHistoryRepository(
         return snapshot()
     }
 
+    /**
+     * What is already known, with no request: the loaded catalogs and the fresh cache. A term
+     * counts only when every course in [keys] has an answer for it.
+     */
+    fun cached(keys: List<CourseKey>, indexes: List<CatalogIndex> = emptyList()): OfferingHistory {
+        loadIfNeeded()
+        val unique = LinkedHashSet(keys).toList()
+        if (unique.isEmpty()) return OfferingHistory.empty
+        val known = listed + indexes.map { it.term } + cache.keys.map { Term(it, "") }
+        val window = window(known.filter { it.college == Term.College.NEU }.distinctBy { it.code }, windowMonths)
+        val newest = window.firstOrNull()?.code
+        val indexByTerm = HashMap<String, CatalogIndex>()
+        for (index in indexes) indexByTerm.putIfAbsent(index.term.code, index)
+        val checked = ArrayList<String>()
+        val offerings = HashMap<CourseKey, MutableSet<String>>()
+        for (term in window) {
+            val index = indexByTerm[term.code]
+            val offered = if (index != null) {
+                unique.filter { index.sections(it).isNotEmpty() }
+            } else {
+                if (!unique.all { isFresh(term.code, it, term.code == newest) }) continue
+                unique.filter { cache[term.code]?.get(it.description)?.offered == true }
+            }
+            checked += term.code
+            for (key in offered) offerings.getOrPut(key) { mutableSetOf() }.add(term.code)
+        }
+        return OfferingHistory(checked, offerings.mapValues { it.value.toSet() }, unique.toSet())
+    }
+
     fun clear() {
         cache.clear()
         didLoad = true
@@ -93,7 +126,7 @@ class OfferingHistoryRepository(
             try {
                 val found = fetcher.offeredCourses(term, batch)
                 val stamp = now()
-                val row = cache.getOrPut(term) { HashMap() }
+                val row = cache.getOrPut(term) { ConcurrentHashMap() }
                 for (key in batch) row[key.description] = OfferingCacheEntry(stamp, key in found)
                 dirty = true
             } catch (_: Exception) {
@@ -111,6 +144,7 @@ class OfferingHistoryRepository(
         return entry.fetchedAt >= window.start.epochSecond.toDouble()
     }
 
+    @Synchronized
     private fun loadIfNeeded() {
         if (didLoad) return
         didLoad = true
@@ -118,7 +152,7 @@ class OfferingHistoryRepository(
         val stored = runCatching { json.decodeFromString(OfferingCacheFile.serializer(), file.readText()) }.getOrNull() ?: return
         if (stored.version != VERSION) return
         cache.clear()
-        for ((term, rows) in stored.terms) cache[term] = rows.toMutableMap()
+        for ((term, rows) in stored.terms) cache[term] = ConcurrentHashMap(rows)
     }
 
     private fun saveIfNeeded() {

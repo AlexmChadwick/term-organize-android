@@ -438,6 +438,14 @@ object UserJson {
     fun encode(data: UserData): String = AppJson.user.encodeToString(UserData.serializer(), data)
     fun decode(text: String): UserData = decodeElement(AppJson.user.parseToJsonElement(text))
 
+    /** Whether a stored document still names a student or an imported file. */
+    fun hasRetiredFields(text: String): Boolean {
+        val plans = AppJson.user.parseToJsonElement(text).jsonObject["degreePlans"] as? JsonArray ?: return false
+        return plans.any { plan -> plan is JsonObject && retiredFields.any { it in plan } }
+    }
+
+    private val retiredFields = listOf("studentName", "studentID", "importedFrom")
+
     fun decodeElement(element: JsonElement): UserData {
         val obj = element.jsonObject
         return UserData(

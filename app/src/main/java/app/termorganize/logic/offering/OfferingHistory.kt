@@ -26,13 +26,21 @@ data class OfferingHistory(
     val checkedTerms: List<String> = emptyList(),
     val offered: Map<CourseKey, Set<String>> = emptyMap(),
     val checkedKeys: Set<CourseKey>? = null,
+    /** Terms in [checkedTerms] that were not checked for a course. Only [merging] fills this. */
+    val unchecked: Map<CourseKey, Set<String>> = emptyMap(),
 ) {
-    fun isChecked(key: CourseKey): Boolean = checkedTerms.isNotEmpty() && (checkedKeys?.contains(key) ?: true)
+    fun isChecked(key: CourseKey): Boolean = checkedTermsFor(key).isNotEmpty()
+
+    private fun checkedTermsFor(key: CourseKey): List<String> {
+        if (checkedKeys != null && key !in checkedKeys) return emptyList()
+        val skipped = unchecked[key] ?: return checkedTerms
+        return checkedTerms.filter { it !in skipped }
+    }
 
     /** Checked terms in which the course had sections, newest first. */
     fun offeredTerms(key: CourseKey): List<String> {
         val terms = offered[key] ?: return emptyList()
-        return checkedTerms.filter { it in terms }
+        return checkedTermsFor(key).filter { it in terms }
     }
 
     fun seasons(key: CourseKey): Set<PlanSeason> =
@@ -43,8 +51,7 @@ data class OfferingHistory(
      * and null when that can't be said.
      */
     fun isLikelyOffered(key: CourseKey, season: PlanSeason): Boolean? {
-        if (!isChecked(key)) return null
-        val relevant = checkedTerms.filter { season.matches(termSeason(it)) }
+        val relevant = checkedTermsFor(key).filter { season.matches(termSeason(it)) }
         if (relevant.isEmpty()) return null
         val terms = offered[key].orEmpty()
         return relevant.any { it in terms }
@@ -55,7 +62,7 @@ data class OfferingHistory(
         val terms = offeredTerms(key)
         val latest = terms.firstOrNull()
         if (latest == null) {
-            val years = checkedYears
+            val years = checkedYears(key)
             return if (years == 1) "Not offered in the last year" else "Not offered in the last $years years"
         }
         val regular = Family.entries.filter { isRegular(it, key) }
@@ -70,11 +77,11 @@ data class OfferingHistory(
     fun summary(key: CourseKey, season: PlanSeason): String {
         if (isLikelyOffered(key, season) == null) return "Offering history unknown"
         val family = familyOf(season)
-        val relevant = checkedTerms.filter { season.matches(termSeason(it)) }
+        val relevant = checkedTermsFor(key).filter { season.matches(termSeason(it)) }
         val terms = offered[key].orEmpty()
         val latest = relevant.firstOrNull { it in terms }
         if (latest == null) {
-            val years = checkedYears
+            val years = checkedYears(key)
             val span = if (years == 1) "the last year" else "the last $years years"
             val name = family?.wire ?: season.shortName.lowercase()
             return "Not offered in a $name term in $span"
@@ -89,7 +96,15 @@ data class OfferingHistory(
         for ((key, codes) in offered) combined.getOrPut(key) { mutableSetOf() }.addAll(codes)
         for ((key, codes) in other.offered) combined.getOrPut(key) { mutableSetOf() }.addAll(codes)
         val keys = if (checkedKeys != null && other.checkedKeys != null) checkedKeys + other.checkedKeys else null
-        return OfferingHistory(terms, combined.mapValues { it.value.toSet() }, keys)
+        // A term counts for a course only when one side checked that course in it.
+        val named = offered.keys + other.offered.keys + checkedKeys.orEmpty() + other.checkedKeys.orEmpty() +
+            unchecked.keys + other.unchecked.keys
+        val skipped = HashMap<CourseKey, Set<String>>()
+        for (key in named) {
+            val missed = terms.toSet() - checkedTermsFor(key).toSet() - other.checkedTermsFor(key).toSet()
+            if (missed.isNotEmpty()) skipped[key] = missed
+        }
+        return OfferingHistory(terms, combined.mapValues { it.value.toSet() }, keys, skipped)
     }
 
     fun toJson(): String {
@@ -101,6 +116,11 @@ data class OfferingHistory(
             if (checkedKeys != null) {
                 put("checkedKeys", JsonArray(checkedKeys.map { it.description }.sorted().map { JsonPrimitive(it) }))
             }
+            if (unchecked.isNotEmpty()) {
+                put("unchecked", buildJsonObject {
+                    for ((key, codes) in unchecked) put(key.description, JsonArray(codes.sortedDescending().map { JsonPrimitive(it) }))
+                })
+            }
         }
         return root.toString()
     }
@@ -108,7 +128,7 @@ data class OfferingHistory(
     private fun isRegular(family: Family, key: CourseKey): Boolean {
         val offeredTerms = offered[key].orEmpty()
         val periods = HashMap<Int, Boolean>()
-        for (code in checkedTerms) {
+        for (code in checkedTermsFor(key)) {
             if (familyOf(termSeason(code)) != family) continue
             val year = Term(code, "").calendarYear
             periods[year] = (periods[year] ?: false) || code in offeredTerms
@@ -116,13 +136,13 @@ data class OfferingHistory(
         return periods.size >= 2 && periods.values.none { !it }
     }
 
-    private val checkedYears: Int
-        get() {
-            val newest = checkedTerms.firstOrNull() ?: return 1
-            val oldest = checkedTerms.lastOrNull() ?: return 1
-            val months = monthIndex(newest) - monthIndex(oldest)
-            return max(1, round(months / 12.0).toInt())
-        }
+    private fun checkedYears(key: CourseKey): Int {
+        val terms = checkedTermsFor(key)
+        val newest = terms.firstOrNull() ?: return 1
+        val oldest = terms.lastOrNull() ?: return 1
+        val months = monthIndex(newest) - monthIndex(oldest)
+        return max(1, round(months / 12.0).toInt())
+    }
 
     private enum class Family(val wire: String) {
         FALL("fall"),
@@ -153,7 +173,12 @@ data class OfferingHistory(
                 offered[key] = value.jsonArray.map { it.jsonPrimitive.content }.toSet()
             }
             val checked = root["checkedKeys"]?.jsonArray?.mapNotNull { CourseKey.parse(it.jsonPrimitive.content) }?.toSet()
-            return OfferingHistory(terms, offered, if ("checkedKeys" in root) checked else null)
+            val unchecked = HashMap<CourseKey, Set<String>>()
+            for ((code, value) in root["unchecked"]?.jsonObject.orEmpty()) {
+                val key = CourseKey.parse(code) ?: continue
+                unchecked[key] = value.jsonArray.map { it.jsonPrimitive.content }.toSet()
+            }
+            return OfferingHistory(terms, offered, if ("checkedKeys" in root) checked else null, unchecked)
         }
 
         private fun termSeason(code: String) = Term(code, "").season

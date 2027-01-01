@@ -65,7 +65,7 @@ Instructor email addresses are kept only when the domain is exactly `northeaster
 
 The app requires no account. It stores plans, searches and the watchlist locally. Those records are one JSON document in a Room database on the device, `term-organize.db` (`data/Store.kt`, `logic/degree/UserData.kt`). The manifest allows Android backup.
 
-Degree-plan import skips student name and ID headers and does not save the source filename or path. The app ignores these fields in older JSON documents and omits them from new PDF and JSON exports. Older files can still contain them. Plan names and other free text remain in exports, so keep personal details out of those fields and review files before sharing.
+Degree-plan import skips student name and ID headers and does not save the source filename or path. The app ignores these fields in older JSON documents and omits them from new PDF and JSON exports. When the app starts and finds these fields in its stored document, it saves the document again without them. Older exports, earlier Android backups and unused database space can still contain them. Plan names and other free text remain in exports, so keep personal details out of those fields and review files before sharing.
 
 Widget state is `widget-schedule.json` in app files (`data/Store.kt`). Downloaded catalogs are `files/catalogs/term-<code>.json` (`data/CatalogStore.kt`). Offering history is `files/course-info/offering-history.json`, and extra course info is `files/course-info/course-info.json` (`logic/offering/OfferingHistoryRepository.kt`, `logic/offering/CourseInfoRepository.kt`).
 

@@ -131,6 +131,9 @@ class CourseInfoStore(
         onProgress: ((OfferingHistory) -> Unit)? = null,
     ): OfferingHistory = offeringRepository.history(keys, indexes ?: this.indexes, onProgress)
 
+    fun cachedOfferingHistory(keys: List<CourseKey>, indexes: List<CatalogIndex>): OfferingHistory =
+        offeringRepository.cached(keys, indexes)
+
     suspend fun load(keys: List<CourseKey>, indexes: List<CatalogIndex>) {
         this.indexes = indexes
         val wanted = LinkedHashSet(keys).toList()

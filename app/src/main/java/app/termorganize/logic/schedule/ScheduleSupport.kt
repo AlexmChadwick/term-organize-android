@@ -1122,7 +1122,7 @@ object ScheduleReorderApplication {
             if (pin == null) return PlanEditing.removeCourse(plan, move.course, sectionsOfCourse = sections)
             val siblings = plan.courses.filter { it.key == move.course }
             val target = siblings.firstOrNull { it.manualCRN == pin }
-                ?: siblings.firstOrNull { it.manualCRN == null } ?: return plan
+                ?: siblings.firstOrNull { it.manualCRN == null } ?: siblings.firstOrNull() ?: return plan
             return PlanEditing.removeCourse(plan, move.course, target.manualCRN, sectionsOfCourse = sections)
         }
         var next = plan

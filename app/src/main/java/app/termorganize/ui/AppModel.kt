@@ -176,8 +176,13 @@ class AppModel internal constructor(
     init {
         viewModelScope.launch {
             try {
-                val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
-                if (stored != null) _user.value = stored
+                val saved = withContext(Dispatchers.IO) { dao.get()?.json }
+                val stored = saved?.let { withContext(Dispatchers.IO) { UserJson.decode(it) } }
+                if (stored != null) {
+                    _user.value = stored
+                    // Older versions stored identity fields. Rewrite the record without them.
+                    if (UserJson.hasRetiredFields(saved)) update { it }
+                }
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -538,7 +543,8 @@ class AppModel internal constructor(
             blocking, degree, index.term,
             historyOf = { keys ->
                 var partial = OfferingHistory(checkedKeys = emptySet())
-                lookupOrDefault(fallback = { partial }) {
+                // A timeout also keeps what the catalog and cache hold, even while another lookup runs.
+                lookupOrDefault(fallback = { courseInfos.cachedOfferingHistory(keys, loaded).merging(partial) }) {
                     offeringLock.withLock { courseInfos.offeringHistory(keys, loaded) { partial = it } }
                 }
             },
