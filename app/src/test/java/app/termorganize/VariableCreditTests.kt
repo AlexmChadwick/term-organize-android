@@ -357,6 +357,95 @@ class VariableCreditTests {
         assertEquals(4.0, pin(variable, "44444").courses.single().credits!!, 0.0)
     }
 
+    /** A draft of a generated schedule, as the data both editors see. */
+    private fun draftedData(crn: String): Pair<UserData, String> {
+        val plan = generatedSchedule(crn)
+        val draft = draft(plan)
+        return UserData(plans = listOf(plan), degreePlans = listOf(draft)) to draft.terms.single().courses.single().id
+    }
+
+    private fun assertBothRows(expected: Double, data: UserData) {
+        assertEquals(expected, data.plans.single().courses.single().credits!!, 0.0)
+        assertEquals(expected, data.degreePlans.single().terms.single().courses.single().credits, 0.0)
+        assertNull(data.degreePlans.single().terms.single().courses.single().crn)
+    }
+
+    @Test fun degreeEditsStayInsideTheGeneratedSectionLimitsBeforeAndAfterRefresh() {
+        val (data, row) = draftedData("11111")
+        for (start in listOf(data, CreditSync.clampSaved(data, pinnedCatalog))) {
+            for ((entered, expected) in listOf(4.0 to 4.0, 6.0 to 5.0, 1.0 to 2.0)) {
+                var edited = CreditSync.setDegreeCredits(start, start.degreePlans.single().id, row, entered) { fallIndex }
+                assertBothRows(expected, edited)
+                edited = CreditSync.clampSaved(edited, pinnedCatalog)
+                assertBothRows(expected, edited)
+                val degree = edited.degreePlans.single()
+                assertEquals(2.0 to 5.0, degree.creditRange(degree.terms.single().courses.single(), fallIndex, edited.plans))
+            }
+        }
+    }
+
+    @Test fun degreeEditsKeepTheGeneratedFixedSectionHours() {
+        val (data, row) = draftedData("22222")
+        val degree = data.degreePlans.single()
+        assertNull(degree.creditRange(degree.terms.single().courses.single(), fallIndex, data.plans))
+        val edited = CreditSync.setDegreeCredits(data, degree.id, row, 4.0) { fallIndex }
+        assertBothRows(3.0, edited)
+        assertBothRows(3.0, CreditSync.clampSaved(edited, pinnedCatalog))
+    }
+
+    @Test fun aScheduleEditKeepsTheGeneratedSectionRangeOnTheDegreeRow() {
+        val (data, _) = draftedData("11111")
+        val edited = CreditSync.setScheduleCredits(data, data.plans.single().id, 0, 4.0) { fallIndex }
+        val row = edited.degreePlans.single().terms.single().courses.single()
+        assertEquals(2.0 to 5.0, row.creditLow to row.creditHigh)
+    }
+
+    @Test fun thePrimaryScheduleSuppliesTheDegreeRowLimits() {
+        val (data, row) = draftedData("11111")
+        val other = generatedSchedule("22222").copy(id = "other", isPrimary = false)
+        val both = data.copy(plans = listOf(other) + data.plans)
+        val edited = CreditSync.setDegreeCredits(both, both.degreePlans.single().id, row, 6.0) { fallIndex }
+        assertEquals(5.0, edited.degreePlans.single().plannedCredits, 0.0)
+    }
+
+    private val zeroRangeCatalog = pinnedCatalog.copy(
+        courses = listOf(Course("CS", "8982", "Readings", minCredits = 0.0, maxCredits = 4.0)),
+        sections = listOf(CourseSection("44444", "CS", "8982", creditHours = 4.0)),
+    )
+
+    /** Drafts a degree plan from [source], autofills an empty schedule from it, then chooses the fixed section. */
+    private fun throughDegreePlan(source: SchedulePlan): Double {
+        val index = CatalogIndex.build(zeroRangeCatalog)
+        val draft = DegreePlanAutofill.newDegreePlanDraft(
+            "Draft", null, listOf(source.copy(isPrimary = true)), { index }, Instant.EPOCH,
+        )
+        val restored = UserJson.decode(UserJson.encode(UserData(degreePlans = listOf(draft)))).degreePlans.single()
+        val empty = schedule().copy(id = "empty")
+        val suggestion = ScheduleAutofillSupport.suggestions(empty, emptyList(), listOf(restored), emptyList(), index).single()
+        val copy = ScheduleCourseSync.merge(empty, suggestion.syncedRows())
+        val pinned = copy.copy(courses = listOf(copy.courses.single().copy(crn = "44444")))
+        return CreditSync.withSectionLimits(pinned, index).courses.single().credits!!
+    }
+
+    @Test fun aSeededZeroStaysADefaultThroughADegreePlan() {
+        val index = CatalogIndex.build(zeroRangeCatalog)
+        val seeded = CreditSync.withSectionLimits(schedule(PlanCourse(readings)), index)
+        assertEquals(4.0, throughDegreePlan(seeded), 0.0)
+        val raised = CreditSync.setScheduleCredits(UserData(plans = listOf(seeded)), seeded.id, 0, 1.0) { index }
+        val chosen = CreditSync.setScheduleCredits(raised, seeded.id, 0, 0.0) { index }
+        assertEquals(0.0, throughDegreePlan(chosen.plans.single()), 0.0)
+    }
+
+    @Test fun aRecordedDegreeZeroStaysChosenWhenARefreshAddsItsRange() {
+        val imported = DegreePlanCourse.of(readings, "Readings", 0.0)
+        val data = UserData(degreePlans = listOf(DegreePlan(name = "Plan", terms = listOf(DegreePlanTerm(
+            season = PlanSeason.FALL, year = 2026, courses = listOf(imported),
+        )))))
+        val row = CreditSync.clampSaved(data, zeroRangeCatalog).degreePlans.single().terms.single().courses.single()
+        assertEquals(0.0 to 4.0, row.creditLow to row.creditHigh)
+        assertTrue(row.explicitZero)
+    }
+
     @Test fun excludingAPlanDoesNotReplaceTheCoursesTheCallerSaysItHas() {
         val open = schedule().copy(id = "open")
         val degree = DegreePlan(name = "Plan", terms = listOf(DegreePlanTerm(

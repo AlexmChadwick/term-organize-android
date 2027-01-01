@@ -40,7 +40,9 @@ internal fun PlanCourse.sectionChoice(section: CourseSection?): VariableCredits.
  * The range a degree row can be edited in, or null when its hours are fixed or not known.
  * A pinned section's own limits come first. The course's range applies when the section lists none.
  */
-internal fun DegreePlan.creditRange(row: DegreePlanCourse, index: CatalogIndex?): Pair<Double, Double>? {
+internal fun DegreePlan.creditRange(
+    row: DegreePlanCourse, index: CatalogIndex?, schedules: List<SchedulePlan> = emptyList(),
+): Pair<Double, Double>? {
     val pin = row.manualCRN
     // A CRN means nothing in another term's catalog.
     val open = index?.takeIf { catalog ->

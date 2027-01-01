@@ -199,6 +199,8 @@ data class DegreePlanCourse(
     /** Set together when this row is variable credit. Absent on a fixed-credit row. */
     val creditLow: Double? = null,
     val creditHigh: Double? = null,
+    /** Distinguishes a recorded zero from a zero seeded by a range starting at zero. */
+    val explicitZero: Boolean = false,
 ) {
     val manualCRN: String? get() = crn?.trim()?.takeIf { it.isNotEmpty() }
     val isVariableCredit: Boolean get() = app.termorganize.core.model.VariableCredits.isVariable(creditLow, creditHigh)
