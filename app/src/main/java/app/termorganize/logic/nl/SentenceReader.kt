@@ -952,5 +952,8 @@ internal class SentenceReader(description: String) {
         private val WAITLIST = Regex("""\bwait[- ]?list(?:s|ed|ing)?\b""")
         private val OPEN_SEATS = Regex("""\bopen (?:seats?|sections?|class(?:es)?)\b|\bseats? (?:open|available|left)\b|\bavailable seats?\b""")
         private val FULL_CLASSES = Regex("""\b(?:full|closed) (?:class|section)(?:es|s)?\b""")
+
+        /** A sentence naming any of these says something of its own, so it names no earlier time block. */
+        private val OWN_SUBJECTS = listOf(DAY_TOKEN, BAND, FORMAT, CLASS_WORD, OWN_REQUEST)
     }
 }
