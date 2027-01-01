@@ -711,7 +711,6 @@ internal class SentenceReader(description: String) {
         /** A clock still written with dots, as normalize sees it before the meridiem periods are settled. */
         private const val DOTTED_CLOCK = """(?:\d{1,2}(?::\d{2})?(?:\s*[aApP]\.? ?[mM]\.?)?|[nN]oon|[mM]idnight)"""
         private const val DOTTED_RANGE = """$DOTTED_CLOCK\s*(?:-|to|until|till|til|through|and)\s*$DOTTED_CLOCK\s*"""
-        private const val REPEATS = """(?:(?:[eE]very|[eE]ach) +(?:[dD]ays?|(?i:$DAY))|[dD]aily)"""
 
         private class Clock(val hour: Int, val minute: String, val meridiem: String, val is24Hour: Boolean) {
             fun at(hour: Int) = String.format(Locale.US, "%02d:%s", hour, minute)
@@ -773,6 +772,7 @@ internal class SentenceReader(description: String) {
         private const val DAY = """\b(?:mon(?:days?)?|tue(?:s|sdays?)?|wed(?:s|nesdays?)?|thu(?:r|rs|rsdays?)?|fri(?:days?)?|sat(?:urdays?)?|sun(?:days?)?|weekdays?|(?<!long )weekends?|mwf|tth|tuth)\b"""
         private const val DAY_SEPARATOR = """(?:\s*,\s*(?:(?:and|or|nor|&)\s+)?|\s+(?:and|or|nor|&)\s+|\s*/\s*|\s*-\s*|\s+(?:to|through|thru)\s+)(?:(?:on|my|every|any|also)\s+){0,12}"""
         private const val DAYS = """(?>$DAY(?:$DAY_SEPARATOR$DAY){0,12})"""
+        private const val REPEATS = """(?:(?:[eE]very|[eE]ach) +(?:[dD]ays?|(?i:$DAY))|[dD]aily)"""
         private val DAY_TOKEN = Regex(DAY)
         private val DAY_LIST = Regex(DAYS)
         private val DAY_RANGE = Regex("""\s*(?:-|to|through|thru)\s*""")
