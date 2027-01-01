@@ -853,7 +853,7 @@ internal class SentenceReader(description: String) {
             "i", "i'm", "i've", "i'll", "i'd", "am", "have", "had", "got", "get", "go", "to", "my", "the", "a", "an", "there's", "there", "is", "are", "be",
             "meets", "meet", "runs", "on", "every", "each", "from", "at", "also", "with", "will", "usually", "always", "in", "it's", "weekly", "need", "must",
             "do", "no", "not", "nothing", "never", "can't", "cannot", "don't", "won't", "want", "wanting", "any", "avoid", "prefer", "like", "love", "only",
-            "please", "busy", "unavailable", "available", "free", "open", "make", "for", "or", "and", "&", "would", "ideally", "rather", "between", "just",
+            "please", "busy", "unavailable", "available", "free", "open", "make", "for", "or", "and", "then", "&", "would", "ideally", "rather", "between", "just",
         )
         private val WINDOW = Regex("""(?:\b(?:between|from) )?\b($CLOCK)\s*(?:-|to|until|till|and)\s*($CLOCK)$NOT_A_COUNT""")
         private val WINDOW_SUBJECT = Regex("""\b(?:class(?:es)?|schedule|available|free|only|campus|nothing|anything|everything)\b""")
