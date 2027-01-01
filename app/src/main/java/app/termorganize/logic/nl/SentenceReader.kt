@@ -650,16 +650,15 @@ internal class SentenceReader(description: String) {
                 .replace(Regex("[\u2010-\u2015\u2212]"), "-")
                 .replace(Regex("""\s*[\n\r]+\s*"""), "; ")
                 .replace(WHITESPACE, " ")
+                // A dotted range continues into "Every day": "9 a.m. to 5 p.m. Every day".
+                .replace(Regex("""($DOTTED_RANGE)([aApP])\. ?[mM]\.(?= ?(?:[eE]very|[eE]ach) +(?:[dD]ays?|[wW]eekdays?|[dD]aily)\b)"""), "$1$2m")
                 // A capital can start another sentence ("10 a.m. Done by 5", "10 a.m. I work Mondays") or continue
-                // a shift ("5 p.m. Mondays", "9 a.m. to 5 p.m. Every day"). A period before "I" stays a sentence
-                // end; readBlockedTimes looks past it for a trailing commitment name.
-                .replace(Regex("""($DOTTED_RANGE)?([aApP])\. ?[mM]\.(?= ?([A-Za-z]*)(?: +([A-Za-z]*))?)""")) {
-                    val (range, letter, next, second) = it.destructured
-                    val word = next.lowercase(Locale.US)
-                    val continuesRange = range.isNotEmpty() && (word == "every" || word == "each") &&
-                        second.lowercase(Locale.US) in DAY_WORDS
-                    val endsSentence = next.firstOrNull()?.isUpperCase() == true && !DAY_TOKEN.matches(word) && !continuesRange
-                    range + letter + if (endsSentence) "m." else "m"
+                // a shift ("5 p.m. Mondays"). A period before "I" stays a sentence end; readBlockedTimes looks
+                // past it for a trailing commitment name.
+                .replace(Regex("""([aApP])\. ?[mM]\.(?= ?([A-Za-z]*))""")) {
+                    val (letter, next) = it.destructured
+                    val endsSentence = next.firstOrNull()?.isUpperCase() == true && !DAY_TOKEN.matches(next.lowercase(Locale.US))
+                    letter + if (endsSentence) "m." else "m"
                 }
                 .lowercase(Locale.US)
             s = s.replace(Regex("""\b(do|does|did|ca|wo|would|is|are|should)nt\b"""), "$1n't")
@@ -694,7 +693,6 @@ internal class SentenceReader(description: String) {
         /** A clock still written with dots, as normalize sees it before the meridiem periods are settled. */
         private const val DOTTED_CLOCK = """\d{1,2}(?::\d{2})?(?:\s*[aApP]\.? ?[mM]\.?)?"""
         private const val DOTTED_RANGE = """$DOTTED_CLOCK\s*(?:-|to|until|till|til|through|and)\s*$DOTTED_CLOCK\s*"""
-        private val DAY_WORDS = setOf("day", "days", "weekday", "weekdays", "daily")
 
         private class Clock(val hour: Int, val minute: String, val meridiem: String, val is24Hour: Boolean) {
             fun at(hour: Int) = String.format(Locale.US, "%02d:%s", hour, minute)
