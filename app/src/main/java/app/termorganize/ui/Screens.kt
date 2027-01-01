@@ -104,6 +104,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -1557,17 +1558,26 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
     }
 }
 
+/** The window around add course. Tests replace it, since Robolectric never idles with a focused field in a dialog. */
+internal val LocalAddCourseFrame =
+    staticCompositionLocalOf<@Composable (String, () -> Unit, @Composable () -> Unit) -> Unit> {
+        { title, dismiss, content ->
+            AlertDialog(
+                onDismissRequest = dismiss,
+                title = { Text(title) },
+                text = { content() },
+                confirmButton = {
+                    TextButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+                },
+            )
+        }
+    }
+
 @Composable
 private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
+    val frame = LocalAddCourseFrame.current
     DegreePlanEditor(model, onImportPdf) { plan, term, dismiss ->
-        AlertDialog(
-            onDismissRequest = dismiss,
-            title = { Text("Add course to ${term.name}") },
-            text = { AddCourseContent(model, plan, term) },
-            confirmButton = {
-                TextButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
-            },
-        )
+        frame("Add course to ${term.name}", dismiss) { AddCourseContent(model, plan, term) }
     }
 }
 
