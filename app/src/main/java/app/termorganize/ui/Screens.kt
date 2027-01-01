@@ -275,14 +275,21 @@ fun TermOrganizeRoot(
     val index by model.index.collectAsState()
     val status by model.status.collectAsState()
     val error by model.error.collectAsState()
-    val nav = remember { RouteState(startRoute ?: "home") }
+    val nav = rememberSaveable(saver = RouteState.Saver) { RouteState(startRoute ?: "home") }
     val route = nav.route
     val backRoute = nav.backRoute
     val scheduleUi = remember { ScheduleUiState() }
     val isDetail = { r: String -> RouteState.isDetail(r) }
     val navigate: (String) -> Unit = nav::navigate
     val closeDetail = nav::closeDetail
-    LaunchedEffect(startRoute) { if (!startRoute.isNullOrBlank()) navigate(startRoute) }
+    // A recreated activity passes its launch route again; only a route not yet followed navigates.
+    var followedRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(startRoute) {
+        if (!startRoute.isNullOrBlank() && startRoute != followedRoute) {
+            navigate(startRoute)
+            followedRoute = startRoute
+        }
+    }
     val dark = when (user.preferences.darkTheme) {
         "dark" -> true
         "light" -> false
