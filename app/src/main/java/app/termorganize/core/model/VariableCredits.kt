@@ -82,14 +82,15 @@ object VariableCredits {
     data class Seed(val credits: Double, val low: Double?, val high: Double?)
 
     /** Older sections without credit fields leave the course's range in effect. */
-    fun sectionChoice(section: CourseSection?, stored: Double?, keepZeroOnFixed: Boolean = true): Seed? {
+    fun sectionChoice(section: CourseSection?, stored: Double?, keepZero: Boolean = true): Seed? {
         if (section == null || (section.creditHourLow == null && section.creditHourHigh == null && section.creditHours == null)) {
             return null
         }
         val listedLow = section.creditHourLow ?: section.creditHours ?: 0.0
         val (low, high) = ordered(listedLow, section.creditHourHigh ?: listedLow)
-        if (!isVariable(low, high)) return Seed(if (stored == 0.0 && keepZeroOnFixed) 0.0 else low, null, null)
-        val chosen = stored?.let { keepingZero(it, low, high) } ?: defaultChosen(section.creditHours, low, high)
+        if (!isVariable(low, high)) return Seed(if (stored == 0.0 && keepZero) 0.0 else low, null, null)
+        val chosen = stored?.let { if (keepZero) keepingZero(it, low, high) else clamp(it, low, high) }
+            ?: defaultChosen(section.creditHours, low, high)
         return Seed(chosen, low, high)
     }
 

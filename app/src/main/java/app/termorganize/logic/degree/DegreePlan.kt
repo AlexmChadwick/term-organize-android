@@ -672,7 +672,7 @@ object DegreePlanAutofill {
         alreadyInPlan: Collection<CourseKey> = emptySet(),
         index: CatalogIndex? = null,
         alreadyCRNs: List<String?>? = null,
-        currentPlan: SchedulePlan? = schedulePlans.firstOrNull { it.id == excludingPlanID },
+        currentPlan: SchedulePlan? = null,
     ): List<ScheduleAutofillSuggestion> {
         val target = monthIndex(term)
         val exact = mutableListOf<ScheduleAutofillSuggestion>()
@@ -845,8 +845,6 @@ object DegreePlanAutofill {
                     val (target, at) = match
                     val claimed = target[at]
                     unclaimed.remove(claimed.id)
-                    // A completed course has no schedule term to which a generated CRN could belong.
-                    val pin = if (target === added) crns.first() else claimed.crn
                     val choice = when {
                         row.credits != null -> credits
                         target === added -> VariableCredits.sectionChoice(section, claimed.credits)
@@ -854,7 +852,6 @@ object DegreePlanAutofill {
                     }
                     val keepRange = choice == null || (course == null && section == null && choice.low == null)
                     target[at] = claimed.copy(
-                        crn = pin,
                         credits = choice?.credits ?: claimed.credits,
                         creditLow = if (keepRange) claimed.creditLow else choice?.low,
                         creditHigh = if (keepRange) claimed.creditHigh else choice?.high,
@@ -865,7 +862,8 @@ object DegreePlanAutofill {
                     row.key,
                     DegreePlanFormat.exportTitle(course?.title ?: row.key.description),
                     credits.credits,
-                    crn = crns.first(),
+                    // A generated section can change. Only a manual pin belongs on a degree row.
+                    crn = row.manualCRN,
                     creditLow = credits.low,
                     creditHigh = credits.high,
                 )

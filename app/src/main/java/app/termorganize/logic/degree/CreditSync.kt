@@ -30,10 +30,10 @@ internal fun PlanCourse.matchingCRNs(section: CourseSection?): List<String?> {
     return if (pin == null && section != null) listOf(section.crn, null) else listOf(pin)
 }
 
-/** A fixed section replaces a zero default. A zero outside the old range records an attempt. */
+/** A section replaces a zero default that it excludes. A zero outside the old range records an attempt. */
 internal fun PlanCourse.sectionChoice(section: CourseSection?): VariableCredits.Seed? {
     val allowsZero = creditLow == 0.0 || creditHigh == 0.0
-    return VariableCredits.sectionChoice(section, credits, keepZeroOnFixed = explicitZero || !allowsZero)
+    return VariableCredits.sectionChoice(section, credits, keepZero = explicitZero || !allowsZero)
 }
 
 /**
