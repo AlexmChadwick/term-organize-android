@@ -94,6 +94,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -1576,8 +1577,8 @@ internal val LocalAddCourseFrame =
 @Composable
 private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     val frame = LocalAddCourseFrame.current
-    DegreePlanEditor(model, onImportPdf) { plan, term, dismiss ->
-        frame("Add course to ${term.name}", dismiss) { AddCourseContent(model, plan, term) }
+    DegreePlanEditor(model, onImportPdf) { plan, term, query, dismiss ->
+        frame("Add course to ${term.name}", dismiss) { AddCourseContent(model, plan, term, query) }
     }
 }
 
@@ -1586,7 +1587,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
 internal fun DegreePlanEditor(
     model: AppModel,
     onImportPdf: () -> Unit,
-    addCourse: @Composable (DegreePlan, DegreePlanTerm, () -> Unit) -> Unit,
+    addCourse: @Composable (DegreePlan, DegreePlanTerm, MutableState<String>, () -> Unit) -> Unit,
 ) {
     val user by model.user.collectAsState()
     val userLoaded by model.userLoaded.collectAsState()
@@ -1605,6 +1606,7 @@ internal fun DegreePlanEditor(
     var equivA by remember { mutableStateOf("") }
     var equivB by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
+    val addCourseQuery = rememberSaveable { mutableStateOf("") }
     var addingToTermId by rememberSaveable { mutableStateOf<String?>(null) }
     var previousPlanId by rememberSaveable { mutableStateOf<String?>(null) }
     val addingTerm = plan?.terms?.firstOrNull { it.id == addingToTermId }
@@ -1665,7 +1667,10 @@ internal fun DegreePlanEditor(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 TextButton(
-                    onClick = { addingToTermId = term.id },
+                    onClick = {
+                        addCourseQuery.value = ""
+                        addingToTermId = term.id
+                    },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("add-course-button"),
                 ) {
                     Text("Add course", Modifier.clearAndSetSemantics { contentDescription = "Add course to ${term.name}" })
@@ -1843,7 +1848,7 @@ internal fun DegreePlanEditor(
     }
     if (plan != null && addingTerm != null) {
         key(plan.id, addingTerm.id) {
-            addCourse(plan, addingTerm) { addingToTermId = null }
+            addCourse(plan, addingTerm, addCourseQuery) { addingToTermId = null }
         }
     }
 }
@@ -1856,6 +1861,17 @@ internal fun DegreePlanEditor(
  */
 @Composable
 internal fun AddCourseContent(model: AppModel, plan: DegreePlan, term: DegreePlanTerm) {
+    val input = rememberSaveable { mutableStateOf("") }
+    AddCourseContent(model, plan, term, input)
+}
+
+@Composable
+internal fun AddCourseContent(
+    model: AppModel,
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    queryState: MutableState<String>,
+) {
     val courseInfo by model.courseInfo.collectAsState()
     val index by model.index.collectAsState()
     val availableTerms by model.availableTerms.collectAsState()
@@ -1868,6 +1884,7 @@ internal fun AddCourseContent(model: AppModel, plan: DegreePlan, term: DegreePla
     AddCourseContent(
         plan, term, courseInfo, search,
         onAddCourse = { model.addCourseToSemester(plan.id, term.id, it) },
+        queryState = queryState,
     )
 }
 
@@ -1879,7 +1896,20 @@ internal fun AddCourseContent(
     search: suspend (String) -> AddCourseSearchState,
     onAddCourse: (Course) -> Unit,
 ) {
-    var input by rememberSaveable { mutableStateOf("") }
+    val queryState = rememberSaveable { mutableStateOf("") }
+    AddCourseContent(plan, term, courseInfo, search, onAddCourse, queryState)
+}
+
+@Composable
+internal fun AddCourseContent(
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    courseInfo: CourseInfoSnapshot,
+    search: suspend (String) -> AddCourseSearchState,
+    onAddCourse: (Course) -> Unit,
+    queryState: MutableState<String>,
+) {
+    var input by queryState
     var confirmation by remember { mutableStateOf<String?>(null) }
     var pendingDone by remember { mutableStateOf(false) }
     val query = input

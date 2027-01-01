@@ -95,8 +95,8 @@ class AddCoursePlanTest {
         restoration.setContent {
             // Exercise the editor and search together without a second Android window.
             Box {
-                DegreePlanEditor(model, onImportPdf = {}) { plan, term, _ ->
-                    AddCourseContent(model, plan, term)
+                DegreePlanEditor(model, onImportPdf = {}) { plan, term, query, _ ->
+                    AddCourseContent(model, plan, term, query)
                 }
             }
         }
