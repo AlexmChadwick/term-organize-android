@@ -52,8 +52,12 @@ object WidgetFiles {
     /** Replace the snapshot in one rename so a reader sees either complete version. */
     fun save(context: Context, data: WidgetScheduleData?): Boolean {
         val file = File(context.filesDir, NAME)
-        if (data == null) return file.delete()
-        val temporary = File.createTempFile(NAME, ".tmp", context.filesDir)
+        // One fixed name, so a copy left by a killed process is reused or removed. Callers serialize saves.
+        val temporary = File(context.filesDir, "$NAME.tmp")
+        if (data == null) {
+            temporary.delete()
+            return file.delete()
+        }
         try {
             temporary.writeText(AppJson.user.encodeToString(WidgetScheduleData.serializer(), data))
             Files.move(temporary.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)

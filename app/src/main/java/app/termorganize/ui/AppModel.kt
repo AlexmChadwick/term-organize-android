@@ -18,10 +18,13 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.termorganize.core.banner.BannerProvider
+import app.termorganize.core.banner.BannerSection
 import app.termorganize.core.banner.appBannerProvider
 import app.termorganize.core.banner.BannerParsers
 import app.termorganize.core.banner.CatalogBuilder
 import app.termorganize.core.model.AppJson
+import app.termorganize.core.model.AttributeInfo
+import app.termorganize.core.model.Campus
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseEquivalences
 import app.termorganize.core.model.CourseInfo
@@ -31,6 +34,7 @@ import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.Requisite
+import app.termorganize.core.model.Subject
 import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
@@ -66,6 +70,7 @@ import app.termorganize.logic.degree.ScheduleAutofillSuggestion
 import app.termorganize.logic.degree.ScheduleCourseSync
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.UserData
+import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.degree.WatchItem
 import app.termorganize.logic.watchlist.newWatchItem
@@ -109,6 +114,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -150,6 +156,8 @@ class AppModel internal constructor(
     private val courseInfoLock = Mutex()
     private val courseDetailsWrites = Mutex()
     private val widgetWrites = Mutex()
+    /** Index of the term on the widget, which may differ from the open term. */
+    private var widgetIndex: CatalogIndex? = null
     private var openingTerm: Job? = null
     internal var beforeCourseDetailsSave: (suspend () -> Unit)? = null
     private val loadingCourseDetails = mutableSetOf<Pair<String, CourseKey>>()
@@ -207,6 +215,7 @@ class AppModel internal constructor(
             }
         }
         _index.value = built
+        if (widgetIndex?.term?.code == built.term.code) widgetIndex = built
         _status.value = ""
         _syncLabel.value = ""
         if (_availableTerms.value.none { it.code == catalog.term.code }) {
@@ -239,11 +248,8 @@ class AppModel internal constructor(
         if (!refresh && _index.value?.term?.code == term.code) return
         openingTerm = viewModelScope.launch {
             try {
-                val catalog = withContext(Dispatchers.IO) {
-                    val cached = if (refresh) null else catalogs.load(term.code)
-                    cached ?: downloadTerm(term)
-                }
-                adopt(catalog) { isActive }
+                val cached = if (refresh) null else withContext(Dispatchers.IO) { catalogs.load(term.code) }
+                if (cached != null) adopt(cached) { isActive } else downloadTerm(term)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -260,34 +266,57 @@ class AppModel internal constructor(
         openTerm(term, refresh = true)
     }
 
-    private suspend fun downloadTerm(term: Term): TermCatalog {
+    /**
+     * Download, save and open a term. The save and adoption share [courseDetailsWrites] with the
+     * course updates, so a course update cannot replace the new file with one built from old data.
+     */
+    private suspend fun downloadTerm(term: Term) {
         val request = currentCoroutineContext()
         fun progress(message: String) {
             request.ensureActive()
             _syncLabel.value = message
         }
-        progress("Connecting to Banner…")
-        return banner.shared { client ->
-            val downloaded = client.fetchAllSections(term.code) { fetched, total ->
-                progress("Downloading sections $fetched of $total")
-            }
-            val sections = runCatching {
-                client.attachFaculty(term.code, downloaded) { done, total ->
-                    progress("Loading instructors $done of $total")
+        progress("Connecting to Banner\u2026")
+        val fetched = withContext(Dispatchers.IO) {
+            banner.shared { client ->
+                val downloaded = client.fetchAllSections(term.code) { fetched, total ->
+                    progress("Downloading sections $fetched of $total")
                 }
-            }.getOrDefault(downloaded)
-            val subjects = runCatching { client.fetchSubjects(term.code) }.getOrNull()
-            val campuses = runCatching { client.fetchCampuses(term.code) }.getOrNull()
-            val attributes = runCatching { client.fetchAttributes(term.code) }.getOrNull()
-            progress("Saving catalog…")
-            val existing = catalogs.load(term.code)
-            val knowledge = knowledgeExcept(term.code)
-            val merged = CatalogBuilder.merge(existing, sections, term, subjects, campuses, attributes, knowledge)
+                val sections = runCatching {
+                    client.attachFaculty(term.code, downloaded) { done, total ->
+                        progress("Loading instructors $done of $total")
+                    }
+                }.getOrDefault(downloaded)
+                val subjects = runCatching { client.fetchSubjects(term.code) }.getOrNull()
+                val campuses = runCatching { client.fetchCampuses(term.code) }.getOrNull()
+                val attributes = runCatching { client.fetchAttributes(term.code) }.getOrNull()
+                Downloaded(sections, subjects, campuses, attributes)
+            }
+        }
+        progress("Saving catalog\u2026")
+        courseDetailsWrites.withLock {
+            val merged = withContext(Dispatchers.IO) {
+                val existing = catalogs.load(term.code)
+                val knowledge = knowledgeExcept(term.code)
+                CatalogBuilder.merge(
+                    existing, fetched.sections, term, fetched.subjects, fetched.campuses, fetched.attributes, knowledge,
+                )
+            }
             request.ensureActive()
-            catalogs.save(merged)
-            merged
+            // Once the file is replaced, an open catalog of this term has to follow it.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { catalogs.save(merged) }
+                adopt(merged) { request.isActive || _index.value?.term?.code == term.code }
+            }
         }
     }
+
+    private class Downloaded(
+        val sections: List<BannerSection>,
+        val subjects: List<Subject>?,
+        val campuses: List<Campus>?,
+        val attributes: List<AttributeInfo>?,
+    )
 
     private fun knowledgeExcept(termCode: String): Map<CourseKey, Course> {
         val result = LinkedHashMap<CourseKey, Course>()
@@ -581,6 +610,7 @@ class AppModel internal constructor(
 
     fun deleteSchedule(id: String) {
         update { it.copy(plans = it.plans.filter { plan -> plan.id != id }) }
+        publishWidget()
     }
 
     fun duplicateSchedule(id: String) {
@@ -1029,19 +1059,27 @@ class AppModel internal constructor(
     fun publishWidget() {
         viewModelScope.launch {
             val changed = widgetWrites.withLock {
-                val index = _index.value ?: return@launch
-                val plan = _user.value.plans.firstOrNull {
-                    it.termCode == index.term.code && it.isPrimary && it.selectedCRNs.isNotEmpty()
-                }
-                withContext(widgetIo) {
-                    WidgetFiles.save(getApplication(), plan?.let { widgetData(it, index) })
-                }
+                if (_index.value == null) return@launch
+                // The term in session or the next to start, not whichever term is being browsed.
+                val plan = UserDataStore(_user.value).activePrimaryPlan(clock())
+                val data = plan?.let { widgetData(it, indexForWidget(it.termCode) ?: return@launch) }
+                withContext(widgetIo) { WidgetFiles.save(getApplication(), data) }
             }
             if (changed) {
                 UpNextWidget().updateAll(getApplication())
                 AgendaWidget().updateAll(getApplication())
             }
         }
+    }
+
+    /** Null when that term has no readable catalog, in which case the widget keeps what it has. */
+    private suspend fun indexForWidget(code: String): CatalogIndex? {
+        val loaded = _index.value?.takeIf { it.term.code == code }
+            ?: widgetIndex?.takeIf { it.term.code == code }
+            ?: courseDetailsWrites.withLock { withContext(Dispatchers.IO) { catalogs.load(code) } }
+                ?.let { withContext(computation) { CatalogIndex.build(it) } }
+        if (loaded != null) widgetIndex = loaded
+        return loaded
     }
 
     private fun widgetData(plan: SchedulePlan, index: CatalogIndex): WidgetScheduleData {

@@ -1001,6 +1001,8 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
     val index by model.index.collectAsState()
     val shown = index?.sections(course.key).orEmpty()
     var refreshing by remember(course.key, index?.term?.code) { mutableStateOf(false) }
+    // Keyed on the course alone, so the note is still there after the catalog that replaced it arrives.
+    var seatNote by remember(course.key) { mutableStateOf<String?>(null) }
     val older by model.olderNote.collectAsState()
     LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
     val body: @Composable ColumnScope.() -> Unit = {
@@ -1024,13 +1026,20 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
             OutlinedButton(
                 onClick = {
                     refreshing = true
-                    model.refreshCourse(course.key) { refreshing = false }
+                    seatNote = null
+                    model.refreshCourse(course.key) { applied ->
+                        refreshing = false
+                        if (applied == null && model.error.value == null) {
+                            seatNote = "Seats were not updated because the catalog changed. Refresh again."
+                        }
+                    }
                 },
                 enabled = !refreshing,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(if (refreshing) "Refreshing…" else "Refresh seats") }
             OutlinedButton(onClick = { model.checkOlderTerms(course.key) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Older terms") }
         }
+        seatNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (older != null) Text(older!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Prerequisites", style = MaterialTheme.typography.titleMedium)
         RequisiteTree(course.prereqs, index)
