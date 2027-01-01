@@ -168,6 +168,7 @@ data class SearchDocument(
 }
 
 object SearchText {
+    private val combiningMarks = Regex("\\p{Mn}+")
     val stopWords = setOf("and", "of", "the", "to", "in", "for", "a", "an", "with", "on", "at", "intro", "introduction")
     val aliases = mapOf(
         "orgo" to "organic chemistry", "ochem" to "organic chemistry", "linalg" to "linear algebra",
@@ -184,7 +185,7 @@ object SearchText {
 
     fun normalize(s: String): String {
         val folded = Normalizer.normalize(s, Normalizer.Form.NFD)
-            .replace("\\p{Mn}+".toRegex(), "")
+            .replace(combiningMarks, "")
             .lowercase(Locale.US)
         val out = StringBuilder()
         var lastWasSpace = true

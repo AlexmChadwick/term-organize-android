@@ -65,6 +65,21 @@ jobs:
                 ./gradlew --offline --no-daemon test --stacktrace
             ' _ "$(id -u)" "$(id -g)"
 
+      - name: Report test totals and catalog benchmarks
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          reports = Path("app/build/test-results/testDebugUnitTest")
+          suites = [ElementTree.parse(file).getroot() for file in reports.glob("TEST-*.xml")]
+          for key in ("tests", "failures", "errors", "skipped"):
+              print(key, sum(int(suite.attrib[key]) for suite in suites))
+          bench = next(s for s in suites if s.attrib["name"] == "app.termorganize.PerformanceBenchmarkTests")
+          for line in bench.findtext("system-out", "").splitlines():
+              if line.startswith("BENCH "):
+                  print(line)
+          PY
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

@@ -96,6 +96,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -170,10 +171,14 @@ import app.termorganize.logic.schedule.SchedulePreset
 import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.InstructionFilter
 import app.termorganize.logic.search.SearchFilters
+import app.termorganize.logic.search.SearchQuery
+import app.termorganize.logic.search.SearchResponse
 import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
@@ -263,6 +268,7 @@ fun TermOrganizeRoot(
     val route = nav.route
     val backRoute = nav.backRoute
     val scheduleUi = remember { ScheduleUiState() }
+    val scheduleScope = rememberCoroutineScope()
     val isDetail = { r: String -> RouteState.isDetail(r) }
     val navigate: (String) -> Unit = nav::navigate
     val closeDetail = nav::closeDetail
@@ -346,7 +352,7 @@ fun TermOrganizeRoot(
                         route.startsWith("room/") -> RoomRoute(route.removePrefix("room/"), model) { nav.route = "more/rooms" }
                         tab == Tab.Home -> HomeScreen(model, status, index == null, navigate)
                         tab == Tab.Search -> SearchScreen(model, queryOf(route), navigate, listDetail = wideSearch)
-                        tab == Tab.Schedule -> ScheduleScreen(model, scheduleUi, navigate)
+                        tab == Tab.Schedule -> ScheduleScreen(model, scheduleUi, scheduleScope, navigate)
                         tab == Tab.Degree -> DegreeScreen(model, onImportPdf)
                         else -> MoreScreen(route, model, onImportJson, navigate)
                     }
@@ -470,32 +476,57 @@ internal fun SectionSeatsText(section: CourseSection) {
     )
 }
 
+/** The last finished search and the inputs it answered, so a keystroke never blocks composition. */
+private data class SettledSearch(
+    val query: SearchQuery,
+    val index: CatalogIndex?,
+    val response: SearchResponse?,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Unit, listDetail: Boolean = false) {
-    val index by model.index.collectAsState()
+    val index = model.index.collectAsState().value
     val user by model.user.collectAsState()
     var text by remember(initial) { mutableStateOf(initial) }
     var filters by remember { mutableStateOf(SearchFilters()) }
     var showFilters by remember { mutableStateOf(false) }
-    val response = remember(text, filters, index) { model.search(text, filters) }
-    var indexed by remember { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
-    LaunchedEffect(text, filters, response?.results?.size, index?.term?.code) {
-        val missed = text.isNotBlank() && filters.isEmpty && response != null && response.results.isEmpty() && response.crnMatch == null
-        indexed = if (!missed) emptyList() else withContext(Dispatchers.IO) { model.courseIndexHits(text) }
-    }
-    val browsing = response == null || (text.isBlank() && filters.isEmpty)
-    val catalogRows = response?.results?.take(80).orEmpty()
-    val rows = if (catalogRows.isNotEmpty()) {
-        catalogRows.map { result ->
-            val note = index?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
-            val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote, note).joinToString(" · ")
-            CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
+    var settled by remember { mutableStateOf<SettledSearch?>(null) }
+    val query = remember(text, filters) { SearchQuery(text, filters) }
+    var previousText by remember { mutableStateOf(initial) }
+    LaunchedEffect(query, index) {
+        val typing = previousText != query.text && query.text.isNotBlank()
+        previousText = query.text
+        if (typing && index != null) delay(150)
+        val found = index?.let {
+            withContext(model.computation) { model.search(query.text, query.filters, it) }
         }
-    } else {
-        indexed.map { CourseResultRow(it.code, it.title, "From the AppSearch index", it.subject, it.number) }
+        settled = SettledSearch(query, index, found)
     }
-    var selected by remember(rows.map { it.code }) { mutableIntStateOf(0) }
+    val lastSettled = settled
+    val pending = index != null && (lastSettled == null || lastSettled.query != query || lastSettled.index !== index)
+    val response = lastSettled?.response
+    var indexed by remember(query, index) { mutableStateOf<List<CourseAppSearch.Hit>>(emptyList()) }
+    LaunchedEffect(query, index, pending, response) {
+        val missed = !pending && query.text.isNotBlank() && query.filters.isEmpty &&
+            response != null && response.results.isEmpty() && response.crnMatch == null
+        indexed = if (!missed) emptyList() else withContext(Dispatchers.IO) { model.courseIndexHits(query.text) }
+    }
+    val browsing = text.isBlank() && filters.isEmpty
+    val catalogRows = remember(response) { response?.results?.take(80).orEmpty() }
+    val rows = remember(catalogRows, indexed, index) {
+        if (catalogRows.isNotEmpty()) {
+            catalogRows.map { result ->
+                val note = index?.let { CpsRestriction.courseNote(it.sections(result.course.key)) }
+                val meta = listOfNotNull(result.course.creditsLabel, result.stats.availabilityLabel, result.matchNote, note).joinToString(" · ")
+                CourseResultRow(result.course.code, result.course.title, meta, result.course.subject, result.course.number)
+            }
+        } else {
+            indexed.map { CourseResultRow(it.code, it.title, "From the AppSearch index", it.subject, it.number) }
+        }
+    }
+    val codes = remember(rows) { rows.map { it.code } }
+    var selected by remember(codes) { mutableIntStateOf(0) }
     val safeSelected = if (rows.isEmpty()) 0 else selected.coerceIn(0, rows.lastIndex)
     val listPane: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
@@ -522,7 +553,9 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                         user.searchHistory.forEach { item -> AssistChip(onClick = { text = item }, label = { Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
                     }
                 }
+                response == null || (pending && rows.isEmpty()) -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 else -> Column(Modifier.weight(1f).fillMaxWidth()) {
+                    if (pending) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val crn = response.crnMatch
                     if (crn != null) {
                         Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clickable { open("section/${crn.crn}") }) {
@@ -562,7 +595,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     } else {
-                        if (catalogRows.isEmpty()) {
+                        if (catalogRows.isEmpty() && indexed.isNotEmpty()) {
                             Text(
                                 "Nothing in the main search. The on-device index found:",
                                 style = MaterialTheme.typography.bodyLarge,
@@ -604,7 +637,7 @@ private fun SearchScreen(model: AppModel, initial: String, open: (String) -> Uni
     if (showFilters && index != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(onDismissRequest = { showFilters = false }, sheetState = sheetState) {
-            FilterSheet(index!!, filters, { filters = it }, { showFilters = false })
+            FilterSheet(index, filters, { filters = it }, { showFilters = false })
         }
     }
 }
@@ -966,10 +999,10 @@ private fun SectionRoute(route: String, model: AppModel, back: () -> Unit) {
 @Composable
 private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, highlight: String? = null, embedded: Boolean = false) {
     val index by model.index.collectAsState()
-    val sections = model.sections(course.key)
-    var live by remember(course.key) { mutableStateOf<List<CourseSection>?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
-    val shown = live ?: sections
+    val shown = index?.sections(course.key).orEmpty()
+    var refreshing by remember(course.key, index?.term?.code) { mutableStateOf(false) }
+    // Keyed on the course alone, so the note is still there after the catalog that replaced it arrives.
+    var seatNote by remember(course.key) { mutableStateOf<String?>(null) }
     val older by model.olderNote.collectAsState()
     LaunchedEffect(course.key) { model.ensureCourseDetails(course.key) }
     val body: @Composable ColumnScope.() -> Unit = {
@@ -993,15 +1026,20 @@ private fun CourseScreen(course: Course, model: AppModel, back: () -> Unit, high
             OutlinedButton(
                 onClick = {
                     refreshing = true
-                    model.refreshCourse(course.key) {
-                        live = it
+                    seatNote = null
+                    model.refreshCourse(course.key) { applied ->
                         refreshing = false
+                        if (applied == null && model.error.value == null) {
+                            seatNote = "Seats were not updated because the catalog changed. Refresh again."
+                        }
                     }
                 },
+                enabled = !refreshing,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(if (refreshing) "Refreshing…" else "Refresh seats") }
             OutlinedButton(onClick = { model.checkOlderTerms(course.key) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Older terms") }
         }
+        seatNote?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (older != null) Text(older!!, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text("Prerequisites", style = MaterialTheme.typography.titleMedium)
         RequisiteTree(course.prereqs, index)
@@ -1114,6 +1152,7 @@ internal class RouteState(start: String) {
 /** Schedule tab state held above the route switch, so opening a course and coming back keeps the user's place. */
 internal class ScheduleUiState {
     var selectedId by mutableStateOf<String?>(null)
+    var generating by mutableStateOf(false)
     private var generated by mutableStateOf<ScheduleGenerationResult?>(null)
     private var generatedFor by mutableStateOf<ScheduleStamp?>(null)
     var sentence by mutableStateOf("")
@@ -1144,7 +1183,7 @@ internal data class ScheduleStamp(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) -> Unit) {
+private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, scope: CoroutineScope, open: (String) -> Unit) {
     val user by model.user.collectAsState()
     val index by model.index.collectAsState()
     val term = index?.term?.code
@@ -1154,6 +1193,9 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
     var sentence by ui::sentence
     var name by ui::name
     val context = LocalContext.current
+    val offering by model.offering.collectAsState()
+    val courseInfo by model.courseInfo.collectAsState()
+    var generating by ui::generating
     Column(
         Modifier.fillMaxSize().verticalScroll(ui.scroll).padding(horizontal = 16.dp, vertical = 16.dp).padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1187,9 +1229,12 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             TextButton(onClick = { model.duplicateSchedule(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
             TextButton(onClick = { model.deleteSchedule(plan.id); ui.selectedId = null; ui.clear() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete plan", color = MaterialTheme.colorScheme.error) }
         }
-        val stamp = ScheduleStamp.of(plan, term)
-        val resolved = ResolvedPlan(plan, index)
-        ScheduleNotices.make(resolved, index?.term?.name ?: "this term", catalogUnavailable = index == null).forEach { notice ->
+        val stamp = remember(plan, term) { ScheduleStamp.of(plan, term) }
+        val resolved = remember(plan, index) { ResolvedPlan(plan, index) }
+        val notices = remember(resolved, index) {
+            ScheduleNotices.make(resolved, index?.term?.name ?: "this term", catalogUnavailable = index == null)
+        }
+        notices.forEach { notice ->
             val color = when (notice.severity) {
                 ScheduleNotice.Severity.ERROR -> MaterialTheme.colorScheme.error
                 ScheduleNotice.Severity.WARNING -> MaterialTheme.colorScheme.tertiary
@@ -1235,7 +1280,7 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             }
         }
         Text("Autofill", style = MaterialTheme.typography.titleMedium)
-        val suggestions = model.suggestions(plan)
+        val suggestions = remember(plan, user, index) { model.suggestions(plan) }
         if (suggestions.isEmpty()) EmptyText("Import a degree plan and the matching semester can fill this schedule.")
         suggestions.forEach { suggestion ->
             Card(Modifier.fillMaxWidth()) {
@@ -1266,7 +1311,22 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         Button(onClick = { model.applyPreferences(plan.id, sentence) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Apply description") }
         SettingSwitch("Hide full sections", plan.filters.hideFullSections) { model.setFilters(plan.id, plan.filters.copy(hideFullSections = it)) }
         SettingSwitch("Include online", plan.filters.includeOnline) { model.setFilters(plan.id, plan.filters.copy(includeOnline = it)) }
-        Button(onClick = { ui.store(stamp, model.generate(plan)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Generate schedules") }
+        Button(
+            onClick = {
+                val catalog = index
+                generating = true
+                scope.launch {
+                    try {
+                        val generated = withContext(model.computation) { model.generate(plan, catalog) }
+                        ui.store(stamp, generated)
+                    } finally {
+                        generating = false
+                    }
+                }
+            },
+            enabled = !generating,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(if (generating) "Generating…" else "Generate schedules") }
         val result = ui.resultFor(stamp)
         if (result != null) {
             Text("${result.schedules.size} of ${result.totalFound} combinations", style = MaterialTheme.typography.titleMedium)
@@ -1276,7 +1336,9 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                 analysis?.blockers?.options?.forEach { option ->
                     Text(ScheduleNoResultsText.detail(option, analysis.blockers, index?.term?.name ?: "this term"), style = MaterialTheme.typography.bodySmall)
                 }
-                val moves = analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
+                val moves = remember(result, user, index, offering, courseInfo) {
+                    analysis?.blockers?.blockingCourses?.let { model.scheduleMoves(it) }.orEmpty()
+                }
                 moves.forEach { option ->
                     TextButton(onClick = { model.applyReorder(option); ui.clear() }) { Text(option.title) }
                     if (option.scheduleEffect.isNotEmpty()) Text(option.scheduleEffect, style = MaterialTheme.typography.bodySmall)
@@ -1403,8 +1465,10 @@ internal fun UntimedSections(untimed: List<ResolvedPlan.SectionPair>, open: (Str
 
 @Composable
 internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, configuredStartHour: Int, configuredEndHour: Int) {
-    val days = CalendarLayout.visibleDays(events, weekends)
-    val hours = CalendarLayout.hourRange(events, configuredStartHour, configuredEndHour)
+    val days = remember(events, weekends) { CalendarLayout.visibleDays(events, weekends) }
+    val hours = remember(events, configuredStartHour, configuredEndHour) {
+        CalendarLayout.hourRange(events, configuredStartHour, configuredEndHour)
+    }
     val startHour = hours.start
     val endHour = hours.end
     val windowStart = startHour * 60
@@ -1435,7 +1499,7 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                 }
             }
             days.forEach { day ->
-                val placed = CalendarLayout.lanes(events.filter { it.day == day })
+                val placed = remember(events, day) { CalendarLayout.lanes(events.filter { it.day == day }) }
                 Column(Modifier.width(dayWidth).padding(end = 4.dp)) {
                     Text(
                         DaySet.SHORT[day],
@@ -1463,7 +1527,7 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                         placed.forEach { meeting ->
                             val top = ((meeting.event.start - windowStart) / span).coerceIn(0f, 1f)
                             val bottom = ((meeting.event.end - windowStart) / span).coerceIn(top, 1f)
-                            val (fill, label) = blockColors(meeting.event.color)
+                            val (fill, label) = remember(meeting.event.color) { blockColors(meeting.event.color) }
                             val shape = RoundedCornerShape(6.dp)
                             val fraction = (bottom - top).coerceAtLeast(0f)
                             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -1494,12 +1558,12 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
                                                 .align(Alignment.TopEnd)
                                                 .size(ConflictDot)
                                                 .testTag("conflict-marker")
-                                                .background(conflictMarkerColor(meeting.event.color), CircleShape),
+                                                .background(label, CircleShape),
                                         )
                                     }
                                     Column(Modifier.padding(end = if (meeting.event.isConflict && !narrow) ConflictDot else 0.dp)) {
                                         if (meeting.event.isConflict && narrow) {
-                                            Box(Modifier.size(ConflictDot).testTag("conflict-marker").background(conflictMarkerColor(meeting.event.color), CircleShape))
+                                            Box(Modifier.size(ConflictDot).testTag("conflict-marker").background(label, CircleShape))
                                         }
                                         Text(
                                             meeting.event.title.replaceFirst(' ', '\n'),
@@ -1548,6 +1612,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
     val offering by model.offering.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val courseInfo by model.courseInfo.collectAsState()
     LaunchedEffect(plan?.id, plan?.updatedAt, index?.term?.code) {
         val current = plan ?: return@LaunchedEffect
@@ -1578,7 +1643,9 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             "${plan.completedCredits} completed · ${plan.plannedCredits} planned · ${plan.completedCredits + plan.plannedCredits} total hours",
             style = MaterialTheme.typography.bodyLarge,
         )
-        val duplicateHeader = DegreePlanAnalysis.duplicateHeader(plan) { courseInfo.offeredForZero(it, index) }
+        val duplicateHeader = remember(plan, courseInfo, index) {
+            DegreePlanAnalysis.duplicateHeader(plan) { courseInfo.offeredForZero(it, index) }
+        }
         if (duplicateHeader != null) {
             DuplicateWarningNote(
                 text = duplicateHeader,
@@ -1594,15 +1661,15 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         Text("Completed", style = MaterialTheme.typography.titleMedium)
         plan.completed.forEach { course -> CourseRow(plan, course, model, index, courseInfo, completed = true) }
         Text("Planned", style = MaterialTheme.typography.titleMedium)
-        plan.terms.forEach { term ->
+        plan.terms.forEachIndexed { termIndex, term ->
             Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold)
             term.courses.forEach { course ->
-                CourseRow(plan, course, model, index, courseInfo, termIndex = plan.terms.indexOf(term))
+                CourseRow(plan, course, model, index, courseInfo, termIndex = termIndex)
                 val line = model.offeringLine(course.key, term.season)
                 if (line != null) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (offering.checkedTerms.isNotEmpty()) {
-                val moves = model.moveSuggestions(plan, term)
+                val moves = remember(plan, term, offering, index, courseInfo) { model.moveSuggestions(plan, term) }
                 moves.forEach { suggestion ->
                     TextButton(onClick = { model.applyMove(plan.id, suggestion) }) { Text(suggestion.title) }
                     suggestion.reasons.take(3).forEach { reason ->
@@ -1627,13 +1694,14 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        val alreadyThere = parsedKey?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) }
+        val alreadyThere = remember(plan, parsedKey) { parsedKey?.let { DegreePlanAnalysis.addingAgainNotice(plan, it) } }
         if (alreadyThere != null) {
             DuplicateWarningNote(
                 text = alreadyThere,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        val upcomingTerms = remember(plan) { DegreePlanAutofill.nextSemesters(plan) }
         ChipFlow {
             Button(enabled = enteredCredits != null, onClick = {
                 val hours = enteredCredits ?: return@Button
@@ -1642,7 +1710,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse),
                 )
             }) { Text("Completed") }
-            val next = DegreePlanAutofill.nextSemesters(plan, 1).firstOrNull()
+            val next = upcomingTerms.firstOrNull()
             if (next != null) {
                 OutlinedButton(enabled = enteredCredits != null, onClick = {
                     val hours = enteredCredits ?: return@OutlinedButton
@@ -1658,7 +1726,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         }
         Text("Semesters", style = MaterialTheme.typography.titleSmall)
         ChipFlow {
-            DegreePlanAutofill.nextSemesters(plan).forEach { term ->
+            upcomingTerms.forEach { term ->
                 AssistChip(onClick = { model.addTerm(plan.id, term.season, term.year) }, label = { Text(term.shortName) })
             }
             PlanSeason.entries.forEach { season ->
@@ -1676,21 +1744,25 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         plan.courseEquivalences.forEach { Text("${it.course.description} → ${it.countsAs.description}") }
         OutlinedButton(onClick = {
             val catalog = index ?: return@OutlinedButton
-            val listings = catalog.courses.mapNotNull { course -> course.prereqs?.let { PrerequisiteListing(course.key, it) } }
-            val titles = catalog.courses.associate { it.key to it.title }
-            hints = plan.completed.mapNotNull { course ->
-                val key = course.key ?: return@mapNotNull null
-                if (catalog.course(key) != null) return@mapNotNull null
-                val planTitle = course.title.trim().ifEmpty { null }
-                val found = EquivalenceSuggester.suggestions(
-                    retired = key,
-                    prerequisites = listings,
-                    isCurrent = { catalog.course(it) != null },
-                    excluding = plan.declaredEquivalences,
-                    title = { candidate -> if (candidate == key) planTitle else titles[candidate] },
-                    titleCandidates = catalog.courses.map { it.key },
-                )
-                if (found.isEmpty()) null else "${course.label.ifBlank { course.title }}: ${found.joinToString { "${it.candidate.description} (${it.evidence})" }}"
+            scope.launch {
+                hints = withContext(Dispatchers.Default) {
+                    val listings = catalog.courses.mapNotNull { course -> course.prereqs?.let { PrerequisiteListing(course.key, it) } }
+                    val titles = catalog.courses.associate { it.key to it.title }
+                    plan.completed.mapNotNull { course ->
+                        val key = course.key ?: return@mapNotNull null
+                        if (catalog.course(key) != null) return@mapNotNull null
+                        val planTitle = course.title.trim().ifEmpty { null }
+                        val found = EquivalenceSuggester.suggestions(
+                            retired = key,
+                            prerequisites = listings,
+                            isCurrent = { catalog.course(it) != null },
+                            excluding = plan.declaredEquivalences,
+                            title = { candidate -> if (candidate == key) planTitle else titles[candidate] },
+                            titleCandidates = catalog.courses.map { it.key },
+                        )
+                        if (found.isEmpty()) null else "${course.label.ifBlank { course.title }}: ${found.joinToString { "${it.candidate.description} (${it.evidence})" }}"
+                    }
+                }
             }
         }) { Text("Suggest equivalences") }
         hints.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -1724,15 +1796,17 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     )
                 }
             }
-            val fromCatalog = app.termorganize.logic.degree.DegreeCourseAttributes(
-                nupaths = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { course ->
-                    val key = course.key ?: return@mapNotNull null
-                    val paths = index?.course(key)?.nupaths?.toSet() ?: return@mapNotNull null
-                    key to paths
-                }.toMap(),
-            )
-            val attributes = courseInfo.attributes.overlay(fromCatalog)
-            val audit = DegreeAudit.run(plan, requirements, attributes = attributes)
+            val fromCatalog = remember(plan, index) {
+                app.termorganize.logic.degree.DegreeCourseAttributes(
+                    nupaths = (plan.completed + plan.terms.flatMap { it.courses }).mapNotNull { course ->
+                        val key = course.key ?: return@mapNotNull null
+                        val paths = index?.course(key)?.nupaths?.toSet() ?: return@mapNotNull null
+                        key to paths
+                    }.toMap(),
+                )
+            }
+            val attributes = remember(courseInfo, fromCatalog) { courseInfo.attributes.overlay(fromCatalog) }
+            val audit = remember(plan, requirements, attributes) { DegreeAudit.run(plan, requirements, attributes = attributes) }
             Text("${audit.satisfiedCount} of ${audit.totalCount} requirements satisfied · ${DegreeRequirementText.creditsLine(audit)}")
             if (audit.needsConcentration) Text("A concentration is still required.")
             audit.sections.forEach { section ->
@@ -1744,7 +1818,8 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             }
             audit.noteChecks.forEach { note -> Text("${note.status.name.lowercase()} · ${note.detail}") }
             if (audit.unused.isNotEmpty()) Text("Unused: ${audit.unused.joinToString { it.key.description }}")
-            DegreePetitionQuestions.questions(plan, requirements, audit = audit).forEach { question ->
+            val petitionQuestions = remember(plan, requirements, audit) { DegreePetitionQuestions.questions(plan, requirements, audit = audit) }
+            petitionQuestions.forEach { question ->
                 Text(question.question, fontWeight = FontWeight.SemiBold)
                 Text(question.explanation, style = MaterialTheme.typography.bodySmall)
                 ChipFlow {
@@ -1888,17 +1963,19 @@ private fun CourseRow(
     completed: Boolean = false,
     termIndex: Int = 0,
 ) {
-    val status = course.key?.let {
-        DegreePlanAnalysis.prerequisiteStatus(
-            it,
-            if (completed) -1 else termIndex,
-            plan,
-            index,
-            courseInfo.lookup(),
-            courseInfo.equivalences,
-            courseInfo::offeredForZero,
-        )
-    } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
+    val status = remember(course, plan, index, courseInfo, completed, termIndex) {
+        course.key?.let {
+            DegreePlanAnalysis.prerequisiteStatus(
+                it,
+                if (completed) -1 else termIndex,
+                plan,
+                index,
+                courseInfo.lookup(),
+                courseInfo.equivalences,
+                courseInfo::offeredForZero,
+            )
+        } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
+    }
     val termName = if (completed) null else plan.terms.getOrNull(termIndex)?.shortName
     DegreeCourseRow(
         plan = plan,
@@ -1923,8 +2000,10 @@ internal fun DegreeCourseRow(
     onSetCredits: (Double) -> Unit = {},
     onRemove: () -> Unit = {},
 ) {
-    val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName, offeredForZero)
-    val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)
+    val duplicateNote = remember(plan, course, termName, offeredForZero) {
+        DegreePlanAnalysis.duplicateRowNote(plan, course, termName, offeredForZero)
+    }
+    val courseLabel = remember(plan, course) { DegreePlanAnalysis.courseCopyLabel(plan, course) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

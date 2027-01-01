@@ -18,6 +18,9 @@ import app.termorganize.logic.degree.UserData
 import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.widget.WidgetScheduleData
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 
 @Entity(tableName = "user_document")
 data class UserRow(@PrimaryKey val id: Int = 1, val json: String)
@@ -46,13 +49,22 @@ abstract class AppDatabase : RoomDatabase() {
 object WidgetFiles {
     private const val NAME = "widget-schedule.json"
 
-    fun save(context: Context, data: WidgetScheduleData?) {
+    /** Replace the snapshot in one rename so a reader sees either complete version. */
+    fun save(context: Context, data: WidgetScheduleData?): Boolean {
         val file = File(context.filesDir, NAME)
+        // One fixed name, so a copy left by a killed process is reused or removed. Callers serialize saves.
+        val temporary = File(context.filesDir, "$NAME.tmp")
         if (data == null) {
-            file.delete()
-            return
+            temporary.delete()
+            return file.delete()
         }
-        file.writeText(AppJson.user.encodeToString(WidgetScheduleData.serializer(), data))
+        try {
+            temporary.writeText(AppJson.user.encodeToString(WidgetScheduleData.serializer(), data))
+            Files.move(temporary.toPath(), file.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+            return true
+        } finally {
+            temporary.delete()
+        }
     }
 
     fun load(context: Context): WidgetScheduleData? = runCatching {
