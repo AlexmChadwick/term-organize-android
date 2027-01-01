@@ -150,7 +150,7 @@ class VariableCreditTests {
             return draft.terms.single().courses
         }
         val single = draft(PlanCourse(readings)).single()
-        assertEquals("11111", single.crn)
+        assertNull(single.crn)
         assertEquals(3.0, single.credits, 0.0)
         val copies = draft(PlanCourse(readings, crn = "11111", credits = 7.0), PlanCourse(readings, credits = 7.0))
         assertEquals(listOf("11111", null), copies.map { it.crn })
@@ -294,6 +294,77 @@ class VariableCreditTests {
         val plan = generatedSchedule()
         val suggestions = ScheduleAutofillSupport.suggestions(
             plan, emptyList(), listOf(source, draft(plan, source)), listOf(plan), fallIndex,
+        )
+        assertTrue(suggestions.isEmpty())
+    }
+
+    @Test fun aDraftFromAGeneratedSectionStillSyncsAfterItsTermCatalogCloses() {
+        val plan = generatedSchedule()
+        val draft = draft(plan)
+        val row = draft.terms.single().courses.single()
+        assertNull(row.crn)
+        val data = UserData(plans = listOf(plan), degreePlans = listOf(draft))
+        val edited = CreditSync.setDegreeCredits(data, draft.id, row.id, 4.0) { null }
+        assertEquals(4.0, edited.plans.single().courses.single().credits!!, 0.0)
+    }
+
+    @Test fun regeneratingAScheduleKeepsItsDraftRowMatched() {
+        val catalog = pinnedCatalog.copy(sections = listOf("11111", "22222").map {
+            CourseSection(it, "CS", "8982", creditHourLow = 2.0, creditHourHigh = 5.0)
+        })
+        val index = CatalogIndex.build(catalog)
+        fun generate(plan: SchedulePlan, crn: String) = CreditSync.withSectionLimits(
+            PlanEditing.applyCombination(listOf(crn), plan) { index.section(it)?.courseKey }, index,
+        )
+        fun redraft(plan: SchedulePlan, source: DegreePlan?) =
+            DegreePlanAutofill.newDegreePlanDraft("Draft", source, listOf(plan), { index }, Instant.EPOCH)
+
+        val first = generate(schedule(PlanCourse(readings, credits = 3.0)).copy(isPrimary = true), "11111")
+        val draft = redraft(first, null)
+        val second = generate(first, "22222")
+        assertNull(second.courses.single().manualCRN)
+        assertEquals(listOf("22222"), second.selectedCRNs)
+
+        val again = redraft(second, draft)
+        assertEquals(1, again.terms.single().courses.size)
+        val row = again.terms.single().courses.single()
+        val data = UserData(plans = listOf(second), degreePlans = listOf(again))
+        val fromDegree = CreditSync.setDegreeCredits(data, again.id, row.id, 4.0) { index }
+        assertEquals(4.0, fromDegree.plans.single().courses.single().credits!!, 0.0)
+        val fromSchedule = CreditSync.setScheduleCredits(fromDegree, second.id, 0, 2.0) { index }
+        assertEquals(2.0, fromSchedule.degreePlans.single().plannedCredits, 0.0)
+
+        val suggestions = ScheduleAutofillSupport.suggestions(second, emptyList(), listOf(draft), listOf(second), index)
+        assertTrue(suggestions.isEmpty())
+    }
+
+    @Test fun aSeededZeroDoesNotStickThroughAVariableSectionThatExcludesZero() {
+        val catalog = pinnedCatalog.copy(
+            courses = listOf(Course("CS", "8982", "Readings", minCredits = 0.0, maxCredits = 4.0)),
+            sections = listOf(
+                CourseSection("44444", "CS", "8982", creditHours = 4.0),
+                CourseSection("55555", "CS", "8982", creditHourLow = 1.0, creditHourHigh = 4.0),
+            ),
+        )
+        val index = CatalogIndex.build(catalog)
+        fun pin(plan: SchedulePlan, crn: String) = CreditSync.withSectionLimits(
+            plan.copy(courses = listOf(plan.courses.single().copy(crn = crn))), index,
+        )
+        val seeded = CreditSync.withSectionLimits(schedule(PlanCourse(readings)), index)
+        assertEquals(0.0, seeded.courses.single().credits!!, 0.0)
+        val variable = pin(seeded, "55555")
+        assertEquals(1.0, variable.courses.single().credits!!, 0.0)
+        assertEquals(4.0, pin(variable, "44444").courses.single().credits!!, 0.0)
+    }
+
+    @Test fun excludingAPlanDoesNotReplaceTheCoursesTheCallerSaysItHas() {
+        val open = schedule().copy(id = "open")
+        val degree = DegreePlan(name = "Plan", terms = listOf(DegreePlanTerm(
+            season = PlanSeason.FALL, year = 2026, courses = listOf(DegreePlanCourse.of(readings, "Readings", 4.0)),
+        )))
+        val suggestions = DegreePlanAutofill.scheduleSuggestions(
+            pinnedCatalog.term, listOf(degree), listOf(open),
+            excludingPlanID = open.id, alreadyInPlan = listOf(readings),
         )
         assertTrue(suggestions.isEmpty())
     }
