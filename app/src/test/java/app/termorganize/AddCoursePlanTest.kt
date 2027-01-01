@@ -24,11 +24,13 @@ import app.termorganize.core.banner.FakeBannerClient
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.Course
 import app.termorganize.core.model.CourseKey
+import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.data.CatalogStore
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.logic.search.CatalogIndex
 import app.termorganize.ui.AddCourseContent
 import app.termorganize.ui.AppModel
 import app.termorganize.ui.DegreePlanEditor
@@ -140,33 +142,56 @@ class AddCoursePlanTest {
         val course = Course("ZZZZ", "9001", "First version")
         store.save(TermCatalog(term = older, courses = listOf(course)))
         assertTrue(model.degreePlanSnapshot().terms.any { it.code == older.code })
+        val reads = CopyOnWriteArrayList<String>()
+        model.onCatalogRead = { reads += it }
         model.addCourseSearchState("CS 3000", DegreePlanTerm(season = PlanSeason.SPRING, year = 2027))
+        assertFalse("A semester search must not read an unrelated download", older.code in reads)
+        reads.clear()
         store.save(TermCatalog(term = older, courses = listOf(course.copy(title = "New version"))))
         val fall = DegreePlanTerm(season = PlanSeason.FALL, year = 2025)
         assertEquals("New version", model.addCourseSearchState(course.code, fall).searchIndex?.course(course.key)?.title)
+        assertEquals(listOf(older.code), reads.toList())
     }
 
-    @Test fun mergedSearchDoesNotRetainEveryDownloadedIndex() {
+    @Test fun widerSearchRetainsOnlyEightSearchOnlyIndexes() {
         val model = loadedModel()
-        val store = CatalogStore(File(rule.activity.application.filesDir, "catalogs"))
-        val course = Course("ZZZZ", "9001", "First version")
-        val terms = listOf("202630", "202610", "202530").map { Term(it, "Term $it") }
-        terms.forEach { store.save(TermCatalog(term = it, courses = listOf(course))) }
-        val codes = model.degreePlanSnapshot().terms.map { it.code }
-        assertTrue(codes.containsAll(terms.map { it.code }))
-        val future = DegreePlanTerm(season = PlanSeason.FALL, year = 2030)
-        fun title() = model.addCourseSearchState(course.code, future).results.first { it.course.key == course.key }.course.title
-        assertEquals("First version", title())
-        store.save(TermCatalog(term = terms.first(), courses = listOf(course.copy(title = "New version"))))
-        assertEquals("New version", title())
+        val store = saveOlderCatalogs()
+        val reads = CopyOnWriteArrayList<String>()
+        val retained = CopyOnWriteArrayList<CatalogIndex>()
+        model.onCatalogRead = { reads += it }
+        model.onSearchIndexRetained = { retained += it }
+        fun search() = model.addCourseSearchState("ZZZZ 9001", future)
+
+        assertEquals("First version", search().results.single().course.title)
+        val firstReads = reads.toList()
+        assertTrue("The search must encounter more terms than the cache limit", firstReads.size > 8)
+        assertEquals(firstReads.take(8), retained.map { it.term.code })
+        assertTrue(retained.all { it.sectionsByCourse.isEmpty() && it.sectionsByCRN.isEmpty() })
+
+        reads.clear()
+        retained.clear()
+        search()
+        assertEquals(firstReads.drop(8), reads.toList())
     }
 
-    private val olderTerms = listOf("202630", "202610", "202530").map { Term(it, "Term $it") }
+    private val olderTerms = listOf(
+        "202630", "202610", "202530", "202510", "202430", "202410",
+        "202330", "202310", "202230", "202210",
+    ).map { Term(it, "Term $it") }
     private val future = DegreePlanTerm(season = PlanSeason.FALL, year = 2030)
 
     private fun saveOlderCatalogs(title: String = "First version"): CatalogStore {
         val store = CatalogStore(File(rule.activity.application.filesDir, "catalogs"))
-        olderTerms.forEach { store.save(TermCatalog(term = it, courses = listOf(Course("ZZZZ", "9001", title)))) }
+        olderTerms.forEach {
+            val course = Course("ZZZZ", "9001", title)
+            store.save(
+                TermCatalog(
+                    term = it,
+                    courses = listOf(course),
+                    sections = listOf(CourseSection(crn = "90001", subject = "ZZZZ", number = "9001")),
+                ),
+            )
+        }
         return store
     }
 

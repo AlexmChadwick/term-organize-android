@@ -1589,6 +1589,7 @@ internal fun DegreePlanEditor(
     addCourse: @Composable (DegreePlan, DegreePlanTerm, () -> Unit) -> Unit,
 ) {
     val user by model.user.collectAsState()
+    val userLoaded by model.userLoaded.collectAsState()
     val index by model.index.collectAsState()
     val program by model.program.collectAsState()
     val programs by model.programs.collectAsState()
@@ -1596,7 +1597,7 @@ internal fun DegreePlanEditor(
     val plan = user.degreePlans.firstOrNull { it.id == selected }
         ?: user.degreePlans.firstOrNull { it.isPrimary }
         ?: user.degreePlans.firstOrNull()
-    if (selected != plan?.id) SideEffect { selected = plan?.id }
+    if (userLoaded && selected != plan?.id) SideEffect { selected = plan?.id }
     var code by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var credits by remember { mutableStateOf<String?>(null) }
@@ -1604,9 +1605,14 @@ internal fun DegreePlanEditor(
     var equivA by remember { mutableStateOf("") }
     var equivB by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
-    var addingToTermId by rememberSaveable(plan?.id) { mutableStateOf<String?>(null) }
+    var addingToTermId by rememberSaveable { mutableStateOf<String?>(null) }
+    var previousPlanId by rememberSaveable { mutableStateOf<String?>(null) }
     val addingTerm = plan?.terms?.firstOrNull { it.id == addingToTermId }
-    if (addingToTermId != null && addingTerm == null) SideEffect { addingToTermId = null }
+    if (userLoaded && previousPlanId != plan?.id) SideEffect {
+        if (previousPlanId != null) addingToTermId = null
+        previousPlanId = plan?.id
+    }
+    if (userLoaded && addingToTermId != null && addingTerm == null) SideEffect { addingToTermId = null }
     val offering by model.offering.collectAsState()
     val context = LocalContext.current
     val courseInfo by model.courseInfo.collectAsState()

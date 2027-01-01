@@ -8,6 +8,8 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.data.CatalogStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -15,6 +17,17 @@ import java.io.File
 
 class CatalogSaveTest {
     @get:Rule val folder = TemporaryFolder()
+
+    @Test fun startupRemovesStaleCatalogSaveFilesOnly() {
+        val directory = folder.root
+        val stale = File(directory, "term-202610.jsondeadbeef.tmp").apply { writeText("partial") }
+        val unrelated = File(directory, "other.tmp").apply { writeText("keep") }
+
+        CatalogStore(directory)
+
+        assertFalse(stale.exists())
+        assertTrue(unrelated.exists())
+    }
 
     @Test fun aReaderOfTheOldFileNeverSeesTheReplacementPartlyWritten() {
         val directory = folder.root

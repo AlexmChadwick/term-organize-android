@@ -8,6 +8,7 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -23,6 +24,16 @@ class CatalogStore(
     private val directory: File,
     private val bundled: (String) -> TermCatalog? = { null },
 ) {
+    init {
+        val files = if (directory.exists()) {
+            directory.listFiles() ?: throw IOException("Could not list catalog directory")
+        } else {
+            emptyArray()
+        }
+        files.filter { it.isFile && STALE_TEMP_FILE.matches(it.name) }
+            .forEach { Files.deleteIfExists(it.toPath()) }
+    }
+
     fun load(code: String): TermCatalog? {
         val downloaded = read(File(directory, fileName(code)))
         val snapshot = runCatching { bundled(code) }.getOrNull()
@@ -93,6 +104,7 @@ class CatalogStore(
 
     companion object {
         private const val TERMS = "remote-terms.json"
+        private val STALE_TEMP_FILE = Regex("""term-\d{6}\.json.*\.tmp""")
 
         /** Snapshots shipped as `assets/catalog/term-<code>.json.gz`. */
         val bundledTermCodes: List<String> = listOf("202710", "202730")

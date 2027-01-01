@@ -127,6 +127,7 @@ private const val MAX_SEARCH_INDEXES = 8
 class AppModel internal constructor(
     app: Application,
     private val banner: BannerProvider,
+    private val beforeUserDataLoad: suspend () -> Unit = {},
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, appBannerProvider())
 
@@ -141,9 +142,11 @@ class AppModel internal constructor(
     private var degreeIndex: StampedIndex? = null
     private val searchIndexes = HashMap<String, StampedIndex>()
     private val addSearchLock = Mutex()
+    internal var onSearchIndexRetained: ((CatalogIndex) -> Unit)? = null
     private val offeringDirectory = File(app.filesDir, "course-info")
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
+    private val _userLoaded = MutableStateFlow(false)
     private val _status = MutableStateFlow("Loading the catalog…")
     private val _error = MutableStateFlow<String?>(null)
     private val _program = MutableStateFlow<ProgramRequirements?>(null)
@@ -167,6 +170,7 @@ class AppModel internal constructor(
     private val _syncLabel = MutableStateFlow("")
     val index: StateFlow<CatalogIndex?> = _index
     val user: StateFlow<UserData> = _user
+    val userLoaded: StateFlow<Boolean> = _userLoaded
     val status: StateFlow<String> = _status
     val error: StateFlow<String?> = _error
     val program: StateFlow<ProgramRequirements?> = _program
@@ -181,8 +185,12 @@ class AppModel internal constructor(
     init {
         viewModelScope.launch {
             try {
-                val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
+                val stored = withContext(Dispatchers.IO) {
+                    beforeUserDataLoad()
+                    dao.get()?.let { UserJson.decode(it.json) }
+                }
                 if (stored != null) _user.value = stored
+                _userLoaded.value = true
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -192,6 +200,8 @@ class AppModel internal constructor(
             } catch (error: Throwable) {
                 _status.value = "Couldn’t load the catalog. ${error::class.java.simpleName}: ${error.message}"
                 _error.value = error.message ?: error.javaClass.simpleName
+            } finally {
+                _userLoaded.value = true
             }
         }
     }
@@ -410,12 +420,16 @@ class AppModel internal constructor(
             loadSearchIndex = { code ->
                 cachedSearch(code) ?: build(code) { built ->
                     val slim = StampedIndex(built.index.searchOnly(), built.stamp)
-                    synchronized(degreeIndexLock) {
+                    val retained = synchronized(degreeIndexLock) {
                         // Entries are never evicted to make room, so a scan cannot push out its own next term.
                         if (open === _index.value && (code in searchIndexes || searchIndexes.size < MAX_SEARCH_INDEXES)) {
                             searchIndexes[code] = slim
+                            true
+                        } else {
+                            false
                         }
                     }
+                    if (retained) onSearchIndexRetained?.invoke(slim.index)
                     slim.index
                 }
             },

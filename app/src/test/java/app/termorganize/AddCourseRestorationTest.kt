@@ -21,12 +21,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
+import app.termorganize.core.banner.appBannerProvider
 import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseKey
+import app.termorganize.data.AppDatabase
+import app.termorganize.data.UserRow
+import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.ui.AppModel
 import app.termorganize.ui.LocalAddCourseFrame
 import app.termorganize.ui.TermOrganizeRoot
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -87,6 +93,69 @@ class AddCourseRestorationTest {
         rule.waitUntil(60_000) { rule.onAllNodesWithTag("add-by-code").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("add-by-code").performScrollTo().performClick()
         val plans = model.user.value.degreePlans
+        assertEquals(primary, plans.first())
+        assertTrue(plans.last().terms.first().courses.isEmpty())
+        assertEquals(CourseKey("ZZZZ", "9999"), plans.last().terms.last().courses.single().key)
+    }
+
+    @Test fun restoringWaitsForStoredPlansBeforeReconcilingSavedDialogState() {
+        val initialModel = rule.runOnUiThread {
+            val factory = ViewModelProvider.AndroidViewModelFactory(rule.activity.application)
+            ViewModelProvider(rule.activity, factory)[AppModel::class.java]
+        }
+        val model = mutableStateOf(initialModel)
+        val startRoute = mutableStateOf("schedule")
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            CompositionLocalProvider(LocalAddCourseFrame provides { _, _, content -> content() }) {
+                TermOrganizeRoot(model.value, startRoute.value, onImportPdf = {}, onImportJson = {})
+            }
+        }
+        rule.waitUntil(90_000) {
+            rule.runOnIdle { initialModel.userLoaded.value && initialModel.index.value != null }
+        }
+        rule.runOnIdle {
+            initialModel.addDegreePlan()
+            val id = initialModel.user.value.degreePlans.single().id
+            initialModel.addTerm(id, PlanSeason.FALL, 2026)
+            initialModel.addTerm(id, PlanSeason.SPRING, 2027)
+            initialModel.duplicateDegree(id)
+        }
+        val (primary, copy) = initialModel.user.value.degreePlans
+        val degree = rule.onNode(hasText("Degree") and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab))
+        degree.performClick()
+        rule.onNodeWithText(copy.name).performScrollTo().performClick()
+        rule.onAllNodesWithTag("add-course-button")[1].performScrollTo().performClick()
+        rule.onNodeWithTag("add-course-field").performTextReplacement("ZZZZ 9999")
+        runBlocking {
+            AppDatabase.create(rule.activity.application).userDao().upsert(
+                UserRow(json = UserJson.encode(initialModel.user.value)),
+            )
+        }
+
+        val allowUserLoad = CompletableDeferred<Unit>()
+        val delayedModel = AppModel(
+            rule.activity.application,
+            appBannerProvider(),
+            beforeUserDataLoad = { allowUserLoad.await() },
+        )
+        model.value = delayedModel
+        restoration.emulateSavedInstanceStateRestore()
+
+        degree.assertIsSelected()
+        rule.onNodeWithText(copy.name).assertIsSelected()
+        rule.onNodeWithTag("add-course-field").assert(hasText("ZZZZ 9999"))
+
+        allowUserLoad.complete(Unit)
+        rule.waitUntil(90_000) {
+            rule.runOnIdle { delayedModel.userLoaded.value && delayedModel.index.value != null }
+        }
+        rule.onNodeWithText(copy.name).assertIsSelected()
+        rule.onNodeWithTag("add-course-field").assert(hasText("ZZZZ 9999"))
+        rule.mainClock.advanceTimeBy(300)
+        rule.waitUntil(60_000) { rule.onAllNodesWithTag("add-by-code").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("add-by-code").performScrollTo().performClick()
+        val plans = delayedModel.user.value.degreePlans
         assertEquals(primary, plans.first())
         assertTrue(plans.last().terms.first().courses.isEmpty())
         assertEquals(CourseKey("ZZZZ", "9999"), plans.last().terms.last().courses.single().key)
