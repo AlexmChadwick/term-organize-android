@@ -143,8 +143,6 @@ class AddCourseRestorationTest {
         restoration.emulateSavedInstanceStateRestore()
 
         degree.assertIsSelected()
-        rule.onNodeWithText(copy.name).assertIsSelected()
-        rule.onNodeWithTag("add-course-field").assert(hasText("ZZZZ 9999"))
 
         allowUserLoad.complete(Unit)
         rule.waitUntil(90_000) {

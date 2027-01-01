@@ -155,7 +155,7 @@ class AddCoursePlanTest {
 
     @Test fun widerSearchRetainsOnlyEightSearchOnlyIndexes() {
         val model = loadedModel()
-        val store = saveOlderCatalogs()
+        saveOlderCatalogs(manyOlderTerms)
         val reads = CopyOnWriteArrayList<String>()
         val retained = CopyOnWriteArrayList<CatalogIndex>()
         model.onCatalogRead = { reads += it }
@@ -174,15 +174,19 @@ class AddCoursePlanTest {
         assertEquals(firstReads.drop(8), reads.toList())
     }
 
-    private val olderTerms = listOf(
+    private val olderTerms = listOf("202630", "202610", "202530").map { Term(it, "Term $it") }
+    private val manyOlderTerms = listOf(
         "202630", "202610", "202530", "202510", "202430", "202410",
         "202330", "202310", "202230", "202210",
     ).map { Term(it, "Term $it") }
     private val future = DegreePlanTerm(season = PlanSeason.FALL, year = 2030)
 
-    private fun saveOlderCatalogs(title: String = "First version"): CatalogStore {
+    private fun saveOlderCatalogs(
+        terms: List<Term> = olderTerms,
+        title: String = "First version",
+    ): CatalogStore {
         val store = CatalogStore(File(rule.activity.application.filesDir, "catalogs"))
-        olderTerms.forEach {
+        terms.forEach {
             val course = Course("ZZZZ", "9001", title)
             store.save(
                 TermCatalog(
