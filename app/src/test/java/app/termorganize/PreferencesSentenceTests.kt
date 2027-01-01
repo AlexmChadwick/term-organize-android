@@ -444,6 +444,96 @@ class PreferencesSentenceTests {
         assertDaysOff("Nothing from 9 a.m. to 5 p.m. Every Friday off would be great", DaySet.FRIDAY)
     }
 
+    @Test fun aLimitOrShiftInTheNextSentenceNamesNoCommitment() {
+        val doneBy5 = SchedulePreferences(latestEnd = TimeLimit(17 * 60, PreferenceStrength.REQUIRED))
+        val leaveBy4 = SchedulePreferences(latestEnd = TimeLimit(16 * 60, PreferenceStrength.REQUIRED))
+        val startAfter10 = SchedulePreferences(earliestStart = TimeLimit(10 * 60, PreferenceStrength.REQUIRED))
+        for ((text, expected) in listOf(
+            "Tuesdays 6 p.m. to 8 p.m. I have to be done by 5" to doneBy5,
+            "Tuesdays 1 p.m. to 3 p.m. I have to leave by 4" to leaveBy4,
+            "Tuesdays 6 p.m. to 8 p.m. I have to start after 10" to startAfter10,
+        )) assertEquals(text, expected, parse(text))
+        assertBlocks("Tuesdays 1 p.m. to 3 p.m. I work 9-5 daily", listOf("Work", DaySet.ALL, 9 * 60, 17 * 60))
+    }
+
+    @Test fun aRepeatThatOpensAnotherSentenceLeavesTheDottedRangeAlone() {
+        val noon = listOf("Blocked time", DaySet.ALL, 12 * 60, 13 * 60)
+        for (text in listOf(
+            "No classes from 12 p.m. to 1 p.m. Every Friday should be free",
+            "No classes from 12 p.m. to 1 p.m. Every Friday should be off",
+        )) {
+            assertBlocks(text, noon)
+            assertDaysOff(text, DaySet.FRIDAY)
+        }
+        val both = "No classes from 12 p.m. to 1 p.m. Every Friday and Monday should be free"
+        assertBlocks(both, noon)
+        assertDaysOff(both, DaySet.MONDAY, DaySet.FRIDAY)
+        for (text in listOf(
+            "No classes from 12 p.m. to 1 p.m. Daily max of 3 classes",
+            "No classes from 12 p.m. to 1 p.m. Every day at most 3 classes",
+        )) {
+            assertBlocks(text, noon)
+            assertCaps(text, 3, null)
+        }
+        val choir = "No classes from 12 p.m. to 1 p.m. Every Tuesday 6-8pm I have choir"
+        assertEquals(choir, setOf(noon, listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60)), parse(choir).blockedTimes.map { it.facts() }.toSet())
+        val friday = "No classes from 12 p.m. to 1 p.m. Every Friday, nothing after 3"
+        assertBlocks(friday, noon)
+        assertLimits(friday, null, null)
+    }
+
+    @Test fun aRepeatThatEndsItsSentenceStaysWithTheDottedRange() {
+        fun work(days: DaySet) = listOf("Work", days, 9 * 60, 17 * 60)
+        assertBlocks("No classes from 12 p.m. to 1 p.m. Every Friday.", listOf("Blocked time", DaySet.FRIDAY, 12 * 60, 13 * 60))
+        assertBlocks("I work 9 a.m. to 5 p.m. Every Monday and Wednesday", work(DaySet.MONDAY.union(DaySet.WEDNESDAY)))
+        assertBlocks("I work 9 a.m. to 5 p.m. Every Monday but not Fridays", work(DaySet.MONDAY))
+        val limit = "I work 9 a.m. to 5 p.m. Every Monday, no classes before 10"
+        assertBlocks(limit, work(DaySet.MONDAY))
+        assertLimits(limit, 10 * 60, null)
+    }
+
+    @Test fun aSecondTimedDayAfterThenOrAlsoKeepsTheName() {
+        for (link in listOf(" and then", ", then", " and also", ", and also")) {
+            assertBlocks(
+                "I have choir Tuesdays 6-8$link Thursdays 6-8",
+                listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60),
+                listOf("Choir", DaySet.THURSDAY, 18 * 60, 20 * 60),
+            )
+        }
+        assertBlocks(
+            "I work Mondays 9-5 and then Wednesdays 1-5",
+            listOf("Work", DaySet.MONDAY, 9 * 60, 17 * 60),
+            listOf("Work", DaySet.WEDNESDAY, 13 * 60, 17 * 60),
+        )
+        assertBlocks(
+            "No classes Mondays 9-11 and then Wednesdays 1-5",
+            listOf("Blocked time", DaySet.MONDAY, 9 * 60, 11 * 60),
+            listOf("Blocked time", DaySet.WEDNESDAY, 13 * 60, 17 * 60),
+        )
+        assertBlocks(
+            "I have choir Tuesdays 6-8 and then Thursdays 6-8 I have band",
+            listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60),
+            listOf("Band", DaySet.THURSDAY, 18 * 60, 20 * 60),
+        )
+    }
+
+    @Test fun aRefusedListPrefersNoneOfItsTimes() {
+        for (subject in listOf("small", "online")) {
+            assertBands("No mornings on Fridays, $subject classes, or evenings")
+            assertBands("No mornings, $subject classes, or evenings", avoided = listOf(MORNING))
+        }
+        assertBands("No mornings on Fridays, I want small classes, or evenings", preferred = listOf(EVENING))
+    }
+
+    @Test fun aCueAfterTheLastTimedDayCoversTheWholeCourseList() {
+        for (link in listOf(" and", ",", " and then")) {
+            val wish = "Morning courses Tuesdays 9-11$link Thursdays 9-11 are great"
+            assertBlocks(wish)
+            assertBands(wish, preferred = listOf(MORNING))
+            assertUntouched("Morning courses Tuesdays 9-11$link Thursdays 9-11 are fine")
+        }
+    }
+
     @Test fun aContrastStopsWeekdaysFromSpreadingInEitherDirection() {
         for (contrast in listOf("however", "whereas", "otherwise")) {
             val forward = "On Fridays, nothing before 10, $contrast I need to be done by 5"
