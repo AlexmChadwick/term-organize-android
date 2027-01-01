@@ -377,6 +377,73 @@ class PreferencesSentenceTests {
         assertBlocks("Tuesdays 1-3. I have nothing else")
     }
 
+    @Test fun aSentenceAfterAnUndottedRangeKeepsItsOwnMeaning() {
+        for (text in listOf("Tuesdays 10-2. I work Mondays", "Tuesdays 10 a.m. to 2 p.m. I work Mondays")) {
+            assertBlocks(text)
+            assertDaysOff(text, DaySet.MONDAY)
+        }
+        val evenings = "No evenings. Tuesdays 10-2. I work Mondays"
+        assertBlocks(evenings)
+        assertBands(evenings, avoided = listOf(EVENING))
+        assertDaysOff(evenings, DaySet.MONDAY)
+        val off = "Tuesdays 10-2. I have Fridays off"
+        assertBlocks(off)
+        assertDaysOff(off, DaySet.FRIDAY)
+        for (text in listOf("Tuesdays 1-3. I work evenings", "Tuesdays 1 p.m. to 3 p.m. I work evenings")) {
+            assertBlocks(text)
+            assertBands(text, avoided = listOf(EVENING))
+        }
+        for (text in listOf("Tuesdays 10-2. For online classes", "Tuesdays 10 a.m. to 2 p.m. For online classes")) {
+            assertBlocks(text)
+            assertFormat(text, FormatPreference.ONLINE)
+        }
+        assertUntouched("Tuesdays 10-2. I have a car", "Tuesdays 1-3. Is that possible?", "Tuesdays 1 p.m. to 3 p.m. Is that possible?")
+        assertBlocks("Tuesdays 6 p.m. to 8 p.m. I have only choir", listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60))
+    }
+
+    @Test fun aDayOffLeavesLaterTimePreferencesAlone() {
+        for (text in listOf(
+            "Fridays off, I like mornings, online classes, and evenings",
+            "Fridays off, mornings preferred, and evenings",
+            "Mondays off, I love mornings, small classes, and evenings",
+            "I want Fridays off, morning classes, no more than 3 classes a day, and evenings",
+            "On weekdays I like mornings, online classes, and evenings",
+        )) assertBands(text, preferred = listOf(MORNING, EVENING))
+    }
+
+    @Test fun fillerWordsKeepARefusedBandWithItsWeekday() {
+        assertUntouched(
+            "No mornings on Fridays, or in the evenings",
+            "No mornings on Fridays and in the evenings",
+            "No mornings on Fridays, in the evenings",
+            "No Friday mornings, or in the evenings",
+        )
+    }
+
+    @Test fun aLaterTimedDayCarriesItsCueToTheEarlierCourses() {
+        for (text in listOf(
+            "Online courses Tuesdays 1-3 and Thursdays 1-3 are great, morning courses Fridays 9-11",
+            "I want online courses Tuesdays 1-3 and also Thursdays 1-3, morning courses Fridays 9-11",
+            "I want online courses Tuesdays 1-3 and also on Thursdays 1-3, morning courses Fridays 9-11",
+            "I want online courses Tuesdays 1-3 and then on Thursdays 1-3, morning courses Fridays 9-11",
+        )) {
+            assertBlocks(text)
+            assertFormat(text, FormatPreference.ONLINE)
+            assertBands(text, preferred = listOf(MORNING))
+        }
+        assertUntouched("Online courses Tuesdays 1-3 and Thursdays 1-3 are fine, morning courses Fridays 9-11")
+    }
+
+    @Test fun aDottedShiftContinuesIntoACapitalizedRepeat() {
+        fun work(days: DaySet, start: Int = 9 * 60, end: Int = 17 * 60) = listOf("Work", days, start, end)
+        assertBlocks("I work 9 a.m. to 5 p.m. Every Monday", work(DaySet.MONDAY))
+        assertBlocks("I work 9 a.m. to 5 p.m. Each Monday", work(DaySet.MONDAY))
+        assertBlocks("I work 9 a.m. to 5 p.m. Daily", work(DaySet.ALL))
+        assertBlocks("I work noon to 5 p.m. Every day", work(DaySet.ALL, start = 12 * 60))
+        assertBlocks("I work midnight to 5 a.m. Every day", work(DaySet.ALL, start = 0, end = 5 * 60))
+        assertDaysOff("Nothing from 9 a.m. to 5 p.m. Every Friday off would be great", DaySet.FRIDAY)
+    }
+
     @Test fun aContrastStopsWeekdaysFromSpreadingInEitherDirection() {
         for (contrast in listOf("however", "whereas", "otherwise")) {
             val forward = "On Fridays, nothing before 10, $contrast I need to be done by 5"
