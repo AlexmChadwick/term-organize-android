@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import app.termorganize.core.banner.FakeBannerRule
+import app.termorganize.logic.rooms.LegalText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,7 +44,7 @@ class LegalNoticesTest {
         rule.onNodeWithText("More").performClick()
         rule.onNodeWithText("Settings and legal").performClick()
         rule.waitUntil(timeoutMillis = 10_000) {
-            rule.onAllNodes(hasText("GNU AGPL-3.0-only")).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(hasText("Read GNU AGPL-3.0-only offline")).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -61,7 +62,8 @@ class LegalNoticesTest {
         val repository = "https://github.com/AlexmChadwick/term-organize-android"
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(repository, intent.dataString)
-        assertTrue(File("../NOTICE.md").readText().contains("<$repository>"))
+        assertEquals(repository, LegalText.SOURCE_CODE_URL)
+        assertTrue(File("../NOTICE.md").readText().contains("Settings offers the corresponding source at <$repository>"))
     }
 
     @Test fun settingsDisplaysEachCompleteThirdPartyNotice() {
@@ -81,10 +83,24 @@ class LegalNoticesTest {
         }
     }
 
-    @Test fun completeAgplAndApacheLicensesAreBundled() {
+    @Test fun completeAgplApacheAndMozillaLicensesAreBundled() {
         val agpl = asset("LICENSE.txt", "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0")
         assertEquals(File("../LICENSE").readText(), agpl)
         asset("APACHE-2.0.txt", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30")
+        asset("MPL-2.0.txt", "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5")
+    }
+
+    @Test fun settingsIncludesAdditionalAttributions() {
+        val notices = rule.activity.assets.open("legal/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
+        assertTrue(notices.contains("Copyright 2016-2025 JetBrains s.r.o and contributors"))
+        assertTrue(notices.contains("JetBrains Java Annotations: JetBrains s.r.o."))
+        assertTrue(notices.contains("kotlinx.serialization library."))
+        assertTrue(notices.contains("kotlinx-io library."))
+        assertTrue(notices.contains("Stephen Colebourne & Michael Nascimento Santos"))
+        assertTrue(notices.contains("Boost Software License - Version 1.0"))
+        openSettings()
+        rule.onNodeWithText("Read additional third-party notices offline").performScrollTo().performClick()
+        rule.onNodeWithText("Kotlin collections: Derived from GWT", substring = true).assertExists()
     }
 
     @Test fun licenseHeadingsAndButtonsIdentifyEachComponent() {

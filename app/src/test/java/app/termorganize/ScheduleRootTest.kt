@@ -3,6 +3,7 @@
 
 package app.termorganize
 
+import android.Manifest
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -24,11 +25,13 @@ import app.termorganize.core.banner.FakeBannerRule
 import app.termorganize.core.model.CourseKey
 import app.termorganize.ui.AppModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Drives the real TermOrganizeRoot on the bundled catalogs, so hoisted Schedule state is exercised where it lives. */
@@ -69,6 +72,17 @@ class ScheduleRootTest {
     }
 
     private fun options() = rule.onAllNodesWithTag("schedule-option").fetchSemanticsNodes().size
+
+    @Test fun emptyScheduleReportsBeforeRequestingCalendarAccess() {
+        shadowOf(rule.activity.application).denyPermissions(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        rule.waitUntil(timeoutMillis = 90_000) { hasNode(hasText("Search the catalog")) }
+        rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java].ensurePlan() }
+        rule.onNodeWithText("Schedule").performClick()
+        rule.onNodeWithText("Android Calendar").performScrollTo().performClick()
+        rule.onNodeWithText("There are no scheduled classes to export yet.").assertIsDisplayed()
+        assertNull(shadowOf(rule.activity).lastRequestedPermission)
+        rule.onNodeWithText("Choose a calendar").assertDoesNotExist()
+    }
 
     @Test fun untimedRowBackReturnsToScheduleWithPlanStateKept() {
         openSchedule()

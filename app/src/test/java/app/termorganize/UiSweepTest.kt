@@ -106,6 +106,11 @@ private fun runSweep(
         rule.waitForIdle()
     }
     capture("$form-light", "settings")
+    step("privacy-policy") {
+        rule.onNodeWithText("Privacy policy").performScrollTo().performClick()
+        rule.onNodeWithText("Term Organize for Android privacy policy", substring = true).assertExists()
+        rule.onNodeWithText("Hide privacy policy").performScrollTo().performClick()
+    }
     scrollTo(rule, "Version 1.1.0")
     capture("$form-light", "settings-legal")
     step("home") {

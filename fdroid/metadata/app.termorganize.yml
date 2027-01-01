@@ -1,0 +1,30 @@
+Categories:
+  - Science & Education
+License: AGPL-3.0-only
+SourceCode: https://github.com/AlexmChadwick/term-organize-android
+IssueTracker: https://github.com/AlexmChadwick/term-organize-android/issues
+
+AutoName: Term Organize
+Summary: Unofficial planner, not affiliated with Northeastern University or Sandbox
+Description: |-
+  Term Organize is unofficial and is not affiliated with Northeastern University
+  or Sandbox. Search the bundled course catalogs offline, compare weekly schedules
+  and review a degree plan. Live course, program and seat updates use the
+  university's public sites. Check requirements with an advisor.
+
+RepoType: git
+Repo: https://github.com/AlexmChadwick/term-organize-android.git
+
+Builds:
+  - versionName: 1.1.0
+    versionCode: 3
+    disable: Awaiting review of redistribution rights for the bundled catalog data
+    commit: 0d849948b75d8d24af474aa3b0c327353e9ddc34
+    subdir: app
+    gradle:
+      - yes
+
+AutoUpdateMode: None
+UpdateCheckMode: None
+CurrentVersion: 1.1.0
+CurrentVersionCode: 3

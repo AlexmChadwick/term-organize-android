@@ -4,8 +4,9 @@
 University courses, building class schedules, planning degrees, and getting seat alerts.
 It is a modified version of the iPhone, iPad and Mac app Term Organize.
 
-Copyright (C) 2026 Term Organize contributors. Source code for this Android version:
-<https://github.com/AlexmChadwick/term-organize-android>. The Apple apps it was ported from:
+Copyright (C) 2026 Term Organize contributors.
+Settings offers the corresponding source at <https://github.com/AlexmChadwick/term-organize-android>.
+The Apple apps it was ported from:
 <https://github.com/AlexmChadwick/Northeastern-Term-Organize>.
 
 This program is free software: you can redistribute it and/or modify it under the terms
@@ -16,7 +17,7 @@ This program is distributed in the hope that it will be useful, but **WITHOUT AN
 WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. The full
 license text is in [`LICENSE`](LICENSE). The same text ships inside the app as
-`assets/legal/LICENSE.txt`, and **Settings** shows the beginning of it.
+`assets/legal/LICENSE.txt`, and **Settings** displays it in full offline.
 
 If you distribute this app you must make its complete corresponding source code available to
 recipients under the same license (AGPL-3.0 §6). Settings shows the source address from
@@ -89,8 +90,8 @@ use for its class search and catalog data.
 ### Degree audit plans
 
 The degree plan importer reads, and the exporter reproduces, the text layout of the PDF that
-Northeastern's degree audit planner creates with *View Plan* (header fields, “Completed
-Courses”, semester headings and course lines, on A4 pages in Helvetica). The layout was
+Northeastern's degree audit planner creates with *View Plan* (plan and program fields, “Completed
+Courses”, semester headings and course lines, on A4 pages in Helvetica). Student name and ID headers are omitted. The layout was
 reimplemented from a sample export; no code, templates or other material from the degree
 audit system are included, and the PDF library that system uses is not used here (exports
 are drawn by this project's own PDF writer). See the [README](README.md#instructor-emails-and-your-data)
@@ -149,5 +150,14 @@ It displays the [SLF4J license](app/src/main/assets/legal/SLF4J.txt),
 the Protocol Buffers notices for [AppSearch](app/src/main/assets/legal/PROTOBUF.txt)
 and for [DataStore and Glance](app/src/main/assets/legal/PROTOBUF-4.28.2.txt), and the
 [Public Suffix List notice](app/src/main/assets/legal/PUBLIC_SUFFIX_LIST.txt).
-The app also bundles the full [Apache License 2.0](app/src/main/assets/legal/APACHE-2.0.txt).
-Libraries used only to build or test the app are not listed.
+
+Settings offers the full [Apache License 2.0](app/src/main/assets/legal/APACHE-2.0.txt)
+and [Mozilla Public License 2.0](app/src/main/assets/legal/MPL-2.0.txt) offline under
+**Open source licenses**. The [bundled third-party notices](app/src/main/assets/legal/THIRD_PARTY_NOTICES.txt)
+include upstream attributions for
+[coroutines](https://github.com/Kotlin/kotlinx.coroutines/blob/1.10.2/license/NOTICE.txt),
+[serialization](https://github.com/Kotlin/kotlinx.serialization/blob/v1.9.0/license/NOTICE.txt)
+and [kotlinx-io](https://github.com/Kotlin/kotlinx-io/blob/0.7.0/NOTICE).
+They also include the ThreeTen Backport and Boost texts for
+[Kotlin standard library code](https://github.com/JetBrains/kotlin/blob/v2.2.20/license/README.md).
+Libraries used only to build or test the app are not listed. SF Symbols and Apple frameworks are not used.
