@@ -28,6 +28,10 @@ class DegreePlanCatalogSnapshot(
     private val localCodes: List<String> = emptyList(),
     private val loadIndex: (String) -> CatalogIndex? = { null },
     private val lookup: (String, CourseKey) -> Course? = { code, key -> loadIndex(code)?.course(key) },
+    /** An index that only has to answer a text search; see [CatalogIndex.searchOnly]. */
+    private val loadSearchIndex: (String) -> CatalogIndex? = loadIndex,
+    /** Throws when the search is no longer wanted. Called before each catalog. */
+    private val checkpoint: () -> Unit = {},
 ) {
     /**
      * The Northeastern term on Banner that is this semester, if it has been posted. Summer
@@ -49,18 +53,20 @@ class DegreePlanCatalogSnapshot(
             val results = SearchEngine.search(query, own).results
             val listed = if (results.isEmpty() && key != null) {
                 own.course(key) ?: localCodes.firstNotNullOfOrNull { code ->
+                    checkpoint()
                     if (code == own.term.code) null else lookup(code, key)
                 }
             } else null
             return AddCourseResults(results, own, listedByCode = listed)
         }
 
-        // Keep the reference for the dialog, then retain only search hits from older catalogs.
+        // The dialog needs the reference in full. Older catalogs only need to be searched.
         var reference: CatalogIndex? = null
         var listed: Course? = null
         val hits = mutableListOf<List<SearchResult>>()
         for (code in localCodes) {
-            val index = loadIndex(code) ?: continue
+            checkpoint()
+            val index = (if (reference == null) loadIndex(code) else loadSearchIndex(code)) ?: continue
             if (reference == null) reference = index
             if (query.text.isBlank()) break
             if (listed == null && key != null) listed = index.course(key)

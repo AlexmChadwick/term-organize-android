@@ -108,6 +108,7 @@ import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -117,6 +118,11 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.GZIPInputStream
+
+private class StampedIndex(val index: CatalogIndex, val stamp: Any?)
+
+/** Search-only indexes kept for wider searches. Terms past this are read again on each search. */
+private const val MAX_SEARCH_INDEXES = 8
 
 class AppModel internal constructor(
     app: Application,
@@ -131,8 +137,10 @@ class AppModel internal constructor(
     }
     private val degreeIndexLock = Any()
     internal var onCatalogRead: ((String) -> Unit)? = null
-    // In addition to the open term, reuse at most one index across edits to a query.
-    private var degreeIndex: CatalogIndex? = null
+    // Besides the open term: one full index, and search-only copies of the other terms in a wider search.
+    private var degreeIndex: StampedIndex? = null
+    private val searchIndexes = HashMap<String, StampedIndex>()
+    private val addSearchLock = Mutex()
     private val offeringDirectory = File(app.filesDir, "course-info")
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
@@ -197,7 +205,10 @@ class AppModel internal constructor(
             }
         }
         _index.value = CatalogIndex.build(catalog)
-        synchronized(degreeIndexLock) { degreeIndex = null }
+        synchronized(degreeIndexLock) {
+            degreeIndex = null
+            searchIndexes.clear()
+        }
         _status.value = ""
         _syncLabel.value = ""
         if (_availableTerms.value.none { it.code == catalog.term.code }) {
@@ -357,7 +368,7 @@ class AppModel internal constructor(
     }
 
     /** Term codes determine college, season and year even before Banner returns. */
-    fun degreePlanSnapshot(): DegreePlanCatalogSnapshot {
+    fun degreePlanSnapshot(checkpoint: () -> Unit = {}): DegreePlanCatalogSnapshot {
         val open = _index.value
         val local = (catalogs.candidateCodes() + listOfNotNull(open?.term?.code))
             .distinct().sortedDescending()
@@ -365,42 +376,74 @@ class AppModel internal constructor(
             .filter { it.college == Term.College.NEU }
         val terms = (_otherTerms.value + _availableTerms.value + local).distinctBy { it.code }
 
+        // A cached entry stands until the download it was read from changes.
+        fun StampedIndex.ifCurrent(code: String) =
+            index.takeIf { it.term.code == code && stamp == catalogs.downloadStamp(code) }
         fun cached(code: String): CatalogIndex? {
             if (open?.term?.code == code) return open
-            return synchronized(degreeIndexLock) { degreeIndex?.takeIf { it.term.code == code } }
+            return synchronized(degreeIndexLock) { degreeIndex?.ifCurrent(code) }
         }
+        fun cachedSearch(code: String): CatalogIndex? =
+            cached(code) ?: synchronized(degreeIndexLock) { searchIndexes[code]?.ifCurrent(code) }
         fun read(code: String): TermCatalog? {
             onCatalogRead?.invoke(code)
             return catalogs.load(code)?.takeIf { it.term.code == code }
+        }
+        fun build(code: String, keep: (StampedIndex) -> CatalogIndex): CatalogIndex? {
+            // Taken before the read, so a save during the read is picked up by the next search.
+            val stamp = catalogs.downloadStamp(code)
+            val built = CatalogIndex.build(read(code) ?: return null)
+            return keep(StampedIndex(built, stamp))
         }
 
         return DegreePlanCatalogSnapshot(
             terms = terms,
             localCodes = local.map { it.code },
             loadIndex = { code ->
-                cached(code) ?: read(code)?.let { catalog ->
-                    val built = CatalogIndex.build(catalog)
+                cached(code) ?: build(code) { built ->
                     synchronized(degreeIndexLock) {
                         if (open === _index.value) degreeIndex = built
                     }
-                    built
+                    built.index
+                }
+            },
+            loadSearchIndex = { code ->
+                cachedSearch(code) ?: build(code) { built ->
+                    val slim = StampedIndex(built.index.searchOnly(), built.stamp)
+                    synchronized(degreeIndexLock) {
+                        // Entries are never evicted to make room, so a scan cannot push out its own next term.
+                        if (open === _index.value && (code in searchIndexes || searchIndexes.size < MAX_SEARCH_INDEXES)) {
+                            searchIndexes[code] = slim
+                        }
+                    }
+                    slim.index
                 }
             },
             // An exact code needs no section, room or search index from another term.
             lookup = { code, key ->
-                val index = cached(code)
+                val index = cachedSearch(code)
                 if (index != null) index.course(key) else read(code)?.courses?.firstOrNull { it.key == key }
             },
+            checkpoint = checkpoint,
         )
     }
 
-    /** The dialog's entry point. */
+    /**
+     * The dialog's entry point. One search runs at a time, and a search that an edit cancelled
+     * stops before its next catalog.
+     */
     internal suspend fun searchForAdding(query: String, semester: DegreePlanTerm): AddCourseSearchState =
-        withContext(Dispatchers.IO) { addCourseSearchState(query, semester) }
+        addSearchLock.withLock {
+            withContext(Dispatchers.IO) { addCourseSearchState(query, semester) { ensureActive() } }
+        }
 
     /** File reads and index construction run off the main thread. */
-    fun addCourseSearchState(query: String, semester: DegreePlanTerm): AddCourseSearchState {
-        val found = degreePlanSnapshot().searchForAdding(SearchQuery(text = query.trim()), semester)
+    fun addCourseSearchState(
+        query: String,
+        semester: DegreePlanTerm,
+        checkpoint: () -> Unit = {},
+    ): AddCourseSearchState {
+        val found = degreePlanSnapshot(checkpoint).searchForAdding(SearchQuery(text = query.trim()), semester)
         val searchIndex = found.reference
         val code = searchIndex?.term?.code
         val user = _user.value

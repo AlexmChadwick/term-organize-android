@@ -8,6 +8,9 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * Catalogs downloaded from Banner, plus the last term list. A bundled snapshot is used when it
@@ -31,8 +34,21 @@ class CatalogStore(
     fun save(catalog: TermCatalog) {
         directory.mkdirs()
         val file = File(directory, fileName(catalog.term.code))
-        file.writeText(AppJson.catalog.encodeToString(TermCatalog.serializer(), catalog.withInstitutionalInstructorEmails()))
+        // Readers delete a file they cannot decode, so the final name only ever holds a whole catalog.
+        val partial = File.createTempFile(file.name, ".tmp", directory)
+        try {
+            partial.writeText(AppJson.catalog.encodeToString(TermCatalog.serializer(), catalog.withInstitutionalInstructorEmails()))
+            Files.move(partial.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            partial.delete()
+        }
     }
+
+    /** Changes when the download for [code] does. Null when there is none. */
+    fun downloadStamp(code: String): Any? = runCatching {
+        val attributes = Files.readAttributes(File(directory, fileName(code)).toPath(), BasicFileAttributes::class.java)
+        listOf(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey())
+    }.getOrNull()
 
     private fun downloadedCodes() = directory.listFiles().orEmpty().mapNotNull { termCode(it.name) }
 

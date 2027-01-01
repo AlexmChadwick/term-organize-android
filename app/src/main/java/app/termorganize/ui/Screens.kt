@@ -101,6 +101,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -273,14 +274,21 @@ fun TermOrganizeRoot(
     val index by model.index.collectAsState()
     val status by model.status.collectAsState()
     val error by model.error.collectAsState()
-    val nav = remember { RouteState(startRoute ?: "home") }
+    val nav = rememberSaveable(saver = RouteState.Saver) { RouteState(startRoute ?: "home") }
     val route = nav.route
     val backRoute = nav.backRoute
     val scheduleUi = remember { ScheduleUiState() }
     val isDetail = { r: String -> RouteState.isDetail(r) }
     val navigate: (String) -> Unit = nav::navigate
     val closeDetail = nav::closeDetail
-    LaunchedEffect(startRoute) { if (!startRoute.isNullOrBlank()) navigate(startRoute) }
+    // A recreated activity passes its launch route again; only a route not yet followed navigates.
+    var followedRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(startRoute) {
+        if (!startRoute.isNullOrBlank() && startRoute != followedRoute) {
+            navigate(startRoute)
+            followedRoute = startRoute
+        }
+    }
     val dark = when (user.preferences.darkTheme) {
         "dark" -> true
         "light" -> false
@@ -1121,6 +1129,11 @@ internal class RouteState(start: String) {
     fun closeDetail() { route = backRoute ?: "search"; backRoute = null }
 
     companion object {
+        val Saver = listSaver<RouteState, String?>(
+            save = { listOf(it.route, it.backRoute) },
+            restore = { saved -> RouteState(saved[0]!!).apply { backRoute = saved[1] } },
+        )
+
         fun isDetail(r: String) = r.startsWith("course/") || r.startsWith("section/")
     }
 }
@@ -1941,6 +1954,12 @@ internal fun AddCourseContent(
                     )
                     if (state.listedByCode != null) {
                         Text(byCode.title, style = MaterialTheme.typography.bodyMedium)
+                        if (!state.isMerged && state.searchIndex?.course(byCode.key) == null) {
+                            Text(
+                                "Not listed in the ${term.name} catalog. Title and credits come from another semester.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
                     planNote(byCode, plan, term)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     Button(

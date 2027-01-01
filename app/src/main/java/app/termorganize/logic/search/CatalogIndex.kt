@@ -130,6 +130,20 @@ class CatalogIndex(
     fun coursesWith(nupath: NUPath): List<Course> =
         catalog.courses.filter { nupath.attributeCode in it.attributes }.sortedBy { it.key }
 
+    /**
+     * The parts a text search without section filters reads: courses, search documents, stats and
+     * subjects. Sections, rooms, the instructor directory and the other catalog text are dropped,
+     * so several terms can stay cached.
+     */
+    fun searchOnly(): CatalogIndex {
+        val courses = catalog.courses.map { it.copy(description = "", coreqs = null, postreqs = emptyList()) }
+        return CatalogIndex(
+            TermCatalog(term = catalog.term, courses = courses), courses.associateBy { it.key },
+            emptyMap(), emptyMap(), stats, subjectsByCode, emptyMap(), emptyList(), emptyList(),
+            emptyList(), emptyMap(), emptyList(), emptyMap(), emptyList(), searchDocuments,
+        )
+    }
+
     fun replacingCourse(key: CourseKey, incoming: Course?, newSections: List<CourseSection>): CatalogIndex {
         val course = incoming?.let { normalizedRequisites(it, BannerParsers.SubjectLookup(catalog.subjects)) }
         val sections = catalog.sections.filter { it.courseKey != key } + newSections

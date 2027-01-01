@@ -19,6 +19,7 @@ import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.missingPrerequisite
 import app.termorganize.logic.degree.planNote
 import app.termorganize.logic.search.CatalogIndex
+import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchQuery
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -126,6 +127,16 @@ class DegreePlanCatalogTests {
         assertEquals("Algorithms", found.results.first { it.course.key == CourseKey("CS", "3000") }.course.title)
         val topics = snapshot.searchForAdding(SearchQuery(text = "CS 3520"), semester(PlanSeason.FALL, 2028))
         assertEquals(listOf("Special Topics"), topics.results.map { it.course.title })
+    }
+
+    @Test fun aSearchOnlyIndexAnswersTextSearchesLikeTheFullIndex() {
+        val slim = fall.searchOnly()
+        for (text in listOf("CS 3000", "cs3", "topics", "Computer Science", "algoritms")) {
+            fun rows(index: CatalogIndex) = SearchEngine.search(SearchQuery(text = text), index).results
+                .map { Triple(it.course.key, it.course.title, it.score) }
+            assertEquals(text, rows(fall), rows(slim))
+        }
+        assertTrue(slim.courses.all { it.description.isEmpty() })
     }
 
     @Test fun anEmptyQueryStopsAtTheFirstReadableCatalogForSuggestions() {
