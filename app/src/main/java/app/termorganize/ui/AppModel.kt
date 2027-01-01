@@ -120,6 +120,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.time.Instant
 import java.util.zip.GZIPInputStream
 
 class AppModel internal constructor(
@@ -127,6 +128,7 @@ class AppModel internal constructor(
     private val banner: BannerProvider,
     internal val computation: CoroutineDispatcher = Dispatchers.Default,
     private val widgetIo: CoroutineDispatcher = Dispatchers.IO,
+    private val clock: () -> Instant = Instant::now,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, appBannerProvider())
 

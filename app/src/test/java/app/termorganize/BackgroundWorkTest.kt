@@ -27,12 +27,15 @@ import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.RestrictionKind
 import app.termorganize.core.model.SectionRestriction
+import app.termorganize.core.model.Subject
 import app.termorganize.core.model.Term
+import app.termorganize.data.CatalogStore
 import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.PlanSeason
+import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.ui.AppModel
 import app.termorganize.ui.TermOrganizeRoot
@@ -41,6 +44,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -50,6 +54,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Instant
 import java.util.concurrent.ConcurrentLinkedDeque
 import kotlin.coroutines.CoroutineContext
 
@@ -75,10 +80,13 @@ class BackgroundWorkTest {
     private var restricted = emptySet<String>()
     private var failRefresh = false
     private var refreshGate: CompletableDeferred<Unit>? = null
+    private var downloadedSubjects = emptyList<Subject>()
+    @Volatile private var seatsDownloaded = false
+    private var now = Instant.parse("2027-02-01T17:00:00Z")
     private val banner = BannerProvider {
         object : FakeBannerClient() {
             override suspend fun fetchRestrictions(term: String, crns: List<String>): Map<String, List<SectionRestriction>> =
-                crns.filter { it in restricted }.associateWith {
+                crns.also { seatsDownloaded = true }.filter { it in restricted }.associateWith {
                     listOf(SectionRestriction(RestrictionKind.MUST, "Levels", listOf("CPS - Undergraduate Semester (UC)")))
                 }
 
@@ -87,6 +95,8 @@ class BackgroundWorkTest {
                 if (failRefresh) error("Offline")
                 return previous
             }
+
+            override suspend fun fetchSubjects(term: String): List<Subject> = downloadedSubjects
 
             override suspend fun fetchCourseInfo(
                 course: CourseKey,
@@ -99,7 +109,7 @@ class BackgroundWorkTest {
     }
 
     @Before fun loadCatalog() {
-        model = AppModel(rule.activity.application, banner, work, writes)
+        model = AppModel(rule.activity.application, banner, work, writes) { now }
         rule.setContent { TermOrganizeRoot(model, route, {}, {}) }
         finishLatest()
         assertEquals("202730", model.term()?.code)
@@ -256,15 +266,94 @@ class BackgroundWorkTest {
         assertNull(WidgetFiles.load(rule.activity))
     }
 
-    @Test fun widgetDoesNotPairAnotherTermsPrimaryPlanWithTheOpenCatalog() {
+    @Test fun browsingAnotherTermKeepsTheActiveTermOnTheWidget() {
         val crn = model.index.value!!.catalog.sections.first { it.weeklyMeetings.isNotEmpty() }.crn
         rule.runOnIdle { model.toggleCrn(model.ensurePlan().id, crn) }
         finishWrites()
-        assertEquals("202730", WidgetFiles.load(rule.activity)?.termCode)
+        val before = requireNotNull(WidgetFiles.load(rule.activity))
+        assertEquals("202730", before.termCode)
         rule.runOnIdle { model.openTermCode("202710") }
         finishLatest()
         finishWrites()
+        val after = requireNotNull(WidgetFiles.load(rule.activity))
+        assertEquals("202730", after.termCode)
+        assertEquals(before.meetings, after.meetings)
+    }
+
+    @Test fun widgetLoadsTheActiveTermWhenAnotherTermIsOpen() {
+        now = Instant.parse("2026-10-15T16:00:00Z")
+        val fall = LogicTests.bundledCatalog("202710")
+        val crn = fall.sections.first { section -> section.weeklyMeetings.any { !it.days.isEmpty } }.crn
+        rule.runOnIdle {
+            model.update {
+                it.copy(plans = listOf(SchedulePlan(name = "Fall", termCode = "202710", isPrimary = true, selectedCRNs = listOf(crn))))
+            }
+            model.publishWidget()
+        }
+        awaitWork()
+        finishLatest()
+        finishWrites()
+        assertEquals("202730", model.term()?.code)
+        val saved = requireNotNull(WidgetFiles.load(rule.activity))
+        assertEquals("202710", saved.termCode)
+        assertEquals(setOf(crn), saved.meetings.map { it.crn }.toSet())
+    }
+
+    @Test fun deletingThePrimaryScheduleClearsTheWidget() {
+        val crn = model.index.value!!.catalog.sections.first { it.weeklyMeetings.isNotEmpty() }.crn
+        val id = rule.runOnIdle { model.ensurePlan().id }
+        rule.runOnIdle { model.toggleCrn(id, crn) }
+        finishWrites()
+        assertTrue(WidgetFiles.load(rule.activity) != null)
+        rule.runOnIdle { model.deleteSchedule(id) }
+        finishWrites()
         assertNull(WidgetFiles.load(rule.activity))
+    }
+
+    @Test fun aCopyLeftByAnInterruptedWidgetSaveDoesNotStayBehind() {
+        val leftover = File(rule.activity.filesDir, "widget-schedule.json.tmp")
+        val data = WidgetScheduleData(1, "202730", "Spring", "First", meetings = emptyList())
+        leftover.writeText("partial")
+        WidgetFiles.save(rule.activity, data)
+        assertFalse(leftover.exists())
+        leftover.writeText("partial")
+        WidgetFiles.save(rule.activity, null)
+        assertFalse(leftover.exists())
+    }
+
+    @Test fun courseRefreshDuringATermRefreshDoesNotOverwriteTheDownload() {
+        val marker = Subject("ZZZZ", "Downloaded")
+        downloadedSubjects = listOf(marker)
+        val callbacks = mutableListOf<List<CourseSection>?>()
+        rule.runOnIdle { model.openTerm(model.term()!!, refresh = true) }
+        awaitWork() // The download is saved or ready to save, and its index build is held.
+        rule.runOnIdle { model.refreshCourse(algorithms) { callbacks.add(it) } }
+        rule.waitUntil(timeoutMillis = 10_000) { seatsDownloaded }
+        // Give the course refresh time to save and queue its own build if nothing holds it back.
+        val deadline = System.nanoTime() + 2_000_000_000L
+        while (work.tasks.size < 2 && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+            rule.waitForIdle()
+        }
+        rule.waitUntil(timeoutMillis = 60_000) {
+            rule.runOnIdle {
+                work.tasks.pollFirst()?.run()
+                callbacks.isNotEmpty()
+            }
+        }
+        val stored = CatalogStore(File(rule.activity.filesDir, "catalogs")).load("202730")
+        assertEquals(listOf(marker), stored?.subjects)
+    }
+
+    @Test fun aSupersededSeatRefreshSaysToRefreshAgain() {
+        rule.runOnIdle { route = "course/CS/3000" }
+        rule.onNodeWithText("Refresh seats").performScrollTo().performClick()
+        awaitWork()
+        rule.runOnIdle { model.openTermCode("202710") }
+        awaitWork(2)
+        finishLatest()
+        finishLatest()
+        rule.onNodeWithText("Seats were not updated", substring = true).assertExists()
     }
 
     @Test fun widgetReadersSeeOneCompleteVersionDuringReplacement() {
