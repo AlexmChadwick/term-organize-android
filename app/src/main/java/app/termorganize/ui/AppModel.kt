@@ -70,6 +70,7 @@ import app.termorganize.logic.degree.UserJson
 import app.termorganize.logic.degree.WatchItem
 import app.termorganize.logic.watchlist.newWatchItem
 import app.termorganize.logic.nl.PreferencesParser
+import app.termorganize.logic.nl.ScheduleAssistant
 import app.termorganize.logic.offering.AttributeFetching
 import app.termorganize.logic.offering.CourseAttributeRepository
 import app.termorganize.logic.offering.CourseInfoFetching
@@ -788,10 +789,12 @@ class AppModel internal constructor(
     }
 
     fun applyPreferences(planId: String, sentence: String) {
+        val description = ScheduleAssistant.trimmed(sentence)
+        ScheduleAssistant.lengthFailure(description)?.let { report(it.message); return }
         update { data ->
             data.copy(plans = data.plans.map { plan ->
                 if (plan.id != planId) plan
-                else plan.copy(preferences = PreferencesParser.parse(sentence, plan.preferences ?: SchedulePreferences()))
+                else plan.copy(preferences = PreferencesParser.parse(description, plan.preferences ?: SchedulePreferences()))
             })
         }
     }
