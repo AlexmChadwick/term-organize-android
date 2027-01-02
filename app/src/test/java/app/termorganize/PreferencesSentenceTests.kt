@@ -800,7 +800,8 @@ class PreferencesSentenceTests {
         val unremembered = Regex(SentenceReader.DOTTED_REPEAT.pattern + """(?:(?<unused>z)\k<unused>)?""")
         for (courtesy in listOf(" please", ", please", " thank you")) {
             val text = "No classes from 12 p.m. to 1 p.m. Every Friday" + courtesy.repeat(200) + " x"
-            assertFalse(courtesy, unremembered.containsMatchIn(text))
+            // The first comma ends the repeat by itself. Without one, "x" leaves nothing to match.
+            assertEquals(courtesy, courtesy.startsWith(","), unremembered.containsMatchIn(text))
             parse(text)
         }
     }
