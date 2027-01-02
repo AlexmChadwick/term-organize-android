@@ -106,6 +106,12 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    // One test process loads the bundled catalogs for many activities, which can exceed the 512 MB default.
+    maxHeapSize = "1536m"
+    if (providers.environmentVariable("GITHUB_ACTIONS").isPresent) {
+        // Show which test started last if the offline step times out.
+        testLogging.events("started", "failed", "skipped")
+    }
     providers.systemProperty("termorganize.screenshot.dir").orNull?.let {
         systemProperty("termorganize.screenshot.dir", it)
     }

@@ -269,6 +269,16 @@ class DegreeDuplicateTests {
         assertEquals(8.0, DegreeAudit.run(planned, electives()).plannedHours, 0.0)
     }
 
+    @Test fun aSinglePinOrZeroCreditsCannotExemptATopicFromDuplicateWarnings() {
+        val pinned = copy("first", crn = "11111", title = "Topics")
+        val unpinned = copy("second", crn = " ", title = "Other Topics")
+        val zero = copy("third", crn = "22222").copy(credits = 0.0)
+        for (other in listOf(unpinned, zero)) {
+            val plan = DegreePlan(name = "Copies", completed = listOf(pinned, other))
+            assertEquals(setOf(pinned.id, other.id), DegreePlanAnalysis.duplicatedRowIds(plan))
+        }
+    }
+
     @Test fun topicTitlesAndDifferentCrnsStayQuietWhileSameCrnWarns() {
         val topics = DegreePlan(
             name = "Topics",

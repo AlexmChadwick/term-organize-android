@@ -92,7 +92,7 @@ private fun runSweep(
 
     step("catalog") {
         rule.waitUntil(timeoutMillis = 90_000) {
-            rule.onAllNodes(hasText("—")).fetchSemanticsNodes().isEmpty() &&
+            rule.onAllNodes(hasText("-")).fetchSemanticsNodes().isEmpty() &&
                 rule.onAllNodes(hasText("Search the catalog")).fetchSemanticsNodes().isNotEmpty()
         }
     }

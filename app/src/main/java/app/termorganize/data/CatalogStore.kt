@@ -8,6 +8,7 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
+import java.io.IOException
 
 /**
  * Catalogs downloaded from Banner, plus the last term list. A bundled snapshot is used when it
@@ -31,7 +32,15 @@ class CatalogStore(
     fun save(catalog: TermCatalog) {
         directory.mkdirs()
         val file = File(directory, fileName(catalog.term.code))
-        file.writeText(AppJson.catalog.encodeToString(TermCatalog.serializer(), catalog.withInstitutionalInstructorEmails()))
+        val text = AppJson.catalog.encodeToString(TermCatalog.serializer(), catalog.withInstitutionalInstructorEmails())
+        // A reader deletes a file it cannot decode, so it must never see a half-written catalog.
+        val partial = File.createTempFile("catalog", ".partial", directory)
+        try {
+            partial.writeText(text)
+            if (!partial.renameTo(file)) throw IOException("Could not save ${file.name}")
+        } finally {
+            partial.delete()
+        }
     }
 
     fun localCodes(): List<String> {

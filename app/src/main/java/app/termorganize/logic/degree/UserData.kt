@@ -36,10 +36,14 @@ data class PlanCourse(
     val credits: Double? = null,
     val creditLow: Double? = null,
     val creditHigh: Double? = null,
+    /** Distinguishes a credit edit from a zero seeded by a range starting at zero. */
+    val explicitZero: Boolean = false,
 ) {
     val id: CourseKey get() = key
     val manualCRN: String? get() = crn?.trim()?.takeIf { it.isNotEmpty() }
     val isVariableCredit: Boolean get() = app.termorganize.core.model.VariableCredits.isVariable(creditLow, creditHigh)
+    /** A zero is a default only when the row's range starts at zero and no edit recorded it. */
+    val zeroIsExplicit: Boolean get() = explicitZero || (creditLow != 0.0 && creditHigh != 0.0)
 }
 
 @Serializable
@@ -197,9 +201,13 @@ data class DegreePlanCourse(
     /** Set together when this row is variable credit. Absent on a fixed-credit row. */
     val creditLow: Double? = null,
     val creditHigh: Double? = null,
+    /** Distinguishes a recorded zero from a zero seeded by a range starting at zero. */
+    val explicitZero: Boolean = false,
 ) {
     val manualCRN: String? get() = crn?.trim()?.takeIf { it.isNotEmpty() }
     val isVariableCredit: Boolean get() = app.termorganize.core.model.VariableCredits.isVariable(creditLow, creditHigh)
+    /** A zero is a default only when the row's range starts at zero and no edit recorded it. */
+    val zeroIsExplicit: Boolean get() = explicitZero || (creditLow != 0.0 && creditHigh != 0.0)
     val isCoop: Boolean get() = isCoop(key, title)
 
     /**
@@ -355,6 +363,10 @@ data class DegreePlan(
     val substitutions: List<RequirementSubstitution> = emptyList(),
     val courseEquivalences: List<CourseEquivalence> = emptyList(),
 ) {
+    val hasStudentInfo: Boolean get() = !studentName.isNullOrBlank() || !studentID.isNullOrBlank()
+
+    /** Student fields, or an imported file's name, which can identify the student too. */
+    val hasPersonalDetails: Boolean get() = hasStudentInfo || !importedFrom.isNullOrBlank()
     val completedCredits: Double get() = completed.sumOf { it.credits }
     val plannedCredits: Double get() = terms.sumOf { it.credits }
 
@@ -547,6 +559,7 @@ class UserDataStore(var data: UserData = UserData()) {
                         credits = credits,
                         creditLow = creditLow,
                         creditHigh = creditHigh,
+                        explicitZero = credits == 0.0,
                     ),
                     selectedCRNs = if (manual == null || manual in plan.selectedCRNs) plan.selectedCRNs else plan.selectedCRNs + manual,
                 )
@@ -599,7 +612,10 @@ class UserDataStore(var data: UserData = UserData()) {
     fun scheduleForDegreePlan(semester: DegreePlanTerm, termCode: String): ScheduleFromDegree? {
         val rows = semester.courses.mapNotNull { course ->
             course.key?.let { key ->
-                SyncedRow(key, course.manualCRN, course.credits, course.creditLow, course.creditHigh)
+                SyncedRow(
+                    key, course.manualCRN, course.credits, course.creditLow, course.creditHigh,
+                    explicitZero = course.credits == 0.0 && course.zeroIsExplicit,
+                )
             }
         }
         if (rows.isEmpty()) return null

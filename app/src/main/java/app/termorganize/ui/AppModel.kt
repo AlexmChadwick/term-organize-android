@@ -31,12 +31,12 @@ import app.termorganize.core.model.CourseSection
 import app.termorganize.core.model.CpsRestriction
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.Requisite
-import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import app.termorganize.core.model.TermMenu
 import app.termorganize.data.AppDatabase
 import app.termorganize.data.CatalogStore
+import app.termorganize.data.ShareCache
 import app.termorganize.data.UserRow
 import app.termorganize.data.WidgetFiles
 import app.termorganize.logic.degree.CatalogProgram
@@ -79,6 +79,7 @@ import app.termorganize.logic.offering.OfferingFetching
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.offering.OfferingHistoryRepository
 import app.termorganize.logic.schedule.PlanEditing
+import app.termorganize.logic.schedule.ScheduleAutofillSupport
 import app.termorganize.logic.schedule.ScheduleCalendarOutcome
 import app.termorganize.logic.schedule.analyzeEmptyResult
 import app.termorganize.logic.schedule.ScheduleCourseInput
@@ -105,6 +106,7 @@ import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -127,11 +129,16 @@ class AppModel internal constructor(
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
+    private val shares = ShareCache(File(app.cacheDir, "share"))
     private val offeringDirectory = File(app.filesDir, "course-info")
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
     private val _status = MutableStateFlow("Loading the catalog…")
     private val _error = MutableStateFlow<String?>(null)
+    private val _pendingImport = MutableStateFlow<DegreePlan?>(null)
+    private val _pendingRestore = MutableStateFlow<UserData?>(null)
+    /** Completes once saved data is read, so an import that starts the app cannot be lost to it. */
+    private val savedDataRead = CompletableDeferred<Unit>()
     private val _program = MutableStateFlow<ProgramRequirements?>(null)
     private val _programs = MutableStateFlow<List<CatalogProgram>>(emptyList())
     private val _otherTerms = MutableStateFlow<List<Term>>(emptyList())
@@ -155,6 +162,12 @@ class AppModel internal constructor(
     val user: StateFlow<UserData> = _user
     val status: StateFlow<String> = _status
     val error: StateFlow<String?> = _error
+
+    /** A parsed plan with a student name or ID, held until the student chooses what to keep. */
+    val pendingImport: StateFlow<DegreePlan?> = _pendingImport
+
+    /** A decoded backup, held until the student agrees to replace the data on this device. */
+    val pendingRestore: StateFlow<UserData?> = _pendingRestore
     val program: StateFlow<ProgramRequirements?> = _program
     val programs: StateFlow<List<CatalogProgram>> = _programs
     val otherTerms: StateFlow<List<Term>> = _otherTerms
@@ -165,10 +178,12 @@ class AppModel internal constructor(
     val syncLabel: StateFlow<String> = _syncLabel
 
     init {
+        viewModelScope.launch(Dispatchers.IO) { shares.prune() }
         viewModelScope.launch {
             try {
                 val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
                 if (stored != null) _user.value = stored
+                savedDataRead.complete(Unit)
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -176,6 +191,7 @@ class AppModel internal constructor(
                 adopt(catalog)
                 refreshTermList()
             } catch (error: Throwable) {
+                savedDataRead.complete(Unit)
                 _status.value = "Couldn’t load the catalog. ${error::class.java.simpleName}: ${error.message}"
                 _error.value = error.message ?: error.javaClass.simpleName
             }
@@ -438,22 +454,17 @@ class AppModel internal constructor(
         update { data ->
             data.copy(plans = data.plans.map { current ->
                 if (current.id != plan.id) current
-                else current.copy(
+                else withSectionLimits(current.copy(
                     courses = current.courses + course,
                     selectedCRNs = if (manual == null || manual in current.selectedCRNs) current.selectedCRNs else current.selectedCRNs + manual,
-                )
+                ))
             })
         }
     }
 
     fun toggleCrn(planId: String, crn: String) {
         val key = _index.value?.section(crn)?.courseKey
-        update { data ->
-            data.copy(plans = data.plans.map { plan ->
-                if (plan.id != planId) plan else toggleSection(plan, crn, key)
-            })
-        }
-        publishWidget()
+        changeSections(planId) { toggleSection(it, crn, key) }
     }
 
     private fun toggleSection(plan: SchedulePlan, crn: String, key: CourseKey?): SchedulePlan {
@@ -479,27 +490,30 @@ class AppModel internal constructor(
         return plan.copy(selectedCRNs = plan.selectedCRNs + crn)
     }
 
-    /** A variable-credit course starts at Banner's default. A fixed course stores no choice. */
+    /** Rows whose section changed take the new section's limits, or go back to their course's range. */
+    private fun withSectionLimits(plan: SchedulePlan): SchedulePlan = CreditSync.withSectionLimits(plan, _index.value)
+
+    /** Like [withSectionLimits], and gives the paired degree rows the new limits. */
+    private fun changeSections(planId: String, change: (SchedulePlan) -> SchedulePlan) {
+        update { CreditSync.changeSections(it, planId, _index.value, change) }
+        publishWidget()
+    }
+
+    /** The open catalog, when it is the one for [termCode]. */
+    private fun openCatalog(termCode: String): CatalogIndex? = _index.value?.takeIf { it.term.code == termCode }
+
+    /** A variable-credit course or section starts at Banner's default. A fixed course stores no choice. */
     private fun seededPlanCourse(key: CourseKey, colorIndex: Int, crn: String?): PlanCourse {
-        val listed = _index.value?.course(key)
-        val seeded = VariableCredits.seed(listed, listed?.minCredits ?: 0.0)
-        val variable = listed?.isVariableCredit == true
-        return PlanCourse(
-            key,
-            colorIndex = colorIndex,
-            crn = crn,
-            credits = if (variable) seeded.credits else null,
-            creditLow = if (variable) seeded.low else null,
-            creditHigh = if (variable) seeded.high else null,
-        )
+        val section = crn?.let { _index.value?.section(it) }?.takeIf { it.courseKey == key }
+        return CreditSync.clampSchedule(PlanCourse(key, colorIndex = colorIndex, crn = crn), _index.value?.course(key), section)
     }
 
     fun setDegreeCredits(planId: String, courseId: String, credits: Double) {
-        update { CreditSync.setDegreeCredits(it, planId, courseId, credits) }
+        update { CreditSync.setDegreeCredits(it, planId, courseId, credits, ::openCatalog) }
     }
 
     fun setScheduleCredits(planId: String, index: Int, credits: Double) {
-        update { CreditSync.setScheduleCredits(it, planId, index, credits) }
+        update { CreditSync.setScheduleCredits(it, planId, index, credits, ::openCatalog) }
         publishWidget()
     }
 
@@ -547,12 +561,18 @@ class AppModel internal constructor(
 
     fun setPrimarySchedule(id: String) {
         val term = _user.value.plans.firstOrNull { it.id == id }?.termCode ?: return
-        update { data -> data.copy(plans = data.plans.map { if (it.termCode == term) it.copy(isPrimary = it.id == id) else it }) }
+        update { data ->
+            CreditSync.changeSchedules(data, _index.value) { plans ->
+                plans.map { if (it.termCode == term) it.copy(isPrimary = it.id == id) else it }
+            }
+        }
         publishWidget()
     }
 
     fun deleteSchedule(id: String) {
-        update { it.copy(plans = it.plans.filter { plan -> plan.id != id }) }
+        update { data ->
+            CreditSync.changeSchedules(data, _index.value) { plans -> plans.filter { it.id != id } }
+        }
     }
 
     fun duplicateSchedule(id: String) {
@@ -583,10 +603,11 @@ class AppModel internal constructor(
 
     fun forgetSections(planId: String, crns: List<String>) {
         val drop = crns.toSet()
-        updatePlan(planId) { plan ->
+        changeSections(planId) { plan ->
             plan.copy(
                 selectedCRNs = plan.selectedCRNs.filter { it !in drop },
                 favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in drop } },
+                updatedAt = System.currentTimeMillis(),
             )
         }
     }
@@ -599,39 +620,42 @@ class AppModel internal constructor(
 
     fun setFilters(planId: String, filters: ScheduleFilters) = updatePlan(planId) { it.copy(filters = filters) }
 
-    fun selectCombination(planId: String, crns: List<String>) = updatePlan(planId) { plan ->
+    fun selectCombination(planId: String, crns: List<String>) = changeSections(planId) { plan ->
         PlanEditing.applyCombination(crns, plan) { crn -> _index.value?.section(crn)?.courseKey }
+            .copy(updatedAt = System.currentTimeMillis())
     }
 
     fun applyAutofill(planId: String, suggestion: ScheduleAutofillSuggestion) {
-        updatePlan(planId) { ScheduleCourseSync.merge(it, suggestion.syncedRows()) }
+        updatePlan(planId) { withSectionLimits(ScheduleCourseSync.merge(it, suggestion.syncedRows())) }
     }
 
     fun suggestions(plan: SchedulePlan): List<ScheduleAutofillSuggestion> {
-        val term = _index.value?.term ?: return emptyList()
-        return DegreePlanAutofill.scheduleSuggestions(
-            term,
-            _user.value.degreePlans,
-            _user.value.plans,
-            plan.id,
-            plan.courses.map { it.key },
-            _index.value,
-            plan.courses.map { it.manualCRN },
-        )
+        val index = _index.value ?: return emptyList()
+        val data = _user.value
+        return ScheduleAutofillSupport.suggestions(plan, _availableTerms.value, data.degreePlans, data.plans, index)
     }
 
     fun addDegreePlan(fromSchedule: Boolean = false) {
-        val source = _user.value.degreePlans.firstOrNull { it.isPrimary } ?: _user.value.degreePlans.firstOrNull()
-        val plan = if (fromSchedule) {
-            DegreePlanAutofill.newDegreePlanDraft(
-                "Degree Plan",
-                source,
-                _user.value.plans,
-                { code -> if (code == _index.value?.term?.code) _index.value else null },
-                offeredForZero = ::offeredForZero,
-            ).copy(isPrimary = _user.value.degreePlans.isEmpty())
-        } else DegreePlan(name = "Degree Plan", isPrimary = _user.value.degreePlans.isEmpty())
-        update { it.copy(degreePlans = it.degreePlans + plan) }
+        if (!fromSchedule) {
+            update { it.copy(degreePlans = it.degreePlans + DegreePlan(name = "Degree Plan", isPrimary = it.degreePlans.isEmpty())) }
+            return
+        }
+        viewModelScope.launch {
+            val open = _index.value
+            val codes = DegreePlanAutofill.draftSchedules(_user.value.plans).map { it.termCode }.distinct()
+            val indexes = withContext(Dispatchers.IO) {
+                codes.mapNotNull { code ->
+                    if (code == open?.term?.code) open else catalogs.load(code)?.let(CatalogIndex::build)
+                }.associateBy { it.term.code }
+            }
+            update { data ->
+                val source = data.degreePlans.firstOrNull { it.isPrimary } ?: data.degreePlans.firstOrNull()
+                val plan = DegreePlanAutofill.newDegreePlanDraft(
+                    "Degree Plan", source, data.plans, indexes::get, offeredForZero = ::offeredForZero,
+                )
+                data.copy(degreePlans = data.degreePlans + plan.copy(isPrimary = data.degreePlans.isEmpty()))
+            }
+        }
     }
 
     fun updateDegree(id: String, block: (DegreePlan) -> DegreePlan) {
@@ -651,6 +675,9 @@ class AppModel internal constructor(
         val copy = DegreePlanEditing.duplicate(plan, _user.value.degreePlans.map { it.name })
         update { it.copy(degreePlans = it.degreePlans + copy) }
     }
+
+    /** Clears the saved student name, student ID and source file name from one plan. */
+    fun removeStudentInfo(planId: String) = updateDegree(planId, DegreePlanEditing::removeStudentInfo)
 
     fun deleteDegree(id: String) {
         update { data ->
@@ -807,15 +834,24 @@ class AppModel internal constructor(
 
     fun importText(name: String, text: String) {
         try {
-            val parsed = DegreePlanFormat.parse(text, name)
-            update { data ->
-                val primary = data.degreePlans.isEmpty()
-                data.copy(degreePlans = data.degreePlans.map { it.copy(isPrimary = if (primary) false else it.isPrimary) } + parsed.plan.copy(isPrimary = primary || parsed.plan.isPrimary))
-            }
+            val plan = DegreePlanFormat.parse(text, name).plan
+            if (plan.hasStudentInfo) _pendingImport.value = plan else saveImport(plan)
             _error.value = null
         } catch (e: DegreePlanImportException) {
             _error.value = e.message
         }
+    }
+
+    fun confirmImport(keepStudent: Boolean) {
+        val plan = _pendingImport.value ?: return
+        _pendingImport.value = null
+        saveImport(if (keepStudent) plan else DegreePlanEditing.removeStudentInfo(plan))
+    }
+
+    fun cancelImport() { _pendingImport.value = null }
+
+    private fun saveImport(plan: DegreePlan) = update { data ->
+        data.copy(degreePlans = data.degreePlans + plan.copy(isPrimary = data.degreePlans.isEmpty()))
     }
 
     fun importUri(uri: Uri) {
@@ -826,13 +862,15 @@ class AppModel internal constructor(
             val text = if (name.endsWith(".pdf", true) || bytes.size >= 4 && bytes[0] == '%'.code.toByte() && bytes[1] == 'P'.code.toByte()) {
                 DegreePlanPdf.textFrom(bytes) ?: bytes.decodeToString()
             } else bytes.decodeToString()
+            savedDataRead.await()
             withContext(Dispatchers.Main) { importText(name, text) }
         }
     }
 
-    fun exportPlanPdf(plan: DegreePlan): Uri {
-        val bytes = DegreePlanPdf.render(plan, includeStudent = plan.studentName != null)
-        return writeShare("${plan.name.ifBlank { "Degree Plan" }} \u2013 view-plan.pdf", bytes, "application/pdf")
+    fun exportPlanPdf(plan: DegreePlan, includeStudent: Boolean = false): Uri {
+        val bytes = DegreePlanPdf.render(plan, includeStudent = includeStudent)
+        // A prior recipient's URI must never point to a later export with student details.
+        return writeShare("${plan.name.ifBlank { "Degree Plan" }} - view-plan.pdf", bytes, isolated = true)
     }
 
     fun exportIcs(plan: SchedulePlan): Uri {
@@ -840,7 +878,7 @@ class AppModel internal constructor(
         val name = if (index != null) ScheduleExporter.calendarName(plan.name, index.term.name) else plan.name
         val events = if (index != null) ScheduleExporter.events(plan, index).first else emptyList()
         val text = ScheduleExporter.calendarText(events, name)
-        return writeShare("$name.ics", text.toByteArray(), "text/calendar")
+        return writeShare("$name.ics", text.toByteArray())
     }
 
     /** Writes every weekly meeting and every final into the device calendar. */
@@ -871,7 +909,7 @@ class AppModel internal constructor(
         }
         val stream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-        return writeShare("${plan.name}.png", stream.toByteArray(), "image/png")
+        return writeShare("${plan.name}.png", stream.toByteArray())
     }
 
     fun copyCrns(plan: SchedulePlan) {
@@ -979,19 +1017,39 @@ class AppModel internal constructor(
         }
     }
 
-    fun exportUser(): Uri = writeShare("term-organize-data.json", UserJson.encode(_user.value).toByteArray(), "application/json")
+    /**
+     * A JSON backup at a URI no later export reuses. Student names, student IDs and source file names
+     * are left out of every degree plan unless [includeDetails] is set.
+     */
+    fun exportUser(includeDetails: Boolean = false): Uri {
+        val data = _user.value
+        val shared = if (includeDetails) data else data.copy(degreePlans = data.degreePlans.map(DegreePlanEditing::removeStudentInfo))
+        return writeShare("term-organize-data.json", UserJson.encode(shared).toByteArray(), isolated = true)
+    }
 
+    /** Reads a backup and holds it for review. Nothing is replaced until [confirmRestore]. */
     fun importUser(uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
-            val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }?.decodeToString() ?: return@launch
-            val decoded = runCatching { UserJson.decode(text) }.getOrNull() ?: return@launch
+            val decoded = runCatching {
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?.decodeToString()?.let(UserJson::decode)
+            }.getOrNull()
+            savedDataRead.await()
             withContext(Dispatchers.Main) {
-                _user.value = decoded
-                dao.upsert(UserRow(json = UserJson.encode(decoded)))
-                publishWidget()
+                _pendingRestore.value = decoded
+                if (decoded == null) _error.value = "That file isn’t a Term Organize backup."
             }
         }
     }
+
+    fun confirmRestore() {
+        val restored = _pendingRestore.value ?: return
+        _pendingRestore.value = null
+        update { _index.value?.let { CreditSync.clampSaved(restored, it.catalog) } ?: restored }
+        publishWidget()
+    }
+
+    fun cancelRestore() { _pendingRestore.value = null }
 
     fun publishWidget() {
         val plan = _user.value.plans.firstOrNull { it.isPrimary && it.selectedCRNs.isNotEmpty() } ?: return
@@ -1024,10 +1082,8 @@ class AppModel internal constructor(
         }
     }
 
-    private fun writeShare(name: String, bytes: ByteArray, unusedType: String): Uri {
-        val dir = File(getApplication<Application>().cacheDir, "share").apply { mkdirs() }
-        val file = File(dir, name.replace(Regex("""[\\/:*?"<>|]"""), "-"))
-        file.writeBytes(bytes)
+    private fun writeShare(name: String, bytes: ByteArray, isolated: Boolean = false): Uri {
+        val file = shares.write(name, bytes, isolated)
         return FileProvider.getUriForFile(getApplication(), getApplication<Application>().packageName + ".files", file)
     }
 

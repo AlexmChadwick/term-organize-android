@@ -10,6 +10,7 @@ import app.termorganize.core.model.CreditFormatter
 import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.Term
 import app.termorganize.core.model.TimeOfDay
+import app.termorganize.core.model.VariableCredits
 import app.termorganize.core.model.CourseEquivalences
 import app.termorganize.logic.degree.AppPreferences
 import app.termorganize.logic.degree.DegreePlan
@@ -22,6 +23,8 @@ import app.termorganize.logic.degree.ScheduleCourseSync
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.UserDataStore
 import app.termorganize.logic.degree.DegreePlanAutofill
+import app.termorganize.logic.degree.creditSection
+import app.termorganize.logic.degree.sectionChoice
 import app.termorganize.logic.offering.OfferingHistory
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.search.CatalogIndex
@@ -234,6 +237,12 @@ object ScheduleFormat {
         if (section.sectionNumber.isEmpty()) section.classType else "${section.classType} ${section.sectionNumber}"
 }
 
+private fun SchedulePlan.accountedCredits(row: PlanCourse, index: CatalogIndex?): Double {
+    row.sectionChoice(creditSection(row, index))?.let { return it.credits }
+    val course = index?.course(row.key) ?: return 0.0
+    return VariableCredits.accounted(row.credits, row.creditLow, row.creditHigh, course)
+}
+
 class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
     class Entry(
         val planCourse: PlanCourse,
@@ -316,13 +325,7 @@ class ResolvedPlan(val plan: SchedulePlan, index: CatalogIndex?) {
         var total = 0.0
         for (entry in entries) {
             if (!entry.countsTowardsCredits) continue
-            val course = entry.course ?: continue
-            total += app.termorganize.core.model.VariableCredits.accounted(
-                entry.planCourse.credits,
-                entry.planCourse.creditLow,
-                entry.planCourse.creditHigh,
-                course,
-            )
+            total += plan.accountedCredits(entry.planCourse, index)
         }
         credits = total to total
     }
@@ -462,15 +465,7 @@ fun ScheduleCourseInput.Companion.inputs(plan: SchedulePlan, index: CatalogIndex
     val result = ArrayList<ScheduleCourseInput>()
     val claimed = HashSet<String>()
     for (planCourse in plan.courses) {
-        val course = index.course(planCourse.key)
-        val points = if (course == null) 0 else ceil(
-            app.termorganize.core.model.VariableCredits.accounted(
-                planCourse.credits,
-                planCourse.creditLow,
-                planCourse.creditHigh,
-                course,
-            ),
-        ).toInt()
+        val points = ceil(plan.accountedCredits(planCourse, index)).toInt()
         val min = points
         val max = points
         val manual = planCourse.manualCRN
@@ -824,10 +819,8 @@ object ScheduleAutofillSupport {
             term(plan.termCode, terms, index),
             degreePlans,
             schedulePlans,
-            plan.id,
-            plan.courses.map { it.key },
-            index,
-            plan.courses.map { it.manualCRN },
+            index = index,
+            currentPlan = plan,
         )
     }
 

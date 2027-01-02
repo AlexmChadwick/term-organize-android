@@ -13,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +88,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
@@ -96,6 +99,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,6 +157,9 @@ import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.creditRange
+import app.termorganize.logic.degree.creditSection
+import app.termorganize.logic.degree.sectionChoice
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -279,6 +286,8 @@ fun TermOrganizeRoot(
         model.clearError()
     }
     TermOrganizeTheme(dynamic = user.preferences.dynamicColor, dark = dark) {
+        ImportStudentDialog(model)
+        RestoreDialog(model)
         val tab = when {
             isDetail(route) && backRoute != null -> Tab.Schedule
             route.startsWith("search") || isDetail(route) -> Tab.Search
@@ -441,8 +450,8 @@ private fun HomeScreen(model: AppModel, status: String, loading: Boolean, open: 
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Stat(index?.courses?.size?.toString() ?: "\u2014", "courses", Modifier.weight(1f))
-            Stat(index?.catalog?.sections?.size?.toString() ?: "\u2014", "sections", Modifier.weight(1f))
+            Stat(index?.courses?.size?.toString() ?: "-", "courses", Modifier.weight(1f))
+            Stat(index?.catalog?.sections?.size?.toString() ?: "-", "sections", Modifier.weight(1f))
             Stat(user.plans.size.toString(), "plans", Modifier.weight(1f))
         }
         Button(onClick = { open("search") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Search the catalog") }
@@ -1213,7 +1222,8 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
         plan.courses.forEachIndexed { rowIndex, course ->
             val listed = index?.course(course.key)
             val title = listed?.title.orEmpty()
-            val sectionTitle = index?.section(course.crn ?: "")?.title?.takeIf { course.crn != null && it.isNotBlank() }
+            val section = plan.creditSection(course, index)
+            val sectionTitle = section?.title?.takeIf { it.isNotBlank() }
             val courseLabel = if (course.crn != null) "${course.key.description} · CRN ${course.crn}" else course.key.description
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1224,9 +1234,10 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
                     )
                     val detail = sectionTitle ?: title
                     if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
-                    val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
-                    val chosen = course.credits ?: listed?.creditHours
+                    val choice = course.sectionChoice(section)
+                    val low = if (choice != null) choice.low else course.creditLow ?: listed?.minCredits
+                    val high = if (choice != null) choice.high else course.creditHigh ?: listed?.maxCredits
+                    val chosen = choice?.credits ?: course.credits ?: listed?.creditHours
                     if (low != null && high != null && chosen != null && VariableCredits.isVariable(low, high)) {
                         CreditStepper(courseLabel, chosen, low, high) { model.setScheduleCredits(plan.id, rowIndex, it) }
                     }
@@ -1326,6 +1337,62 @@ private fun ScheduleScreen(model: AppModel, ui: ScheduleUiState, open: (String) 
             OutlinedButton(onClick = { model.copyCrns(plan) }) { Text("Copy CRNs") }
         }
     }
+}
+
+@Composable
+private fun CheckboxRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Text(label)
+    }
+}
+
+/** Asks before an imported student name or ID is saved. A new import starts unchecked. */
+@Composable
+private fun ImportStudentDialog(model: AppModel) {
+    val plan = model.pendingImport.collectAsState().value ?: return
+    var keepStudent by rememberSaveable(plan.id) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = model::cancelImport,
+        title = { Text("Import degree plan") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("This file contains a student name or ID. You can keep them to include in PDFs later. If you do, the name of this file is saved too, and full JSON backups contain all of them.")
+                CheckboxRow("Keep student name and ID", keepStudent) { keepStudent = it }
+            }
+        },
+        confirmButton = { TextButton(onClick = { model.confirmImport(keepStudent) }) { Text("Save plan") } },
+        dismissButton = { TextButton(onClick = model::cancelImport) { Text("Cancel") } },
+    )
+}
+
+/** Says what a backup holds before it replaces the data on this device. It never shows the details themselves. */
+@Composable
+private fun RestoreDialog(model: AppModel) {
+    val backup = model.pendingRestore.collectAsState().value ?: return
+    val counts = listOf(
+        countText(backup.degreePlans.size, "degree plan", "degree plans"),
+        countText(backup.plans.size, "schedule", "schedules"),
+        countText(backup.watchlist.size, "seat alert", "seat alerts"),
+    )
+    AlertDialog(
+        onDismissRequest = model::cancelRestore,
+        title = { Text("Replace your data?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("This backup has ${counts[0]}, ${counts[1]} and ${counts[2]}. Restoring it replaces your saved plans, courses, searches, seat alerts and settings.")
+                if (backup.degreePlans.any { it.hasStudentInfo }) Text("It will restore a student name or ID.")
+                if (backup.degreePlans.any { !it.importedFrom.isNullOrBlank() }) Text("It will restore the names of imported files.")
+                if (backup.degreePlans.none { it.hasPersonalDetails }) Text("Its degree plans have no saved student name, student ID or imported file name.")
+            }
+        },
+        confirmButton = { TextButton(onClick = model::confirmRestore) { Text("Replace data") } },
+        dismissButton = { TextButton(onClick = model::cancelRestore) { Text("Cancel") } },
+    )
 }
 
 private fun share(context: android.content.Context, uri: android.net.Uri, type: String) {
@@ -1578,6 +1645,42 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
             "${plan.completedCredits} completed · ${plan.plannedCredits} planned · ${plan.completedCredits + plan.plannedCredits} total hours",
             style = MaterialTheme.typography.bodyLarge,
         )
+        var showExport by remember(plan.id, plan.studentName, plan.studentID) { mutableStateOf(false) }
+        if (showExport) {
+            var includeStudent by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { showExport = false },
+                title = { Text("Export PDF") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("The PDF always includes the plan name, program and course details.")
+                        CheckboxRow("Include student name and ID", includeStudent) { includeStudent = it }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showExport = false
+                        share(context, model.exportPlanPdf(plan, includeStudent), "application/pdf")
+                    }) { Text("Share PDF") }
+                },
+                dismissButton = { TextButton(onClick = { showExport = false }) { Text("Cancel") } },
+            )
+        }
+        var showRemove by remember(plan.id, plan.studentName, plan.studentID, plan.importedFrom) { mutableStateOf(false) }
+        if (showRemove) {
+            AlertDialog(
+                onDismissRequest = { showRemove = false },
+                title = { Text("Remove student info?") },
+                text = { Text("This clears the student name, student ID and imported file name saved with this plan. Files you already shared do not change.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showRemove = false
+                        model.removeStudentInfo(plan.id)
+                    }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { showRemove = false }) { Text("Cancel") } },
+            )
+        }
         val duplicateHeader = DegreePlanAnalysis.duplicateHeader(plan) { courseInfo.offeredForZero(it, index) }
         if (duplicateHeader != null) {
             DuplicateWarningNote(
@@ -1588,7 +1691,15 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         ChipFlow {
             if (!plan.isPrimary) TextButton(onClick = { model.setPrimaryDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Make primary") }
             TextButton(onClick = { model.duplicateDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Duplicate") }
-            TextButton(onClick = { share(context, model.exportPlanPdf(plan), "application/pdf") }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export PDF") }
+            TextButton(onClick = {
+                if (plan.hasStudentInfo) showExport = true
+                else share(context, model.exportPlanPdf(plan), "application/pdf")
+            }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Export PDF") }
+            if (plan.hasPersonalDetails) {
+                TextButton(onClick = { showRemove = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Remove student info", color = MaterialTheme.colorScheme.error)
+                }
+            }
             TextButton(onClick = { model.deleteDegree(plan.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
         Text("Completed", style = MaterialTheme.typography.titleMedium)
@@ -1617,6 +1728,8 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         val parsedKey = CourseKey.parse(code)
         val listedCourse = parsedKey?.let { index?.course(it) }
         val enteredCredits = DegreePlanAnalysis.draftCredits(credits, listedCourse)
+        // A blank or untouched Hours field saves the course's default, not a chosen zero.
+        val explicitZero = enteredCredits == 0.0 && !credits.isNullOrBlank()
         val hoursHint = DegreePlanAnalysis.draftCreditsHint(listedCourse, unusable = enteredCredits == null)
         OutlinedTextField(
             credits ?: enteredCredits?.let(CreditFormatter::number).orEmpty(),
@@ -1639,7 +1752,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 val hours = enteredCredits ?: return@Button
                 model.addCompleted(
                     plan.id,
-                    DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse),
+                    DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse, explicitZero),
                 )
             }) { Text("Completed") }
             val next = DegreePlanAutofill.nextSemesters(plan, 1).firstOrNull()
@@ -1651,7 +1764,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                     model.addPlanned(
                         plan.id,
                         termId,
-                        DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse),
+                        DegreePlanAnalysis.courseFromDraft(code, title, hours, listedCourse, explicitZero),
                     )
                 }) { Text("Next semester") }
             }
@@ -1900,6 +2013,7 @@ private fun CourseRow(
         )
     } ?: DegreePlanAnalysis.PrerequisiteStatus.Met
     val termName = if (completed) null else plan.terms.getOrNull(termIndex)?.shortName
+    val user by model.user.collectAsState()
     DegreeCourseRow(
         plan = plan,
         course = course,
@@ -1909,6 +2023,7 @@ private fun CourseRow(
         offeredForZero = { courseInfo.offeredForZero(it, index) },
         onSetCredits = { model.setDegreeCredits(plan.id, course.id, it) },
         onRemove = { model.removeDegreeCourse(plan.id, course.id) },
+        schedules = user.plans,
     )
 }
 
@@ -1922,6 +2037,7 @@ internal fun DegreeCourseRow(
     offeredForZero: (CourseKey) -> Boolean = { false },
     onSetCredits: (Double) -> Unit = {},
     onRemove: () -> Unit = {},
+    schedules: List<app.termorganize.logic.degree.SchedulePlan>,
 ) {
     val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName, offeredForZero)
     val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)
@@ -1938,11 +2054,9 @@ internal fun DegreeCourseRow(
                 if (course.title.isNotBlank()) {
                     Text(course.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                val listed = course.key?.let { index?.course(it) }
-                val low = course.creditLow ?: listed?.takeIf { it.isVariableCredit }?.minCredits
-                val high = course.creditHigh ?: listed?.takeIf { it.isVariableCredit }?.maxCredits
-                if (low != null && high != null && VariableCredits.isVariable(low, high)) {
-                    CreditStepper(courseLabel, course.credits, low, high, allowsZero = true, onChange = onSetCredits)
+                val range = plan.creditRange(course, index, schedules)
+                if (range != null) {
+                    CreditStepper(courseLabel, course.credits, range.first, range.second, allowsZero = true, onChange = onSetCredits)
                 } else {
                     Text("${course.credits} hours", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -2222,7 +2336,33 @@ private fun SettingsScreen(model: AppModel, onImportJson: () -> Unit) {
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(onClick = { share(context, model.exportUser(), "application/json") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Export data") }
+        // The dialog closes if the saved details change while it is open.
+        val details = user.degreePlans.map { listOf(it.studentName, it.studentID, it.importedFrom) }
+        var showBackup by remember(details) { mutableStateOf(false) }
+        if (showBackup) {
+            var includeDetails by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { showBackup = false },
+                title = { Text("Export data") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Your degree plans have a saved student name, student ID or imported file name. This backup leaves those out unless you choose a full backup. Plan names, courses, notes and searches are always included.")
+                        CheckboxRow("Full backup with student details and file names", includeDetails) { includeDetails = it }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        showBackup = false
+                        share(context, model.exportUser(includeDetails), "application/json")
+                    }) { Text("Share backup") }
+                },
+                dismissButton = { TextButton(onClick = { showBackup = false }) { Text("Cancel") } },
+            )
+        }
+        Button(onClick = {
+            if (user.degreePlans.any { it.hasPersonalDetails }) showBackup = true
+            else share(context, model.exportUser(), "application/json")
+        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Export data") }
         OutlinedButton(onClick = onImportJson, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Import data") }
         Text("Legal", style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.disclaimer), style = MaterialTheme.typography.bodyLarge)
