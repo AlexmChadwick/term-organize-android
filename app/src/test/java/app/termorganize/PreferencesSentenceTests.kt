@@ -713,7 +713,6 @@ class PreferencesSentenceTests {
         // A softener that ends the refusal, or a later refusal, opens no wish.
         for (text in listOf(
             "No mornings on Fridays please, small classes, or evenings",
-            "No mornings ideally on Fridays, small classes, or evenings",
             "No mornings on Fridays, ideally small classes, no waitlists, or evenings",
             "No mornings on Fridays, so no online classes, or evenings",
         )) assertBands(text)

@@ -210,6 +210,7 @@ internal class SentenceReader(description: String) {
             if (!continues) courseStart = if (isCourseList(lead)) start - lead.length else -1
             var readTo = end
             var ownName = false
+            var requestFollows = false
             val name = when {
                 aboutClasses && (refused || busy) -> DEFAULT_LABEL
                 !aboutClasses && !refused && !AVAILABLE.containsMatchIn(lead) -> label
@@ -217,17 +218,18 @@ internal class SentenceReader(description: String) {
                 stated -> null
                 link != null && link.groupValues[1].isEmpty() -> previousLabel
                 // "And then Thursdays 6-8 I have band" names its own commitment. Without a name it keeps the last one.
-                else -> trailingLabel(end, daysFirst)?.let { (trail, trailEnd) ->
-                    readTo = trailEnd
+                else -> trailingLabel(end, daysFirst)?.let { trail ->
+                    readTo = trail.end
                     ownName = true
-                    trail
+                    requestFollows = trail.requestFollows
+                    trail.name
                 } ?: previousLabel.takeIf { continues }
             }
             val work = WORKING.containsMatchIn(lead) || (name != null && WORKING.containsMatchIn(name)) || (continues && !ownName && previousWork)
             val times = range(startToken, endToken)
             if (name != null && times != null) {
                 result += DraftBlockedTime(name.replaceFirstChar { it.titlecase(Locale.US) }, weekdays(dayText), times.first, times.second)
-                if (!refused) readTo = afterWorkDenial(readTo, work)
+                if (!refused) readTo = afterWorkDenial(readTo, work && !requestFollows)
                 reads += (start - lead.length) until readTo
                 cursor = readTo
             } else {
@@ -244,13 +246,16 @@ internal class SentenceReader(description: String) {
         return result
     }
 
+    /** A commitment's name and where its words end. After "a job I can't leave until 5", "no Fridays" asks for the day off. */
+    private class Trail(val name: String, val end: Int, val requestFollows: Boolean = false)
+
     /**
      * The commitment name that follows a block and where its words end, as in "from 18:00 to 20:00 on Mondays
      * I have chess club". A day-first range ending in AM or PM keeps its name across one sentence period, as in
      * "Tuesdays 6 p.m. to 8 p.m. I have choir". That sentence can't refuse anything or hold a limit, timed day,
      * daily cap, weekday, part of the day, format or class of its own.
      */
-    private fun trailingLabel(end: Int, daysFirst: Boolean): Pair<String, Int>? {
+    private fun trailingLabel(end: Int, daysFirst: Boolean): Trail? {
         if (daysFirst && text.startsWith(". ", end) && MERIDIEM_END.containsMatchIn(text.substring(0, end))) {
             val sentence = text.substring(end + 1)
             val clause = sentence.substring(0, BOUNDARY.find(sentence)?.range?.first ?: sentence.length)
@@ -258,25 +263,33 @@ internal class SentenceReader(description: String) {
                 NEXT_SENTENCE_LABEL.find(clause)?.let { return named(it, end + 1) }
             }
         }
-        val clause = after(end)
+        // "Is when I have choir" names choir. "Is when I have to be done by 5" and "is when I have time" name nothing.
+        val whole = after(end)
+        val describesTime = whole.startsWith(IS_WHEN)
+        val from = if (describesTime) IS_WHEN.length - 1 else 0
+        val clause = whole.substring(from)
         if (BLOCK.containsMatchIn(clause) || COUNT.containsMatchIn(clause)) return null
         val limit = LIMIT.find(clause)
         val refusal = CUES.findAll(clause).firstOrNull { it.groupValues[3].isEmpty() }
             // "Can't" is matched at "n't", so go back to the start of the word.
             ?.let { clause.lastIndexOf(' ', it.range.first) + 1 }
-        if (limit == null && refusal == null) return TRAILING_LABEL.find(clause)?.let { named(it, end) }
-        return labelBeforeDetail(clause, limit, refusal)?.let { (name, length) -> name to end + length }
+        if (limit == null && refusal == null) {
+            val trail = TRAILING_LABEL.find(clause) ?: return null
+            return if (describesTime && NOT_A_NAME.containsMatchIn(trail.groupValues[1])) null else named(trail, end + from)
+        }
+        return labelBeforeDetail(clause, limit, refusal, end + from)
     }
 
-    private fun named(trail: MatchResult, base: Int): Pair<String, Int>? =
-        label(trail.groupValues[1]).ifEmpty { null }?.let { it to base + trail.range.last + 1 }
+    private fun named(trail: MatchResult, base: Int): Trail? =
+        label(trail.groupValues[1]).ifEmpty { null }?.let { Trail(it, base + trail.range.last + 1) }
 
     /**
      * Reads the name in "I have choir at 6" or "I have a job I can't skip" from the words before the limit or
-     * refusal, and returns it with the length of the commitment's words. "I have to be done by 5" names nothing.
+     * refusal, and returns it with the end of the commitment's words. "I have to be done by 5" names nothing.
      * A request of its own, as in "I have choir no Fridays", is left to be read.
+     * "I can't leave until 5" belongs to the commitment, so its time never becomes a weekly limit.
      */
-    private fun labelBeforeDetail(clause: String, limit: MatchResult?, refusal: Int?): Pair<String, Int>? {
+    private fun labelBeforeDetail(clause: String, limit: MatchResult?, refusal: Int?, base: Int): Trail? {
         val request = NEXT_REQUEST.find(clause, 1)?.range?.first ?: clause.length
         val detail = minOf(limit?.range?.first ?: clause.length, refusal ?: clause.length)
         // "Is when I don't mind class" describes the time. It is not a name.
@@ -285,15 +298,28 @@ internal class SentenceReader(description: String) {
         if (NOT_A_NAME.containsMatchIn(trail)) return null
         val name = label(trail.replace(TIMING_VERB, "")).ifEmpty { return null }
         fun asksAfter(position: Int) = REQUEST_SUBJECTS.any { it.containsMatchIn(clause.substring(position, maxOf(position, request))) }
+        val refusedLimit = refusal?.let { LIMIT.find(clause, it) }?.takeIf { it.range.first < request }
+        val refused = if (refusal != null && refusedLimit != null) clause.substring(refusal, refusedLimit.range.first) else ""
+        val ownLimitEnd = refusedLimit?.takeIf { holdsCommitment(refused) }?.let { it.range.last + 1 }
+        val requestFollows = request > detail && ownLimitEnd != null && asksAfter(ownLimitEnd)
         val length = when {
             request <= detail -> request
+            ownLimitEnd != null -> if (requestFollows) ownLimitEnd else request
+            // "I have choir not before 10" asks for a weekly start. "Not until 6" can be about choir.
+            refusal != null && refusedLimit != null && PLAIN_REFUSAL.matches(refused) && !refusedLimit.value.startsWith("until") &&
+                !refusedLimit.value.startsWith("til") -> refusal
             refusal != null && asksAfter(refusal) -> refusal
             limit != null && asksAfter(limit.range.last + 1) -> limit.range.last + 1
             else -> request
         }
         // Keep the space before the words that are left, as a denial such as "not Mondays" starts with one.
-        return name to clause.substring(0, length).trimEnd().length
+        return Trail(name, base + clause.substring(0, length).trimEnd().length, requestFollows)
     }
+
+    /** True for the words before a time in "can't leave until 5" or "can't skip before 5", which ask nothing about classes. */
+    private fun holdsCommitment(refused: String): Boolean =
+        LEAVING.containsMatchIn(refused) ||
+            (HELD.containsMatchIn(refused) && !REFUSED_REQUEST.containsMatchIn(refused) && REQUEST_SUBJECTS.none { it.containsMatchIn(refused) })
 
     private fun isRefused(clause: String): Boolean =
         polarityBefore(clause).let { it == Polarity.UNWANTED || it == Polarity.INDIFFERENT }
@@ -574,12 +600,16 @@ internal class SentenceReader(description: String) {
     /**
      * True when "or" or "nor" joins a band to a refusal, as in "no mornings on Fridays, small classes, or evenings".
      * "And", or a list of bands, continues only a refusal of other times: "no Fridays, online classes and evenings"
-     * asks for evenings. Words such as "ideally" and "so" open a new wish.
+     * asks for evenings. Words such as "ideally" and "so" open a new wish that lasts until the next refusal, so
+     * "no mornings, ideally online classes and evenings" asks for evenings too.
      */
     private fun endsRefusedList(group: IntRange): Boolean {
         val clause = clauseBefore(group.first)
         if (SOFT_WISH.containsMatchIn(before(group.first))) return false
         if (BOUNDARY.findAll(clause).lastOrNull()?.value == " so ") return false
+        val refusalEnd = (CUES.findAll(clause).filter { it.groupValues[2].isNotEmpty() } + REFUSED_SETTING.findAll(clause))
+            .maxOfOrNull { it.range.last + 1 } ?: 0
+        if (WISH_OPENER.containsMatchIn(clause.substring(refusalEnd))) return false
         val refusals = clause.replace(REFUSED_SETTING, "")
         if (polarityBefore(refusals) != Polarity.UNWANTED) return false
         if (ALTERNATIVE_LINK.containsMatchIn(clause)) return true
@@ -746,7 +776,8 @@ internal class SentenceReader(description: String) {
                 .replace(WHITESPACE, " ")
                 // A dotted range continues into "Daily", "Every day" or "Each Monday" when the sentence ends there.
                 // "Every Friday should be free", "Daily max of 3 classes" and "Every Friday, done by 3" stand alone
-                // when the range before them is already a full request. "Every Friday, please" ends the sentence.
+                // when the range before them is already a full request. "Every Friday, please" ends the sentence,
+                // also before a semicolon or a new line.
                 .replace(DOTTED_REPEAT) {
                     val (classes, range, letter, pause) = it.destructured
                     if (classes.isNotEmpty() && pause.isNotEmpty()) it.value else classes + range + letter + "m"
@@ -856,7 +887,9 @@ internal class SentenceReader(description: String) {
         private const val REPEATS = """(?:(?:[eE]very|[eE]ach) +(?:[dD]ay|(?i:$DAYS))|[dD]aily)"""
         private const val SOFTENERS = """preferred|preferably|ideally|please|hopefully|if possible"""
         private const val COURTESY = """(?i:$SOFTENERS|thanks|thank you)"""
-        private const val REPEAT_END = """(?:(?:\s*,?\s*$COURTESY\b)*\s*,?\s*(?:[.!?()]|$)|\s*([,;])|\s+(?:and|or|nor|but|except|plus|then|so|because|since|while|though|although|yet|unless)\b)"""
+        /** The comma or space before each courtesy can match in only one way, so a long run of them stays fast. */
+        private const val COURTESIES = """(?:(?:\s*,\s*|\s+)$COURTESY\b)"""
+        private const val REPEAT_END = """(?:$COURTESIES+\s*,?\s*;|$COURTESIES*\s*,?\s*(?:[.!?()]|$)|\s*([,;])|\s+(?:and|or|nor|but|except|plus|then|so|because|since|while|though|although|yet|unless)\b)"""
         private val DOTTED_REPEAT = Regex(
             """((?i:\b(?:class(?:es)?|nothing|anything) (?:(?:from|between) )?)?)($DOTTED_RANGE)([aApP])\. ?[mM]\.""" +
                 """(?= ?$REPEATS$REPEAT_END)""",
@@ -928,10 +961,20 @@ internal class SentenceReader(description: String) {
         private val TRAILING_LABEL = Regex("""^ (?:(?:i have|i've got|i got|for|is|there's|i'm at) |(?=i work\b|(?:$JOBS)\b))([a-z][a-z' -]*)""")
         private val NEXT_SENTENCE_LABEL = Regex("""^ (?:(?:i have|i've got|i got|i'm at) |(?=i work\b))([a-z][a-z' -]*)""")
         /** A second request in the same clause, as in "I have choir I have to be done by 5". */
-        private val NEXT_REQUEST = Regex(""" (?:i (?:have to|need to|want to|must|should)|(?:be )?done)\b""")
+        private val NEXT_REQUEST = Regex(
+            """ (?:i (?:have to|need to|want to|must|should)|(?:be )?done|(?<!n't |cannot |not |never )(?:i )?(?:(?:finish|end|leave|leaving) by|(?:start|begin) after))\b""",
+        )
+        private const val IS_WHEN = " is when "
+        /** Nothing but the refusal itself stands before the time, as in "not before 10" and "no later than 5". */
+        private val PLAIN_REFUSAL = Regex("""(?:no|not|never) """)
+        private val LEAVING = Regex("""^\S+ (?:[a-z']+ ){0,4}?(?:leave|leaving|(?:get|go|be) (?:off|out|away|home|free))\b""")
+        private val HELD = Regex("""^\S+ \S""")
+        /** Words that make a refusal with a time a request about classes, as in "can't start before 10". */
+        private val REFUSED_REQUEST = Regex("""\b(?:start|begin|finish|end|done|want|like|do|take|have|attend)\b""")
         /** The start of a name in "I have to leave by 4", "I have classes until 5" and "I have off until 5". */
         private val NOT_A_NAME = Regex(
-            """^to (?:.* )?(?:(?:start|begin|finish|end|leav)\w*|done|out|over|home|wrapped|campus)\b|\bclasses\b|\b(?:off|free)\b|^(?:anything|nothing|everything)\b""",
+            """^to (?:.* )?(?:(?:start|begin|finish|end|leav|arriv|wrap|stay)\w*|done|out|over|home|campus)\b|\bclasses\b|^(?:to (?:be |go |get )?)?(?:(?:in|at|to|a|my|the) ){0,3}class\s*$|""" +
+                """^when\b|^(?:(?:the|a|my|some|more|only|best|most) ){0,3}(?:time|window|energy)\b|\b(?:off|free)\b|^(?:anything|nothing|everything)\b""",
         )
         private val TIMING_VERB = Regex("""(?:^|\s+)(?:that )?(?:start|begin|finish|end)(?:s|es|ing|ning)?\s*$""")
         private val MERIDIEM_END = Regex("""[ap]m$""")
@@ -941,6 +984,10 @@ internal class SentenceReader(description: String) {
         private val SOFT_LEAD = Regex("""\s*(?:$SOFTENERS)(?: on| every| each)?\s*""")
         private val SOFT_WISH = Regex("""\b(?:$SOFTENERS)\b""")
         private val SOFT_WISH_AFTER = Regex("""^(?: (?:$SOFTENERS)\b|, ?(?:$SOFTENERS)\s*(?:[,;.!?]|$))""")
+        /** Opens a new wish after a refusal. In "no mornings please, small classes" the softener ends the refusal instead. */
+        private val WISH_OPENER = Regex(
+            """(?:(?:,| and) (?:$SOFTENERS)|\b(?:ideally|preferably|hopefully)) (?!(?:and|or|nor)\b|(?:on |every )?$DAY)| so (?!(?:early|late|much|many|long|that)\b)""",
+        )
         private val DAY_ONLY_LEADS = setOf("on", "every", "each", "also", "then")
         private val COURSE_LIST = Regex("""\s*(?>(?:$FORMATS|$BANDS|class(?:es)?|courses?|sections?|$SOFTENERS|and|or|nor|also|either|both|some|any|all|only|just|in|on|at|during|the|an?)\b[\s/&]*){1,16}""")
         private val WISH_END = Regex("""$SCOPE_ENDS| (?:because|since|so|unless)\b""")
@@ -973,14 +1020,14 @@ internal class SentenceReader(description: String) {
         private val LIMIT = Regex("""\b(before|prior to|earlier than|after|later than|past|until|till|til|by|at|from|around) (?:(?:about|around|like|at least|before|after) )?($CLOCK)$NOT_A_COUNT((?: on| every)? $DAYS(?! (?:off|free)\b))?""")
         private val STARTS = Regex("""\b(?:start|begin)\w*\b""")
         private val ENDS = Regex("""\b(?:done|finish\w*|end|ends|ending|ended)\b""")
-        private val LEAVES = Regex("""\b(?:done|finish\w*|end|ends|ending|ended|out|over|home|leave|wrapped|free|off)\b""")
+        private val LEAVES = Regex("""\b(?:done|finish\w*|end|ends|ending|ended|out|over|home|leave|leaving|wrapped|free|off)\b""")
         private val LIMIT_JOIN = Regex("""^(?: (?:$SOFTENERS))?\s*,?\s*((?:(?:and|or|nor|&|plus|then) ){0,2})(.*)$""")
         private val OTHER_SUBJECT = Regex("""[,;.!?()]| (?:but|and|so|because|since|while|although|though|yet|plus|then|unless) |\b(?:lunch|off|free on|$FORMATS)\b|$BANDS""")
         private val DAY_FREE = Regex("""$DAY (?:off|free)\b""")
 
         // Daily limits
 
-        private val COUNT = Regex("""(?<![\d.:])\b(\d{1,2})(?: (?:or fewer|or less|max(?:imum)?))? (?:(?!credit|hour|hr|day|of\b|or\b|and\b)[a-z-]+ |hour-long )?(class(?:es)?|hours?|hrs?)\b(?!-| (?:class|long))""")
+        private val COUNT = Regex("""(?<![\d.:])\b(\d{1,2})(?: (?:or fewer|or less|max(?:imum)?))? (?:(?!credit|hour|hr|day|(?:of|or|and|no|not|never|without|avoid|avoiding|skip|hate)\b)[a-z-]+ |hour-long )?(class(?:es)?|hours?|hrs?)\b(?!-| (?:class|long))""")
         private val AT_MOST = Regex("""\b(?:no|not|never) (?:\w+ ){0,3}?(?:more than|over)\b|(?:n't|cannot) (?:\w+ ){0,4}?(?:more than|over)\b|\b(?:at most|max(?:imum)?|up to|limit\w*|cap(?:ped)?|only|just|under)\b""")
         private val FEWER_THAN = Regex("""\b(?<!no )(?<!not )(?:fewer than|less than|under)\b""")
         private val AT_LEAST = Regex("""\b(?:at least|min(?:imum)?|no (?:less|fewer) than|not (?:less|fewer) than)\b|n't (?:\w+ ){0,3}?(?:less|fewer) than|^(?!.*(?:\bno\b|\bnot\b|n't|\bnever\b|\bcannot\b)).*\b(?:more than|over)\b""")
