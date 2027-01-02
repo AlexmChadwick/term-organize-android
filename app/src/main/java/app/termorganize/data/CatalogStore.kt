@@ -8,7 +8,6 @@ import app.termorganize.core.model.Term
 import app.termorganize.core.model.TermCatalog
 import kotlinx.serialization.builtins.ListSerializer
 import java.io.File
-import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
@@ -24,16 +23,6 @@ class CatalogStore(
     private val directory: File,
     private val bundled: (String) -> TermCatalog? = { null },
 ) {
-    init {
-        val files = if (directory.exists()) {
-            directory.listFiles() ?: throw IOException("Could not list catalog directory")
-        } else {
-            emptyArray()
-        }
-        files.filter { it.isFile && STALE_TEMP_FILE.matches(it.name) }
-            .forEach { Files.deleteIfExists(it.toPath()) }
-    }
-
     fun load(code: String): TermCatalog? {
         val downloaded = read(File(directory, fileName(code)))
         val snapshot = runCatching { bundled(code) }.getOrNull()
@@ -43,15 +32,18 @@ class CatalogStore(
     }
 
     fun save(catalog: TermCatalog) {
-        directory.mkdirs()
-        val file = File(directory, fileName(catalog.term.code))
-        // Readers delete a file they cannot decode, so the final name only ever holds a whole catalog.
-        val partial = File.createTempFile(file.name, ".tmp", directory)
-        try {
-            partial.writeText(AppJson.catalog.encodeToString(TermCatalog.serializer(), catalog.withInstitutionalInstructorEmails()))
-            Files.move(partial.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } finally {
-            partial.delete()
+        synchronized(tempFileLock) {
+            removeStaleTempFilesLocked(directory, once = true)
+            directory.mkdirs()
+            val file = File(directory, fileName(catalog.term.code))
+            // Readers delete a file they cannot decode, so the final name only ever holds a whole catalog.
+            val partial = File.createTempFile(file.name, ".tmp", directory)
+            try {
+                partial.writeText(AppJson.catalog.encodeToString(TermCatalog.serializer(), catalog.withInstitutionalInstructorEmails()))
+                Files.move(partial.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                partial.delete()
+            }
         }
     }
 
@@ -105,6 +97,8 @@ class CatalogStore(
     companion object {
         private const val TERMS = "remote-terms.json"
         private val STALE_TEMP_FILE = Regex("""term-\d{6}\.json.*\.tmp""")
+        private val tempFileLock = Any()
+        private val cleanedDirectories = HashSet<String>()
 
         /** Snapshots shipped as `assets/catalog/term-<code>.json.gz`. */
         val bundledTermCodes: List<String> = listOf("202710", "202730")
@@ -114,6 +108,32 @@ class CatalogStore(
         fun termCode(fileName: String): String? {
             val match = Regex("""term-(\d{6})\.json""").matchEntire(fileName) ?: return null
             return match.groupValues[1]
+        }
+
+        fun removeStaleTempFiles(directory: File) {
+            synchronized(tempFileLock) {
+                removeStaleTempFilesLocked(directory, once = false)
+            }
+        }
+
+        internal fun removeStaleTempFilesOnce(directory: File) {
+            synchronized(tempFileLock) {
+                removeStaleTempFilesLocked(directory, once = true)
+            }
+        }
+
+        private fun directoryKey(directory: File): String =
+            runCatching { directory.canonicalPath }.getOrElse { directory.absolutePath }
+
+        private fun removeStaleTempFilesLocked(directory: File, once: Boolean) {
+            val key = directoryKey(directory)
+            if (once && key in cleanedDirectories) return
+            for (file in directory.listFiles().orEmpty()) {
+                if (file.isFile && STALE_TEMP_FILE.matches(file.name)) {
+                    runCatching { Files.deleteIfExists(file.toPath()) }
+                }
+            }
+            cleanedDirectories.add(key)
         }
     }
 }

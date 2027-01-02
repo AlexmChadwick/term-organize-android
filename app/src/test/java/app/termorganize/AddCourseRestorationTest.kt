@@ -139,12 +139,14 @@ class AddCourseRestorationTest {
             appBannerProvider(),
             beforeUserDataLoad = { allowUserLoad.await() },
         )
-        model.value = delayedModel
-        restoration.emulateSavedInstanceStateRestore()
+        try {
+            model.value = delayedModel
+            restoration.emulateSavedInstanceStateRestore()
 
-        degree.assertIsSelected()
-
-        allowUserLoad.complete(Unit)
+            degree.assertIsSelected()
+        } finally {
+            allowUserLoad.complete(Unit)
+        }
         rule.waitUntil(90_000) {
             rule.runOnIdle { delayedModel.userLoaded.value && delayedModel.index.value != null }
         }

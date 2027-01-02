@@ -18,15 +18,21 @@ import java.io.File
 class CatalogSaveTest {
     @get:Rule val folder = TemporaryFolder()
 
-    @Test fun startupRemovesStaleCatalogSaveFilesOnly() {
+    @Test fun removeStaleTempFilesDeletesMatchingFilesOnly() {
         val directory = folder.root
         val stale = File(directory, "term-202610.jsondeadbeef.tmp").apply { writeText("partial") }
+        val catalog = File(directory, "term-202610.json").apply { writeText("{}") }
         val unrelated = File(directory, "other.tmp").apply { writeText("keep") }
+        val matchingDirectory = File(directory, "term-202610.jsonfolder.tmp").apply { mkdir() }
+        val nestedFile = File(matchingDirectory, "child").apply { writeText("keep") }
 
-        CatalogStore(directory)
+        CatalogStore.removeStaleTempFiles(directory)
 
         assertFalse(stale.exists())
+        assertTrue(catalog.exists())
         assertTrue(unrelated.exists())
+        assertTrue(matchingDirectory.exists())
+        assertTrue(nestedFile.exists())
     }
 
     @Test fun constructingCatalogStoreLeavesExistingTempFilesAlone() {
@@ -39,10 +45,11 @@ class CatalogSaveTest {
         assertTrue(active.exists())
     }
 
-    @Test fun constructingCatalogStoreHandlesUnlistableDirectory() {
+    @Test fun constructingCatalogStoreAndCleanupHandleUnlistableDirectory() {
         val notADirectory = folder.newFile("not-a-directory").apply { writeText("data") }
 
         CatalogStore(notADirectory)
+        CatalogStore.removeStaleTempFiles(notADirectory)
 
         assertTrue(notADirectory.exists())
     }
