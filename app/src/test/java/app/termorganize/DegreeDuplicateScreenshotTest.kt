@@ -113,6 +113,7 @@ class DegreeDuplicateScreenshotTest {
                                 plan = plan,
                                 course = course,
                                 termName = term.shortName,
+                                schedules = emptyList(),
                                 onRemove = {
                                     plan = plan.copy(
                                         terms = plan.terms.map { t ->

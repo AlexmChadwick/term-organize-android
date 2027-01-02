@@ -2037,7 +2037,7 @@ internal fun DegreeCourseRow(
     offeredForZero: (CourseKey) -> Boolean = { false },
     onSetCredits: (Double) -> Unit = {},
     onRemove: () -> Unit = {},
-    schedules: List<app.termorganize.logic.degree.SchedulePlan> = emptyList(),
+    schedules: List<app.termorganize.logic.degree.SchedulePlan>,
 ) {
     val duplicateNote = DegreePlanAnalysis.duplicateRowNote(plan, course, termName, offeredForZero)
     val courseLabel = DegreePlanAnalysis.courseCopyLabel(plan, course)

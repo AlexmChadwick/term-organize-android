@@ -123,6 +123,71 @@ object CreditSync {
     }
 
     /**
+     * Applies a change of sections to a schedule and gives its rows the new limits. Rows are paired
+     * as they stood before the change, and each paired unpinned degree row takes the resulting hours
+     * and range. A chosen zero on a degree row stays.
+     */
+    fun changeSections(
+        data: UserData, planId: String, index: CatalogIndex?, change: (SchedulePlan) -> SchedulePlan,
+    ): UserData {
+        val before = data.plans.firstOrNull { it.id == planId } ?: return data
+        val after = withSectionLimits(change(before), index)
+        val plans = data.plans.map { if (it.id == planId) after else it }
+        if (index == null || index.term.code != before.termCode) return data.copy(plans = plans)
+        val degrees = data.degreePlans.map { followSections(it, data.plans, before, after, index) }
+        return data.copy(plans = plans, degreePlans = degrees)
+    }
+
+    /** [plans], [before] and [after] differ only in sections, so the schedule rows keep their positions. */
+    private fun followSections(
+        degree: DegreePlan, plans: List<SchedulePlan>, before: SchedulePlan, after: SchedulePlan, index: CatalogIndex,
+    ): DegreePlan {
+        val termIndex = degree.terms.indexOfFirst { it.degreePlanBannerCode == before.termCode }
+        if (termIndex < 0) return degree
+        val term = degree.terms[termIndex]
+        // A row keeps the limits of a schedule that comes before this one, primary first.
+        val taken = plans.filter { it.termCode == before.termCode }.sortedByDescending { it.isPrimary }
+            .takeWhile { it.id != before.id }
+            .flatMap { aligned(it, term.courses, index::section) }
+            .map { it.second }.toSet()
+        val courses = term.courses.toMutableList()
+        for ((from, to) in sectionPairs(before, term.courses, index::section)) {
+            val row = courses[to]
+            val source = after.courses[from]
+            if (to in taken || row.manualCRN != null || (row.credits == 0.0 && row.zeroIsExplicit)) continue
+            if (before.creditSection(before.courses[from], index)?.crn == after.creditSection(source, index)?.crn) continue
+            val credits = source.credits ?: continue
+            courses[to] = row.copy(
+                credits = credits, creditLow = source.creditLow, creditHigh = source.creditHigh,
+                explicitZero = credits == 0.0 && source.zeroIsExplicit,
+            )
+        }
+        if (courses == term.courses) return degree
+        val terms = degree.terms.toMutableList()
+        terms[termIndex] = term.copy(courses = courses)
+        return degree.copy(terms = terms)
+    }
+
+    /**
+     * [aligned], then each unpaired pinned schedule row takes a free unpinned degree row of its course,
+     * so clearing a section chosen by hand still reaches the row that took its hours.
+     */
+    private fun sectionPairs(
+        schedule: SchedulePlan, degree: List<DegreePlanCourse>, section: (String) -> CourseSection?,
+    ): List<Pair<Int, Int>> {
+        val pairs = aligned(schedule, degree, section).toMutableList()
+        for ((scheduleIndex, row) in schedule.courses.withIndex()) {
+            if (row.manualCRN == null || pairs.any { it.first == scheduleIndex }) continue
+            val degreeIndex = degree.indices.firstOrNull { i ->
+                pairs.none { it.second == i } && degree[i].key == row.key && degree[i].manualCRN == null &&
+                    (degree[i].credits == 0.0) == (row.credits == 0.0)
+            } ?: continue
+            pairs += scheduleIndex to degreeIndex
+        }
+        return pairs
+    }
+
+    /**
      * Fills a missing choice with the Banner default and clamps a saved choice into the catalog range.
      * Returns the same instance when nothing changes.
      */

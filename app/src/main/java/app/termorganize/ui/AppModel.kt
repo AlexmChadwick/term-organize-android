@@ -464,12 +464,7 @@ class AppModel internal constructor(
 
     fun toggleCrn(planId: String, crn: String) {
         val key = _index.value?.section(crn)?.courseKey
-        update { data ->
-            data.copy(plans = data.plans.map { plan ->
-                if (plan.id != planId) plan else withSectionLimits(toggleSection(plan, crn, key))
-            })
-        }
-        publishWidget()
+        changeSections(planId) { toggleSection(it, crn, key) }
     }
 
     private fun toggleSection(plan: SchedulePlan, crn: String, key: CourseKey?): SchedulePlan {
@@ -497,6 +492,12 @@ class AppModel internal constructor(
 
     /** Rows whose section changed take the new section's limits, or go back to their course's range. */
     private fun withSectionLimits(plan: SchedulePlan): SchedulePlan = CreditSync.withSectionLimits(plan, _index.value)
+
+    /** Like [withSectionLimits], and moves the paired degree rows along. */
+    private fun changeSections(planId: String, change: (SchedulePlan) -> SchedulePlan) {
+        update { CreditSync.changeSections(it, planId, _index.value, change) }
+        publishWidget()
+    }
 
     /** The open catalog, when it is the one for [termCode]. */
     private fun openCatalog(termCode: String): CatalogIndex? = _index.value?.takeIf { it.term.code == termCode }
@@ -596,11 +597,12 @@ class AppModel internal constructor(
 
     fun forgetSections(planId: String, crns: List<String>) {
         val drop = crns.toSet()
-        updatePlan(planId) { plan ->
-            withSectionLimits(plan.copy(
+        changeSections(planId) { plan ->
+            plan.copy(
                 selectedCRNs = plan.selectedCRNs.filter { it !in drop },
                 favoriteCombinations = plan.favoriteCombinations.filter { combo -> combo.none { it in drop } },
-            ))
+                updatedAt = System.currentTimeMillis(),
+            )
         }
     }
 
@@ -612,8 +614,9 @@ class AppModel internal constructor(
 
     fun setFilters(planId: String, filters: ScheduleFilters) = updatePlan(planId) { it.copy(filters = filters) }
 
-    fun selectCombination(planId: String, crns: List<String>) = updatePlan(planId) { plan ->
-        withSectionLimits(PlanEditing.applyCombination(crns, plan) { crn -> _index.value?.section(crn)?.courseKey })
+    fun selectCombination(planId: String, crns: List<String>) = changeSections(planId) { plan ->
+        PlanEditing.applyCombination(crns, plan) { crn -> _index.value?.section(crn)?.courseKey }
+            .copy(updatedAt = System.currentTimeMillis())
     }
 
     fun applyAutofill(planId: String, suggestion: ScheduleAutofillSuggestion) {

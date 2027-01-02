@@ -131,6 +131,7 @@ class ControlAccessibilityTest {
                             })
                         },
                         onRemove = { removed += course.id },
+                        schedules = emptyList(),
                     )
                 }
             }
