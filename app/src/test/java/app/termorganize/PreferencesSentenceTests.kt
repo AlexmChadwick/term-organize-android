@@ -620,6 +620,81 @@ class PreferencesSentenceTests {
         assertBands("No mornings on Fridays, I want small classes, evenings, or nights", preferred = listOf(EVENING, NIGHT))
     }
 
+    @Test fun aNewWishAfterARefusalKeepsEveryTimeItNames() {
+        for (text in listOf(
+            "No mornings, ideally afternoons or evenings",
+            "I hate mornings, ideally afternoons or evenings",
+            "I can't do mornings, so afternoons or evenings",
+            "No mornings, hopefully afternoons and evenings",
+        )) assertBands(text, preferred = listOf(AFTERNOON, EVENING), avoided = listOf(MORNING))
+        assertBands("No mornings on Fridays, ideally afternoons or evenings", preferred = listOf(AFTERNOON, EVENING))
+        for (text in listOf(
+            "No Fridays, ideally mornings or afternoons",
+            "No classes on Fridays, mornings and afternoons please",
+        )) {
+            assertBands(text, preferred = listOf(MORNING, AFTERNOON))
+            assertDaysOff(text, DaySet.FRIDAY)
+        }
+        val online = "No Fridays, online classes and evenings"
+        assertBands(online, preferred = listOf(EVENING))
+        assertDaysOff(online, DaySet.FRIDAY)
+        assertFormat(online, FormatPreference.ONLINE)
+        assertBands("I like mornings, no Fridays, online classes and evenings", preferred = listOf(MORNING, EVENING))
+        assertBands("No mornings on Fridays, small classes, or evenings please")
+    }
+
+    @Test fun aNamedCommitmentKeepsItsBlockBesideAClockTimeOrRefusal() {
+        val choir = listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60)
+        fun monday(label: String) = listOf(label, DaySet.MONDAY, 9 * 60, 17 * 60)
+        for ((text, block) in listOf(
+            "Tuesdays 6-8 I have choir at 6" to choir,
+            "Tuesdays 6-8 for choir at 6" to choir,
+            "Tuesdays 6-8 I have choir starting at 6" to choir,
+            "Tuesdays 6-8 I have choir with no breaks" to choir,
+            "Mondays 9-5 I work from 9" to monday("Work"),
+            "Mondays 9-5 I work until 5" to monday("Work"),
+            "Mondays 9-5 I have a job I can't skip" to monday("Job"),
+            "Mondays 9-5 I have a job I can't leave until 5" to monday("Job"),
+            "from 18:00 to 20:00 on Mondays I have chess club at 18:00" to listOf("Chess club", DaySet.MONDAY, 18 * 60, 20 * 60),
+        )) {
+            assertBlocks(text, block)
+            assertLimits(text, null, null)
+            assertDaysOff(text)
+        }
+    }
+
+    @Test fun aRequestAfterANamedCommitmentIsStillRead() {
+        val choir = listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60)
+        val limit = "Tuesdays 6-8 I have choir I have to be done by 5"
+        assertBlocks(limit, choir)
+        assertLimits(limit, null, 17 * 60)
+        for (text in listOf("Tuesdays 6-8 I have choir no Fridays", "Tuesdays 6-8 I have choir at 6 no Fridays")) {
+            assertBlocks(text, choir)
+            assertDaysOff(text, DaySet.FRIDAY)
+        }
+        val mornings = "Tuesdays 6-8 I have choir no mornings"
+        assertBlocks(mornings, choir)
+        assertBands(mornings, avoided = listOf(MORNING))
+        for (text in listOf(
+            "Tuesdays 6-8 I have to leave by 4",
+            "Tuesdays 6-8 I have to start after 10",
+            "Tuesdays 6-8 I have to be on campus by 9",
+            "Mondays 9-5 I have classes until 5",
+            "Tuesdays 6-8 I have no preference",
+            "Tuesdays 6-8 I have nothing else",
+            "Tuesdays 1-3 is when I don't mind class",
+        )) assertBlocks(text)
+    }
+
+    @Test fun aCourtesyAfterARepeatKeepsItWithTheDottedRange() {
+        val friday = listOf("Blocked time", DaySet.FRIDAY, 12 * 60, 13 * 60)
+        for (ending in listOf(", please", ", please.", ", thanks", ", thank you!", ",", " please")) {
+            assertBlocks("No classes from 12 p.m. to 1 p.m. Every Friday$ending", friday)
+        }
+        val request = "No classes from 12 p.m. to 1 p.m. Every Friday, please, done by 3"
+        assertBlocks(request, listOf("Blocked time", DaySet.ALL, 12 * 60, 13 * 60))
+    }
+
     @Test fun aCueAfterTheLastTimedDayCoversTheWholeCourseList() {
         for (link in listOf(" and", ",", " and then")) {
             val wish = "Morning courses Tuesdays 9-11$link Thursdays 9-11 are great"
