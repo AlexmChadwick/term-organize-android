@@ -62,6 +62,12 @@ class SectionCreditAppModelTest {
         sections = listOf(CourseSection("44444", "CS", "8982", creditHours = 4.0)),
     )
 
+    private val noSectionHoursCatalog = TermCatalog(
+        term = term,
+        courses = listOf(Course("CS", "8982", "Readings", minCredits = 1.0, maxCredits = 4.0)),
+        sections = listOf(CourseSection("55555", "CS", "8982")),
+    )
+
     private fun openedModel(catalog: TermCatalog = usualCatalog): AppModel {
         val model = rule.runOnIdle { ViewModelProvider(rule.activity)[AppModel::class.java] }
         rule.waitUntil(timeoutMillis = 60_000) { rule.runOnIdle { model.index.value != null } }
@@ -105,11 +111,11 @@ class SectionCreditAppModelTest {
         rule.onNodeWithText("3.0 hours").assertExists()
     }
 
-    private fun schedule(id: String = "schedule", isPrimary: Boolean = true) = SchedulePlan(
-        id = id, name = id, termCode = term.code, isPrimary = isPrimary, courses = listOf(PlanCourse(readings)),
-    )
+    private fun schedule(
+        id: String = "schedule", isPrimary: Boolean = true, row: PlanCourse = PlanCourse(readings),
+    ) = SchedulePlan(id = id, name = id, termCode = term.code, isPrimary = isPrimary, courses = listOf(row))
 
-    /** One schedule row and one unpinned degree row for the same course, both as the catalog seeds them. */
+    /** One row per schedule, with the catalog's limits applied, and one unpinned degree row for the same course. */
     private fun AppModel.pairRows(vararg schedules: SchedulePlan = arrayOf(schedule()), degreeRow: DegreePlanCourse) {
         rule.runOnIdle {
             update { data ->
@@ -187,6 +193,82 @@ class SectionCreditAppModelTest {
         rule.runOnIdle { model.selectCombination("other", listOf("22222")) }
         assertEquals(listOf(3.0, null, null), model.scheduleHours("other"))
         assertEquals(listOf(4.0, 2.0, 5.0), model.degreeHours())
+    }
+
+    @Test fun choosingASectionWithoutHoursKeepsTheDegreeRowsOwnHours() {
+        val model = openedModel(noSectionHoursCatalog)
+        model.pairRows(degreeRow = degreeRow(4.0, null, null))
+        assertEquals(listOf(1.0, 1.0, 4.0), model.scheduleHours())
+        rule.runOnIdle { model.selectCombination("schedule", listOf("55555")) }
+        assertEquals(listOf(1.0, 1.0, 4.0), model.scheduleHours())
+        assertEquals(listOf(4.0, 1.0, 4.0), model.degreeHours())
+    }
+
+    @Test fun choosingASectionWithARangeClampsEachRowsOwnHours() {
+        val model = openedModel()
+        model.pairRows(
+            schedule(row = PlanCourse(readings, credits = 1.0)), degreeRow = degreeRow(4.0, 1.0, 8.0),
+        )
+        rule.runOnIdle { model.selectCombination("schedule", listOf("11111")) }
+        assertEquals(listOf(2.0, 2.0, 5.0), model.scheduleHours())
+        assertEquals(listOf(4.0, 2.0, 5.0), model.degreeHours())
+    }
+
+    /** The primary schedule holds section 11111 under a pin, and the degree row already follows it. */
+    private fun AppModel.pairWithPinnedPrimary() = pairRows(
+        schedule(row = PlanCourse(readings, credits = 4.0, crn = "11111")), schedule("other", isPrimary = false),
+        degreeRow = degreeRow(4.0, 2.0, 5.0),
+    )
+
+    @Test fun aSecondaryScheduleDoesNotMoveTheRowAPinnedPrimaryOneSupplies() {
+        val model = openedModel()
+        model.pairWithPinnedPrimary()
+        rule.runOnIdle { model.selectCombination("other", listOf("22222")) }
+        assertEquals(listOf(3.0, null, null), model.scheduleHours("other"))
+        assertEquals(listOf(4.0, 2.0, 5.0), model.degreeHours())
+    }
+
+    @Test fun aCatalogRefreshDoesNotApplyASecondarySectionOverAPinnedPrimaryOne() {
+        val model = openedModel()
+        model.pairWithPinnedPrimary()
+        rule.runOnIdle {
+            model.update { data ->
+                val plans = data.plans.map { if (it.id == "other") it.copy(selectedCRNs = listOf("22222")) else it }
+                CreditSync.clampSaved(data.copy(plans = plans), usualCatalog)
+            }
+        }
+        assertEquals(listOf(3.0, null, null), model.scheduleHours("other"))
+        assertEquals(4.0, model.degreeHours().first()!!, 0.0)
+    }
+
+    /** The primary schedule uses 11111 and the secondary one uses 22222, which is fixed at 3 hours. */
+    private fun AppModel.pairWithTwoSections() {
+        pairRows(schedule(), schedule("other", isPrimary = false), degreeRow = degreeRow(4.0, 1.0, 8.0))
+        rule.runOnIdle { selectCombination("schedule", listOf("11111")) }
+        rule.runOnIdle { selectCombination("other", listOf("22222")) }
+        assertEquals(listOf(4.0, 2.0, 5.0), degreeHours())
+    }
+
+    @Test fun makingAnotherSchedulePrimaryMovesThePairedDegreeRow() {
+        val model = openedModel()
+        model.pairWithTwoSections()
+        rule.runOnIdle { model.setPrimarySchedule("other") }
+        assertEquals(listOf(3.0, null, null), model.degreeHours())
+
+        // The first section's range applies again, and the row keeps its hours.
+        rule.runOnIdle { model.setPrimarySchedule("schedule") }
+        assertEquals(listOf(3.0, 2.0, 5.0), model.degreeHours())
+    }
+
+    @Test fun deletingThePrimaryScheduleMovesThePairedDegreeRow() {
+        val model = openedModel()
+        model.pairWithTwoSections()
+        rule.runOnIdle { model.deleteSchedule("schedule") }
+        assertEquals(listOf(3.0, null, null), model.degreeHours())
+
+        // With no schedule left, the course's range applies.
+        rule.runOnIdle { model.deleteSchedule("other") }
+        assertEquals(listOf(3.0, 1.0, 8.0), model.degreeHours())
     }
 
     @Test fun anUnpinnedDegreeRowPairedToAFixedGeneratedSectionHasNoStepper() {
