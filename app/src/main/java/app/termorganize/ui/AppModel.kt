@@ -493,7 +493,7 @@ class AppModel internal constructor(
     /** Rows whose section changed take the new section's limits, or go back to their course's range. */
     private fun withSectionLimits(plan: SchedulePlan): SchedulePlan = CreditSync.withSectionLimits(plan, _index.value)
 
-    /** Like [withSectionLimits], and moves the paired degree rows along. */
+    /** Like [withSectionLimits], and gives the paired degree rows the new limits. */
     private fun changeSections(planId: String, change: (SchedulePlan) -> SchedulePlan) {
         update { CreditSync.changeSections(it, planId, _index.value, change) }
         publishWidget()
@@ -561,12 +561,18 @@ class AppModel internal constructor(
 
     fun setPrimarySchedule(id: String) {
         val term = _user.value.plans.firstOrNull { it.id == id }?.termCode ?: return
-        update { data -> data.copy(plans = data.plans.map { if (it.termCode == term) it.copy(isPrimary = it.id == id) else it }) }
+        update { data ->
+            CreditSync.changeSchedules(data, _index.value) { plans ->
+                plans.map { if (it.termCode == term) it.copy(isPrimary = it.id == id) else it }
+            }
+        }
         publishWidget()
     }
 
     fun deleteSchedule(id: String) {
-        update { it.copy(plans = it.plans.filter { plan -> plan.id != id }) }
+        update { data ->
+            CreditSync.changeSchedules(data, _index.value) { plans -> plans.filter { it.id != id } }
+        }
     }
 
     fun duplicateSchedule(id: String) {

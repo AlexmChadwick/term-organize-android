@@ -124,8 +124,8 @@ object CreditSync {
 
     /**
      * Applies a change of sections to a schedule and gives its rows the new limits. Rows are paired
-     * as they stood before the change, and each paired unpinned degree row takes the resulting hours
-     * and range. A chosen zero on a degree row stays.
+     * as they stood before the change. Each paired unpinned degree row keeps its own hours inside the
+     * new limits, and a chosen zero stays.
      */
     fun changeSections(
         data: UserData, planId: String, index: CatalogIndex?, change: (SchedulePlan) -> SchedulePlan,
@@ -146,26 +146,79 @@ object CreditSync {
         if (termIndex < 0) return degree
         val term = degree.terms[termIndex]
         // A row keeps the limits of a schedule that comes before this one, primary first.
-        val taken = plans.filter { it.termCode == before.termCode }.sortedByDescending { it.isPrimary }
-            .takeWhile { it.id != before.id }
-            .flatMap { aligned(it, term.courses, index::section) }
+        val taken = inTermOrder(plans, before.termCode).takeWhile { it.id != before.id }
+            .flatMap { sectionPairs(it, term.courses, index::section) }
             .map { it.second }.toSet()
         val courses = term.courses.toMutableList()
         for ((from, to) in sectionPairs(before, term.courses, index::section)) {
-            val row = courses[to]
-            val source = after.courses[from]
-            if (to in taken || row.manualCRN != null || (row.credits == 0.0 && row.zeroIsExplicit)) continue
-            if (before.creditSection(before.courses[from], index)?.crn == after.creditSection(source, index)?.crn) continue
-            val credits = source.credits ?: continue
-            courses[to] = row.copy(
-                credits = credits, creditLow = source.creditLow, creditHigh = source.creditHigh,
-                explicitZero = credits == 0.0 && source.zeroIsExplicit,
-            )
+            if (to in taken || courses[to].manualCRN != null) continue
+            val section = after.creditSection(after.courses[from], index)
+            if (before.creditSection(before.courses[from], index)?.crn == section?.crn) continue
+            courses[to] = courses[to].movedTo(section, before.courses[from], index)
         }
         if (courses == term.courses) return degree
         val terms = degree.terms.toMutableList()
         terms[termIndex] = term.copy(courses = courses)
         return degree.copy(terms = terms)
+    }
+
+    /**
+     * Applies a change to which schedules exist or which one is primary. A degree row that is now
+     * supplied by a different section keeps its own hours inside that section's limits.
+     */
+    fun changeSchedules(
+        data: UserData, index: CatalogIndex?, change: (List<SchedulePlan>) -> List<SchedulePlan>,
+    ): UserData {
+        val plans = change(data.plans)
+        if (index == null) return data.copy(plans = plans)
+        val degrees = data.degreePlans.map { degree ->
+            val terms = degree.terms.map { term ->
+                if (term.degreePlanBannerCode != index.term.code) return@map term
+                val before = suppliers(data.plans, term, index::section)
+                val after = suppliers(plans, term, index::section)
+                val courses = term.courses.mapIndexed { at, row ->
+                    val next = after[at]
+                    if (row.manualCRN != null || before[at]?.section?.crn == next?.section?.crn) row
+                    else row.movedTo(next?.section, next?.row, index)
+                }
+                if (courses == term.courses) term else term.copy(courses = courses)
+            }
+            if (terms == degree.terms) degree else degree.copy(terms = terms)
+        }
+        return data.copy(plans = plans, degreePlans = degrees)
+    }
+
+    /** The row's own hours inside the limits of [section], or of its course when the section lists none. */
+    private fun DegreePlanCourse.movedTo(
+        section: CourseSection?, source: PlanCourse?, index: CatalogIndex,
+    ): DegreePlanCourse {
+        val keepZero = zeroIsExplicit || source?.zeroIsExplicit == true
+        val choice = VariableCredits.sectionChoice(section, credits, keepZero)
+        val next = if (choice != null) {
+            copy(credits = choice.credits, creditLow = choice.low, creditHigh = choice.high)
+        } else {
+            clampDegree(this, key?.let(index::course))
+        }
+        return next.keepingExplicitZero(this)
+    }
+
+    private fun inTermOrder(plans: List<SchedulePlan>, termCode: String): List<SchedulePlan> =
+        plans.filter { it.termCode == termCode }.sortedByDescending { it.isPrimary }
+
+    /** The schedule row paired with a degree row, and its section when one is known. */
+    private data class Supplier(val row: PlanCourse, val section: CourseSection?)
+
+    /** The supplier of each paired degree row, by position. The primary schedule wins when several match. */
+    private fun suppliers(
+        plans: List<SchedulePlan>, term: DegreePlanTerm, section: (String) -> CourseSection?,
+    ): Map<Int, Supplier> {
+        val found = HashMap<Int, Supplier>()
+        for (plan in inTermOrder(plans, term.degreePlanBannerCode)) {
+            for ((from, to) in sectionPairs(plan, term.courses, section)) {
+                if (to !in found) found[to] = Supplier(plan.courses[from], plan.creditSection(plan.courses[from], section))
+            }
+        }
+        return found
     }
 
     /**
@@ -285,20 +338,16 @@ object CreditSync {
 
     /**
      * The schedule row and generated section that supply limits to an unpinned degree row, without
-     * pinning it. [section] looks up the term's catalog. The primary schedule wins when several match.
+     * pinning it. [section] looks up the term's catalog. The primary schedule wins when several match,
+     * and null is returned when the row that wins is pinned.
      */
     internal fun generatedSection(
         plans: List<SchedulePlan>, term: DegreePlanTerm, courseId: String, section: (String) -> CourseSection?,
     ): Pair<PlanCourse, CourseSection>? {
         val at = term.courses.indexOfFirst { it.id == courseId }
         if (at < 0 || term.courses[at].manualCRN != null) return null
-        val inTerm = plans.filter { it.termCode == term.degreePlanBannerCode }.sortedByDescending { it.isPrimary }
-        for (plan in inTerm) {
-            val match = aligned(plan, term.courses, section).firstOrNull { it.second == at } ?: continue
-            val row = plan.courses[match.first]
-            return plan.creditSection(row, section)?.let { row to it }
-        }
-        return null
+        val supplier = suppliers(plans, term, section)[at]?.takeIf { it.row.manualCRN == null } ?: return null
+        return supplier.section?.let { supplier.row to it }
     }
 
     /** Pairs rows as they stood before an edit, so changing a row to or from zero still reaches its partner. */
