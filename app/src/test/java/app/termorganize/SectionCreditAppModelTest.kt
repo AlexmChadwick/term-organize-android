@@ -28,6 +28,8 @@ import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.ui.AppModel
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -213,16 +215,23 @@ class SectionCreditAppModelTest {
         val model = openedModel(zeroRangeCatalog)
         rule.runOnIdle { model.update { it.copy(degreePlans = listOf(DegreePlan(name = "Plan", isPrimary = true))) } }
         rule.onNodeWithText("Degree").performClick()
-        fun addCompleted(hours: String) {
+        // The plan admits one copy of the course, so each saved row is removed before the next entry.
+        fun saved(hours: String): DegreePlanCourse {
             rule.onNodeWithText("Code, such as CS 3000").performScrollTo().performTextReplacement("CS 8982")
             rule.onNodeWithText("Hours").performScrollTo().performTextReplacement(hours)
             rule.onNodeWithText("Completed").performScrollTo().performClick()
             rule.waitForIdle()
+            val plan = rule.runOnIdle { model.user.value.degreePlans.single() }
+            val row = plan.completed.single()
+            rule.runOnIdle { model.removeDegreeCourse(plan.id, row.id) }
+            rule.waitForIdle()
+            return row
         }
-        addCompleted("")
-        addCompleted("0")
-        val rows = rule.runOnIdle { model.user.value.degreePlans.single().completed }
-        assertEquals(listOf(0.0, 0.0), rows.map { it.credits })
-        assertEquals(listOf(false, true), rows.map { it.explicitZero })
+        val blank = saved("")
+        assertEquals(0.0, blank.credits, 0.0)
+        assertFalse(blank.explicitZero)
+        val typed = saved("0")
+        assertEquals(0.0, typed.credits, 0.0)
+        assertTrue(typed.explicitZero)
     }
 }
