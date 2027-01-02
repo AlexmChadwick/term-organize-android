@@ -695,6 +695,111 @@ class PreferencesSentenceTests {
         assertBlocks(request, listOf("Blocked time", DaySet.ALL, 12 * 60, 13 * 60))
     }
 
+    @Test fun aWishOpenedAfterARefusalKeepsTheTimesAfterItsOtherSubjects() {
+        for ((text, preferred) in listOf(
+            "No mornings, ideally online classes and evenings" to listOf(EVENING),
+            "No mornings, hopefully small classes and evenings" to listOf(EVENING),
+            "No mornings, so online classes and evenings" to listOf(EVENING),
+            "No mornings, so small classes, afternoons or evenings" to listOf(AFTERNOON, EVENING),
+            "No mornings, so small classes, afternoons and evenings" to listOf(AFTERNOON, EVENING),
+        )) assertBands(text, preferred = preferred, avoided = listOf(MORNING))
+        for (text in listOf(
+            "No mornings on Fridays, ideally online classes and evenings",
+            "No mornings on Fridays, so online classes and evenings",
+        )) {
+            assertBands(text, preferred = listOf(EVENING))
+            assertFormat(text, FormatPreference.ONLINE)
+        }
+        // A softener that ends the refusal, or a later refusal, opens no wish.
+        for (text in listOf(
+            "No mornings on Fridays please, small classes, or evenings",
+            "No mornings ideally on Fridays, small classes, or evenings",
+            "No mornings on Fridays, ideally small classes, no waitlists, or evenings",
+            "No mornings on Fridays, so no online classes, or evenings",
+        )) assertBands(text)
+    }
+
+    @Test fun aCommitmentsOwnRefusalSetsNoWeeklyLimit() {
+        val job = listOf("Job", DaySet.MONDAY, 9 * 60, 17 * 60)
+        for (text in listOf(
+            "Mondays 9-5 I have a job I can't leave until 5 no Fridays",
+            "Mondays 9-5 I have a job from 9 I can't leave until 5 no Fridays",
+            "Mondays 9-5 I have a job I can't leave before 5 no Fridays",
+            "Mondays 9-5 I have a job I can't get off until 5 no Fridays",
+        )) {
+            assertBlocks(text, job)
+            assertLimits(text, null, null)
+            assertDaysOff(text, DaySet.FRIDAY)
+        }
+        val denied = "Tuesdays 6-8 I have a job I can't leave until 5 not Fridays"
+        assertBlocks(denied, listOf("Job", DaySet.TUESDAY, 18 * 60, 20 * 60))
+        assertLimits(denied, null, null)
+        assertDaysOff(denied)
+    }
+
+    @Test fun aLimitAfterANamedCommitmentIsStillRead() {
+        val choir = listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60)
+        for ((text, earliest, latest) in listOf(
+            Triple("Tuesdays 6-8 I have choir at 6 no classes before 10", 10 * 60, null),
+            Triple("Tuesdays 6-8 I have choir at 6 no classes after 4", null, 16 * 60),
+            Triple("Tuesdays 6-8 I have choir not before 10", 10 * 60, null),
+            Triple("Tuesdays 6-8 I have choir at 6 not before 10", 10 * 60, null),
+            Triple("Tuesdays 6-8 I have choir never before 10", 10 * 60, null),
+            Triple("Tuesdays 6-8 I have choir no later than 5", null, 17 * 60),
+            Triple("Tuesdays 6-8 I have choir finish by 5", null, 17 * 60),
+            Triple("Tuesdays 6-8 I have choir leaving by 5", null, 17 * 60),
+        )) {
+            assertBlocks(text, choir)
+            assertLimits(text, earliest, latest)
+        }
+        val friday = "Tuesdays 6-8 I have choir at 6 no classes on Fridays"
+        assertBlocks(friday, choir)
+        assertDaysOff(friday, DaySet.FRIDAY)
+        val job = "Mondays 9-5 I have a job from 9 no classes before 10"
+        assertBlocks(job, listOf("Job", DaySet.MONDAY, 9 * 60, 17 * 60))
+        assertLimits(job, 10 * 60, null)
+    }
+
+    @Test fun aTimeDescribedByARequestIsNoCommitment() {
+        for ((text, earliest, latest) in listOf(
+            Triple("Tuesdays 6-8 is when I have to be done by 5", null, 17 * 60),
+            Triple("Tuesdays 6-8 is when I prefer to be done by 5", null, 17 * 60),
+            Triple("Tuesdays 6-8 is when I have to leave by 4", null, 16 * 60),
+            Triple("Tuesdays 6-8 is when I want to start after 10", 10 * 60, null),
+            Triple("Tuesdays 6-8 is when I should be done by 5", null, 17 * 60),
+            Triple("Tuesdays 6-8 I have class until 8", null, 20 * 60),
+            Triple("Mondays 9-5 I have to be in class until 5", null, 17 * 60),
+            Triple("Mondays 9-5 I have to arrive by 9", null, null),
+            Triple("Mondays 9-5 I have to wrap up by 5", null, null),
+            Triple("Mondays 9-5 I have to stay until 5", null, null),
+            Triple("Tuesdays 6-8 is when I have time", null, null),
+        )) {
+            assertBlocks(text)
+            assertLimits(text, earliest, latest)
+        }
+        val choir = listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60)
+        for (text in listOf("Tuesdays 6-8 is when I have choir", "Tuesdays 6-8 is when I have choir at 6")) assertBlocks(text, choir)
+        assertBlocks("Tuesdays 6-8 I have yoga class until 8", listOf("Yoga class", DaySet.TUESDAY, 18 * 60, 20 * 60))
+    }
+
+    @Test fun aCourtesyBeforeTheNextRequestKeepsTheRepeatWithTheDottedRange() {
+        val friday = listOf("Blocked time", DaySet.FRIDAY, 12 * 60, 13 * 60)
+        for (ending in listOf(", please; done by 3", ", please\nDone by 3", ", thanks\nDone by 3")) {
+            val text = "No classes from 12 p.m. to 1 p.m. Every Friday$ending"
+            assertBlocks(text, friday)
+            assertLimits(text, null, 15 * 60)
+        }
+        val mornings = "No classes from 12 p.m. to 1 p.m. Every Friday, thanks; no mornings"
+        assertBlocks(mornings, friday)
+        assertBands(mornings, avoided = listOf(MORNING))
+    }
+
+    @Test(timeout = 20_000) fun repeatedCourtesiesAreReadInLinearTime() {
+        for (courtesy in listOf(" please", ", please", " thank you")) {
+            parse("No classes from 12 p.m. to 1 p.m. Every Friday" + courtesy.repeat(200) + " x")
+        }
+    }
+
     @Test fun aCueAfterTheLastTimedDayCoversTheWholeCourseList() {
         for (link in listOf(" and", ",", " and then")) {
             val wish = "Morning courses Tuesdays 9-11$link Thursdays 9-11 are great"
