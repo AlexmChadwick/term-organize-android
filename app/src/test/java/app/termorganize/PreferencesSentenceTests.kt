@@ -454,6 +454,7 @@ class PreferencesSentenceTests {
             "Tuesdays 6 p.m. to 8 p.m. I have to start after 10" to startAfter10,
         )) assertEquals(text, expected, parse(text))
         assertBlocks("Tuesdays 1 p.m. to 3 p.m. I work 9-5 daily", listOf("Work", DaySet.ALL, 9 * 60, 17 * 60))
+        assertUntouched("Tuesdays 1 p.m. to 3 p.m. I work 3 hours a day")
     }
 
     @Test fun aRepeatThatOpensAnotherSentenceLeavesTheDottedRangeAlone() {
@@ -523,6 +524,100 @@ class PreferencesSentenceTests {
             assertBands("No mornings, $subject classes, or evenings", avoided = listOf(MORNING))
         }
         assertBands("No mornings on Fridays, I want small classes, or evenings", preferred = listOf(EVENING))
+    }
+
+    @Test fun aNonWorkCommitmentAfterWorkKeepsLaterDaysOff() {
+        val workMon = listOf("Work", DaySet.MONDAY, 9 * 60, 17 * 60)
+        for ((text, second) in listOf(
+            "I work Mondays 9-5 and then Wednesdays 1-5 I have choir, no Fridays" to "Choir",
+            "I work Mondays 9-5 and also Wednesdays 1-5 I have choir, no Fridays" to "Choir",
+            "I work Mondays 9-5, then Wednesdays 1-5 I have gym, no Fridays" to "Gym",
+            "I work Mondays 9-5 and then Wednesdays 1-5 I have band, no Fridays" to "Band",
+            "I work Mondays 9-5 and then Wednesdays 1-5 I have a meeting, no Fridays" to "Meeting",
+        )) {
+            assertBlocks(text, workMon, listOf(second, DaySet.WEDNESDAY, 13 * 60, 17 * 60))
+            assertDaysOff(text, DaySet.FRIDAY)
+        }
+        val chained = "I work Mondays 9-5 and then Wednesdays 1-5 I have choir and also Fridays 1-3, no Saturdays"
+        assertBlocks(
+            chained,
+            workMon,
+            listOf("Choir", DaySet.WEDNESDAY, 13 * 60, 17 * 60),
+            listOf("Choir", DaySet.FRIDAY, 13 * 60, 15 * 60),
+        )
+        assertDaysOff(chained, DaySet.SATURDAY)
+        val denied = "I work Mondays 9-5 and then Wednesdays 1-5, not Fridays"
+        assertBlocks(denied, workMon, listOf("Work", DaySet.WEDNESDAY, 13 * 60, 17 * 60))
+        assertDaysOff(denied)
+        val secondJob = "I work Mondays 9-5 and then Wednesdays 1-5 I have a second job, no Fridays"
+        assertBlocks(secondJob, workMon, listOf("Second job", DaySet.WEDNESDAY, 13 * 60, 17 * 60))
+        assertDaysOff(secondJob)
+    }
+
+    @Test fun aRepeatFollowedByAPauseLeavesTheDottedRangeAlone() {
+        val noon = listOf("Blocked time", DaySet.ALL, 12 * 60, 13 * 60)
+        for (text in listOf(
+            "No classes from 12 p.m. to 1 p.m. Every Friday, done by 3",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, start after 10",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, I have to leave by 4",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, I must be done by 3",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, I can't start before 10",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, don't start before 10",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, I don't want mornings",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, prefer evenings",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, mornings are bad",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, ideally no mornings",
+            "No classes from 12 p.m. to 1 p.m. Every Friday, and no mornings",
+        )) {
+            assertBlocks(text, noon)
+            assertLimits(text, null, null)
+            assertBands(text)
+        }
+        for (text in listOf(
+            "No classes from 12 p.m. to 1 p.m. Every Friday; nothing after 3",
+            "No classes from 12 p.m. to 1 p.m. Every Friday\nNothing after 3",
+        )) {
+            assertBlocks(text, noon)
+            assertLimits(text, null, 15 * 60)
+            assertBands(text)
+        }
+    }
+
+    @Test fun aSameSentenceLimitShiftOrRefusalNamesNoCommitment() {
+        val choirTue = listOf("Choir", DaySet.TUESDAY, 18 * 60, 20 * 60)
+        val choirThu = listOf("Choir", DaySet.THURSDAY, 18 * 60, 20 * 60)
+        val doneBy5 = "I have choir Tuesdays 6-8 and then Thursdays 6-8 I have to be done by 5"
+        assertBlocks(doneBy5, choirTue, choirThu)
+        assertLimits(doneBy5, null, 17 * 60)
+        val leaveBy4 = "I have choir Tuesdays 6-8 and then Thursdays 6-8 I have to leave by 4"
+        assertBlocks(leaveBy4, choirTue, choirThu)
+        assertLimits(leaveBy4, null, 16 * 60)
+        val startAfter10 = "I have choir Tuesdays 6-8 and then Thursdays 6-8 I have to start after 10"
+        assertBlocks(startAfter10, choirTue, choirThu)
+        assertLimits(startAfter10, 10 * 60, null)
+        val dailyWork = "I have choir Tuesdays 6-8 and then Thursdays 6-8 I work 9-5 daily"
+        assertBlocks(dailyWork, choirTue, choirThu, listOf("Work", DaySet.ALL, 9 * 60, 17 * 60))
+        for (text in listOf(
+            "I have choir Tuesdays 6-8 and also Thursdays 6-8 I have no preference",
+            "I have choir Tuesdays 6-8 and then Thursdays 6-8 I have nothing else",
+        )) assertBlocks(text, choirTue, choirThu)
+        val single = "Tuesdays 6-8 I have to be done by 5"
+        assertBlocks(single)
+        assertLimits(single, null, 17 * 60)
+    }
+
+    @Test fun aRefusedListWithDeniedSettingsOrTwoEndingBandsPrefersNothing() {
+        for (text in listOf(
+            "No mornings on Fridays, no online classes, or evenings",
+            "No mornings on Fridays, no back-to-back classes, or evenings",
+            "No mornings on Fridays, no waitlists, or evenings",
+            "No mornings on Fridays, no full classes, or evenings",
+            "No mornings on Fridays, small classes, evenings, or nights",
+            "No mornings on Fridays, small classes, and evenings",
+            "No mornings on Fridays, small classes, evenings, and nights",
+        )) assertBands(text)
+        assertBands("I like mornings, no waitlists, and evenings", preferred = listOf(MORNING, EVENING))
+        assertBands("No mornings on Fridays, I want small classes, evenings, or nights", preferred = listOf(EVENING, NIGHT))
     }
 
     @Test fun aCueAfterTheLastTimedDayCoversTheWholeCourseList() {
