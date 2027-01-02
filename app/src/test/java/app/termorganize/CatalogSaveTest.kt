@@ -29,6 +29,41 @@ class CatalogSaveTest {
         assertTrue(unrelated.exists())
     }
 
+    @Test fun constructingCatalogStoreLeavesExistingTempFilesAlone() {
+        val directory = folder.root
+        val active = File(directory, "term-202610.jsonactive.tmp").apply { writeText("partial") }
+
+        CatalogStore(directory)
+        CatalogStore(directory)
+
+        assertTrue(active.exists())
+    }
+
+    @Test fun constructingCatalogStoreHandlesUnlistableDirectory() {
+        val notADirectory = folder.newFile("not-a-directory").apply { writeText("data") }
+
+        CatalogStore(notADirectory)
+
+        assertTrue(notADirectory.exists())
+    }
+
+    @Test fun saveCleansStaleTempFilesOnlyOncePerDirectory() {
+        val directory = folder.root
+        val term = Term("202610", "Fall 2025 Semester")
+        fun catalog(title: String) = TermCatalog(term = term, courses = listOf(Course("ZZZZ", "9001", title)))
+        val stale = File(directory, "term-202610.jsonold.tmp").apply { writeText("partial") }
+
+        val firstStore = CatalogStore(directory)
+        assertTrue(stale.exists())
+
+        firstStore.save(catalog("First version"))
+        assertFalse(stale.exists())
+
+        val later = File(directory, "term-202610.jsonlater.tmp").apply { writeText("in-flight") }
+        CatalogStore(directory).save(catalog("Second version"))
+        assertTrue(later.exists())
+    }
+
     @Test fun aReaderOfTheOldFileNeverSeesTheReplacementPartlyWritten() {
         val directory = folder.root
         val store = CatalogStore(directory)
