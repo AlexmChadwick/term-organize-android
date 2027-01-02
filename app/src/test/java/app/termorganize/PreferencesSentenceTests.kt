@@ -9,6 +9,7 @@ import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.Meeting
 import app.termorganize.logic.nl.PreferencesParser
 import app.termorganize.logic.nl.ScheduleAssistant
+import app.termorganize.logic.nl.SentenceReader
 import app.termorganize.logic.schedule.BlockedTime
 import app.termorganize.logic.schedule.BreakPreference
 import app.termorganize.logic.schedule.CreditTarget
@@ -794,8 +795,13 @@ class PreferencesSentenceTests {
     }
 
     @Test(timeout = 20_000) fun repeatedCourtesiesAreReadInLinearTime() {
+        // The desktop JVM remembers failed positions in a loop, which hides exponential backtracking that other
+        // regex engines show. It stops doing so for a pattern with a back reference, so an unused one is added here.
+        val unremembered = Regex(SentenceReader.DOTTED_REPEAT.pattern + """(?:(?<unused>z)\k<unused>)?""")
         for (courtesy in listOf(" please", ", please", " thank you")) {
-            parse("No classes from 12 p.m. to 1 p.m. Every Friday" + courtesy.repeat(200) + " x")
+            val text = "No classes from 12 p.m. to 1 p.m. Every Friday" + courtesy.repeat(200) + " x"
+            assertFalse(courtesy, unremembered.containsMatchIn(text))
+            parse(text)
         }
     }
 

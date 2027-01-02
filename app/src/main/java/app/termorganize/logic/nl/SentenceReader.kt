@@ -890,7 +890,7 @@ internal class SentenceReader(description: String) {
         /** The comma or space before each courtesy can match in only one way, so a long run of them stays fast. */
         private const val COURTESIES = """(?:(?:\s*,\s*|\s+)$COURTESY\b)"""
         private const val REPEAT_END = """(?:$COURTESIES+\s*,?\s*;|$COURTESIES*\s*,?\s*(?:[.!?()]|$)|\s*([,;])|\s+(?:and|or|nor|but|except|plus|then|so|because|since|while|though|although|yet|unless)\b)"""
-        private val DOTTED_REPEAT = Regex(
+        internal val DOTTED_REPEAT = Regex(
             """((?i:\b(?:class(?:es)?|nothing|anything) (?:(?:from|between) )?)?)($DOTTED_RANGE)([aApP])\. ?[mM]\.""" +
                 """(?= ?$REPEATS$REPEAT_END)""",
         )
