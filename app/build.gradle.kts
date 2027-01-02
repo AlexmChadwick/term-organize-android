@@ -106,6 +106,8 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    maxHeapSize = "768m"
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     providers.systemProperty("termorganize.screenshot.dir").orNull?.let {
         systemProperty("termorganize.screenshot.dir", it)
     }

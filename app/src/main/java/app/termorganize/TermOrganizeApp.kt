@@ -5,7 +5,12 @@ package app.termorganize
 
 import android.app.Application
 import androidx.work.Configuration
+import app.termorganize.data.CatalogStore
 import app.termorganize.work.SeatCheckWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import java.io.File
 
 class TermOrganizeApp : Application(), Configuration.Provider {
     override val workManagerConfiguration: Configuration = Configuration.Builder().build()
@@ -15,6 +20,10 @@ class TermOrganizeApp : Application(), Configuration.Provider {
             deleteDatabase(System.getProperty("termorganize.dbname") ?: "term-organize.db")
         }
         super.onCreate()
+        val catalogDirectory = File(filesDir, "catalogs")
+        CoroutineScope(Dispatchers.IO).launch {
+            CatalogStore.removeStaleTempFilesOnce(catalogDirectory)
+        }
         SeatCheckWorker.schedule(this)
     }
 }

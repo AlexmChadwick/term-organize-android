@@ -21,13 +21,14 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | Share image, copy CRNs | `AppModel` | Ported |
 | Degree-plan PDF import (picker and Open with) | SAF `OpenDocument`, VIEW `application/pdf` | Ported |
 | Edit plan, prerequisite checks, repeat checks, totals | Degree screen, `DegreePlanAnalysis` | Ported. Duplicate makes a copy named “name copy”, with new ids for the plan, semesters, and courses, and row substitutions follow their copied rows. A zero-credit attempt stays in the plan but does not meet a prerequisite, show as completed, or absorb a scheduled retake (stricter than Swift). Co-ops and courses the catalog offers for zero credit still count. The Hours field names the choices a variable-credit course offers and rejects others, and the credit buttons on a plan row can go down to zero and back. |
+| Add course search in a degree plan | `AddCourseSearch`, `DegreePlanCatalogSnapshot`, degree screen dialog | Each Add course button names its semester. Search uses that semester's local catalog, even while Banner loads. If it is missing, the dialog reports the wider search across available Northeastern catalogs. When a code has no results, the Add button and keyboard Done use its newest local Northeastern listing for the title and credits. Unlisted codes default to 4 credits, even without catalogs. If the semester's own catalog lacks the code but another catalog lists it, the dialog says the title and credits come from another semester. Editing or dismissing cancels a pending submission. Rows can show prerequisite and duplicate notes. Polite live regions report searches, no matches and additions. The dialog stays open after adding, and the plan, semester and query survive rotation. Android can read saved and recent entries from imported data but does not record new ones. |
 | PDF export in the audit layout | `DegreePlanPdf.kt` | Ported. A4, Helvetica, the same headers, dash rules, and course lines. |
 | Autofill from a degree plan or another schedule | `DegreePlanAutofill` | Ported |
 | Degree audit, optimal rebalance, petition course numbers | `AuditEngine`, `DegreePetitionQuestions` | Ported. Substitutions, demand and contest, required and choice fill, rebalance (budget 2000, steps 0..3), `ensureBestMatching`, hour trim, note checks, and the petition course-number questions. The degree screen asks the question and stores the answer. |
 | Offering history and semester-move suggestions | `OfferingHistory`, `OfferingHistoryRepository`, `DegreePlanReordering` | Ported. The degree screen loads two years of NEU terms (summers included), says when a course is usually taught, and offers moves, swaps, and a new semester when a course is not offered then. |
 | Equivalences, renumbered courses, older terms | `CourseEquivalences`, `EquivalenceSuggester`, `CourseInfoStore`, `CourseTitleMatcher`, `checkOlderTerms` | Ported. Older terms query Banner. The degree screen’s Suggest equivalences button uses the same listed-together and similar-title rules as `EquivalenceSuggester` against the open catalog. Opening a degree plan calls `CourseInfoStore.load` and `loadAttributes`: prerequisites, Banner equivalents, and NUpath attributes for courses the open term does not list come from the disk cache, then from Banner. |
 | Seat alerts | `SeatCheckWorker`, `WatchlistComparison` | Ported. Unique periodic work `seat-alerts`, 15 minutes, notification channel `seat-alerts`. A section with a waitlist queue (`waitCount > 0`) is not open, even with seats, so it does not trigger a seat alert. |
-| Waitlist display | `CourseSection.waitlistLabel`, `availabilityLabel`, `isOpen` | Ported. Shows "Waitlist 7/10" when `waitCapacity > 0`. `waitCount > 0` makes the status Waitlist (tertiary color) and excludes the section from open counts and the Open Seats filter. Missing wait fields decode as 0. One `openSeats` (0 when `waitCount > 0`) feeds seat aggregates, the Open seats sort, schedule hide-full and min-seats, `isFull` (`!isOpen`), and alerts. Status is Full (seats 0), Waitlist, or Open, and the word Waitlist is never printed twice. `waitCount > 0` with `waitCapacity 0` is not open and shows "Waitlist n". Cross-listed sections do not aggregate `waitCount`. |
+| Waitlist display | `CourseSection.waitlistLabel`, `availabilityLabel`, `isOpen` | Ported. Positive waitlist capacity shows "Waitlist 7/10". A queue with unknown capacity shows only the count, as in "Waitlist 7". Missing wait fields default to 0. A positive `waitCount` makes `openSeats` zero even with reported seats remaining. Seat aggregates, sorting, filtering, scheduling and alerts use that count. The section row shows Full when reported seats are zero or negative and otherwise shows the effective open count. The waitlist appears once. Cross-listed sections keep separate waitlist counts. |
 | Free rooms | `RoomAvailability`, Rooms screen | Ported |
 | Professors and teaching calendar | `ProfessorPage`, professor route | Ported, including a Rate My Professors search link |
 | Widgets: Up next, daily agenda | Glance `UpNextWidget`, `AgendaWidget` | Ported |
@@ -41,7 +42,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 
 | Swift area | Android | Status |
 | --- | --- | --- |
-| `Core/Model` (`Term`, `Course`, `DaySet`, meetings, catalog) | `core/model/Models.kt` | Ported |
+| `Core/Model` (`Term`, `Course`, `DaySet`, meetings, catalog) | `core/model/Models.kt` | Ported. Android rejects an instructor email field with surrounding whitespace, while Swift trims it and keeps an otherwise valid address. |
 | `Core/Model/Requisite` | `core/model/Requisite.kt` | Ported, including JSON `{s,n}` / `{and}` / `{or}` / `{test,score}` |
 | `Core/Model/CourseEquivalences` | `core/model/Equivalences.kt` | Ported (union-find, order-independent roots) |
 | `Core/Model/CourseTitleMatcher` | `core/model/TitleMatcher.kt` | Ported |
@@ -56,6 +57,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 | `Logic/Schedule` generator, scoring, sampler, reasons, notices, blockers, ICS, calendar | `Schedule.kt`, `ScheduleEngine.kt`, `ScheduleScoring.kt`, `ScheduleSupport.kt`, `ScheduleExport.kt` | Ported |
 | `Logic/Schedule/ScheduleAssistant` | `logic/nl/PreferencesParser.kt` | Ported without a language model |
 | `Logic/DegreePlan` format, PDF, analysis, autofill, reordering, editing | `DegreePlan.kt`, `DegreePlanPdf.kt`, `DegreePlanReordering.kt`, `DegreePlanEditing.kt` | Ported |
+| `Logic/DegreePlan` add-course search (`AddCourseSearch`, `DegreePlanCatalogSnapshot.searchForAdding`) | `AddCourseSearch.kt`, `DegreePlanCatalog.kt`, `AppModel.degreePlanSnapshot` | Uses local term codes to fill gaps in Banner's term list before loading an index. A semester search builds only its own index. Wider searches process local catalogs newest first, keeping one full index and search-only copies of up to 8 other terms besides the open term. Exact summer sessions take priority over the combined term. Merged search keeps the newest copy per course, then sorts by score with stable ties. Catalog additions use the full title, default credits and any variable-credit bounds. |
 | `Logic/DegreeAudit`, petition questions | `AuditEngine.kt`, `DegreePetitionQuestions.kt` | Ported |
 | `Logic/DegreePlan` substitution editing, renumbering, note filters, substitute rows | `DegreePresentation.kt` | Ported |
 | `Logic/NUpath` | `NUpathMatching` inside `DegreeAudit.kt` | Ported (13 requirements, limited areas, co-op note) |
@@ -75,7 +77,7 @@ The Apple targets share one logic layer and two SwiftUI shells. Android has one 
 
 ## Tests
 
-Ported assertion-by-assertion, unless a row says otherwise:
+The table maps Swift suites and features to their Android coverage.
 
 | Swift suite | Android |
 | --- | --- |
@@ -84,6 +86,7 @@ Ported assertion-by-assertion, unless a row says otherwise:
 | `SchedulePreferencesTests` weight table, filters, ranking, reasons, sampler, summary, presets, lenient JSON, draft grounding, blockers, survey context, reorder bridge | `SchedulePreferencesTests` (`ScheduleScoringTests`, `SchedulePreferencesFilterTests`, `SchedulePreferencesRankingTests`, `ScheduleReasonTests`, `SchedulePreferencesModelTests`, `ScheduleDraftTests`, `ScheduleBlockerTests`, `SchedulePreferencesContextTests`, `ScheduleReorderBridgeTests`, `SchedulePreferencesCatalogTests`) |
 | `DegreeRequirementsTests`, `DegreeNUpathTests`, `DegreeAuditMatchingTests` | `DegreeAuditTests` |
 | `DegreePlanTests` parse, format, PDF round-trip, prerequisites, autofill | `LogicTests` |
+| Add-course merge, parsing, catalog selection, row notes and dialog interactions | `AddCourseSearchTests`, `DegreePlanCatalogTests`, `AddCoursePlanTest`, `AddCourseDialogTest`, `AddCourseRestorationTest`, `AddCourseRotationTest`, `CatalogSaveTest` |
 | `ShellSupportTests` watchlist and rooms, preferences sentence, widgets, active term | `LogicTests` |
 | `PrerequisiteDataTests` offering history, repositories, reordering, equivalences, title matcher, suggester, course-info store | `RemainingLogicTests`, `PortedSuiteTests` |
 | `DegreeSubstitutionPresentationTests` | `RemainingLogicTests` |

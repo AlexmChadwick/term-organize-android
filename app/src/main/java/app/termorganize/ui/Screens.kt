@@ -44,6 +44,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.material.icons.Icons
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -91,12 +94,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -113,15 +122,18 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -140,6 +152,7 @@ import app.termorganize.core.model.DaySet
 import app.termorganize.core.model.NUPath
 import app.termorganize.core.model.Requisite
 import app.termorganize.core.model.TimeOfDay
+import app.termorganize.logic.degree.AddCourseSearch
 import app.termorganize.logic.degree.CourseNumberLimit
 import app.termorganize.logic.degree.DegreeAudit
 import app.termorganize.logic.degree.DegreePetitionQuestions
@@ -147,12 +160,15 @@ import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanAnalysis
 import app.termorganize.logic.degree.DegreePlanAutofill
 import app.termorganize.logic.degree.DegreePlanCourse
+import app.termorganize.logic.degree.DegreePlanTerm
 import app.termorganize.logic.degree.DegreeRequirementText
 import app.termorganize.logic.degree.PlanSeason
 import app.termorganize.logic.degree.RequirementSubstitution
 import app.termorganize.logic.degree.PlanCourse
 import app.termorganize.logic.degree.SchedulePlan
 import app.termorganize.logic.degree.SubstitutionChange
+import app.termorganize.logic.degree.missingPrerequisite
+import app.termorganize.logic.degree.planNote
 import app.termorganize.logic.professors.CourseColors
 import app.termorganize.logic.professors.ProfessorPage
 import app.termorganize.logic.rooms.LegalText
@@ -174,6 +190,7 @@ import app.termorganize.logic.watchlist.WatchlistFormat
 import app.termorganize.logic.watchlist.WatchlistStatus
 import app.termorganize.logic.widget.WidgetScheduleData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.ZonedDateTime
@@ -259,14 +276,21 @@ fun TermOrganizeRoot(
     val index by model.index.collectAsState()
     val status by model.status.collectAsState()
     val error by model.error.collectAsState()
-    val nav = remember { RouteState(startRoute ?: "home") }
+    val nav = rememberSaveable(saver = RouteState.Saver) { RouteState(startRoute ?: "home") }
     val route = nav.route
     val backRoute = nav.backRoute
     val scheduleUi = remember { ScheduleUiState() }
     val isDetail = { r: String -> RouteState.isDetail(r) }
     val navigate: (String) -> Unit = nav::navigate
     val closeDetail = nav::closeDetail
-    LaunchedEffect(startRoute) { if (!startRoute.isNullOrBlank()) navigate(startRoute) }
+    // A recreated activity passes its launch route again; only a route not yet followed navigates.
+    var followedRoute by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(startRoute) {
+        if (!startRoute.isNullOrBlank() && startRoute != followedRoute) {
+            navigate(startRoute)
+            followedRoute = startRoute
+        }
+    }
     val dark = when (user.preferences.darkTheme) {
         "dark" -> true
         "light" -> false
@@ -1107,6 +1131,11 @@ internal class RouteState(start: String) {
     fun closeDetail() { route = backRoute ?: "search"; backRoute = null }
 
     companion object {
+        val Saver = listSaver<RouteState, String?>(
+            save = { listOf(it.route, it.backRoute) },
+            restore = { saved -> RouteState(saved[0]!!).apply { backRoute = saved[1] } },
+        )
+
         fun isDetail(r: String) = r.startsWith("course/") || r.startsWith("section/")
     }
 }
@@ -1530,15 +1559,46 @@ internal fun WeekCalendar(events: List<CalendarEvent>, weekends: Boolean, config
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** The window around add course. Tests replace it, since Robolectric never idles with a focused field in a dialog. */
+internal val LocalAddCourseFrame =
+    staticCompositionLocalOf<@Composable (String, () -> Unit, @Composable () -> Unit) -> Unit> {
+        { title, dismiss, content ->
+            AlertDialog(
+                onDismissRequest = dismiss,
+                title = { Text(title) },
+                text = { content() },
+                confirmButton = {
+                    TextButton(onClick = dismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
+                },
+            )
+        }
+    }
+
 @Composable
 private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
+    val frame = LocalAddCourseFrame.current
+    DegreePlanEditor(model, onImportPdf) { plan, term, query, dismiss ->
+        frame("Add course to ${term.name}", dismiss) { AddCourseContent(model, plan, term, query) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DegreePlanEditor(
+    model: AppModel,
+    onImportPdf: () -> Unit,
+    addCourse: @Composable (DegreePlan, DegreePlanTerm, MutableState<String>, () -> Unit) -> Unit,
+) {
     val user by model.user.collectAsState()
+    val userLoaded by model.userLoaded.collectAsState()
     val index by model.index.collectAsState()
     val program by model.program.collectAsState()
     val programs by model.programs.collectAsState()
-    var selected by remember(user.degreePlans) { mutableStateOf(user.degreePlans.firstOrNull { it.isPrimary }?.id ?: user.degreePlans.firstOrNull()?.id) }
+    var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val plan = user.degreePlans.firstOrNull { it.id == selected }
+        ?: user.degreePlans.firstOrNull { it.isPrimary }
+        ?: user.degreePlans.firstOrNull()
+    if (userLoaded && selected != plan?.id) SideEffect { selected = plan?.id }
     var code by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
     var credits by remember { mutableStateOf<String?>(null) }
@@ -1546,6 +1606,15 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
     var equivA by remember { mutableStateOf("") }
     var equivB by remember { mutableStateOf("") }
     var hints by remember { mutableStateOf<List<String>>(emptyList()) }
+    val addCourseQuery = rememberSaveable { mutableStateOf("") }
+    var addingToTermId by rememberSaveable { mutableStateOf<String?>(null) }
+    var previousPlanId by rememberSaveable { mutableStateOf<String?>(null) }
+    val addingTerm = plan?.terms?.firstOrNull { it.id == addingToTermId }
+    if (userLoaded && previousPlanId != plan?.id) SideEffect {
+        if (previousPlanId != null) addingToTermId = null
+        previousPlanId = plan?.id
+    }
+    if (userLoaded && addingToTermId != null && addingTerm == null) SideEffect { addingToTermId = null }
     val offering by model.offering.collectAsState()
     val context = LocalContext.current
     val courseInfo by model.courseInfo.collectAsState()
@@ -1567,7 +1636,7 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         }
         ChipFlow {
             user.degreePlans.forEach { item ->
-                FilterChip(selected = item.id == selected, onClick = { selected = item.id }, label = { Text(item.name.ifBlank { "Untitled" } + if (item.isPrimary) " · primary" else "") })
+                FilterChip(selected = item.id == plan?.id, onClick = { selected = item.id }, label = { Text(item.name.ifBlank { "Untitled" } + if (item.isPrimary) " · primary" else "") })
             }
         }
         if (plan == null) {
@@ -1595,7 +1664,18 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
         plan.completed.forEach { course -> CourseRow(plan, course, model, index, courseInfo, completed = true) }
         Text("Planned", style = MaterialTheme.typography.titleMedium)
         plan.terms.forEach { term ->
-            Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${term.shortName} (${term.credits} hours)", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(
+                    onClick = {
+                        addCourseQuery.value = ""
+                        addingToTermId = term.id
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("add-course-button"),
+                ) {
+                    Text("Add course", Modifier.clearAndSetSemantics { contentDescription = "Add course to ${term.name}" })
+                }
+            }
             term.courses.forEach { course ->
                 CourseRow(plan, course, model, index, courseInfo, termIndex = plan.terms.indexOf(term))
                 val line = model.offeringLine(course.key, term.season)
@@ -1765,6 +1845,246 @@ private fun DegreeScreen(model: AppModel, onImportPdf: () -> Unit) {
                 }) { Text("Waive ${rule.displayLabel}") }
             }
         }
+    }
+    if (plan != null && addingTerm != null) {
+        key(plan.id, addingTerm.id) {
+            addCourse(plan, addingTerm, addCourseQuery) { addingToTermId = null }
+        }
+    }
+}
+
+/**
+ * "Add course" for one semester: searches the semester's own catalog when it is on the device,
+ * else every loaded catalog merged, and offers add by code when nothing matches. The dialog
+ * stays open so several courses can be added in a row. Ported from Swift's
+ * `DegreePlanAddCourseSheet`.
+ */
+@Composable
+internal fun AddCourseContent(model: AppModel, plan: DegreePlan, term: DegreePlanTerm) {
+    val input = rememberSaveable { mutableStateOf("") }
+    AddCourseContent(model, plan, term, input)
+}
+
+@Composable
+internal fun AddCourseContent(
+    model: AppModel,
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    queryState: MutableState<String>,
+) {
+    val courseInfo by model.courseInfo.collectAsState()
+    val index by model.index.collectAsState()
+    val availableTerms by model.availableTerms.collectAsState()
+    val otherTerms by model.otherTerms.collectAsState()
+    // Changing the catalog or term list invalidates results without clearing the field.
+    val search =
+        remember<suspend (String) -> AddCourseSearchState>(index, availableTerms, otherTerms, term.season, term.year) {
+            { text -> model.searchForAdding(text, term) }
+        }
+    AddCourseContent(
+        plan, term, courseInfo, search,
+        onAddCourse = { model.addCourseToSemester(plan.id, term.id, it) },
+        queryState = queryState,
+    )
+}
+
+@Composable
+internal fun AddCourseContent(
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    courseInfo: CourseInfoSnapshot,
+    search: suspend (String) -> AddCourseSearchState,
+    onAddCourse: (Course) -> Unit,
+) {
+    val queryState = rememberSaveable { mutableStateOf("") }
+    AddCourseContent(plan, term, courseInfo, search, onAddCourse, queryState)
+}
+
+@Composable
+internal fun AddCourseContent(
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    courseInfo: CourseInfoSnapshot,
+    search: suspend (String) -> AddCourseSearchState,
+    onAddCourse: (Course) -> Unit,
+    queryState: MutableState<String>,
+) {
+    var input by queryState
+    var confirmation by remember { mutableStateOf<String?>(null) }
+    var pendingDone by remember { mutableStateOf(false) }
+    val query = input
+    var response by remember(query, search) { mutableStateOf<AddCourseSearchState?>(null) }
+    LaunchedEffect(query, search) {
+        delay(180)
+        response = search(query)
+    }
+
+    val state = response
+    val byCode = if (state != null && state.results.isEmpty()) {
+        state.listedByCode ?: AddCourseSearch.codeKey(query)?.let(AddCourseSearch::unlisted)
+    } else null
+
+    // Check the live field too, in case a click arrives before the next composition.
+    val addResult: (Course) -> Unit = { course ->
+        if (input == query) {
+            onAddCourse(course)
+            val copies = term.courses.count { it.key == course.key } + 1
+            confirmation = "Added ${course.code} to ${term.name}" + if (copies > 1) " ($copies copies)" else ""
+        }
+    }
+    LaunchedEffect(pendingDone, state) {
+        if (pendingDone && state != null && input == query) {
+            pendingDone = false
+            byCode?.let(addResult)
+        }
+    }
+
+    val status = Modifier.padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }
+    Column {
+        OutlinedTextField(
+            value = query,
+            onValueChange = {
+                if (it != input) {
+                    pendingDone = false
+                    confirmation = null
+                    input = it
+                }
+            },
+            label = { Text("Course code or title") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("add-course-field"),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { pendingDone = true }),
+        )
+        confirmation?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = status) }
+        Column(Modifier.verticalScroll(rememberScrollState())) results@{
+            if (state == null) {
+                Text("Searching…", style = MaterialTheme.typography.bodyMedium, modifier = status)
+                return@results
+            }
+            if (!state.hasCatalogs) {
+                Text(
+                    "No course catalogs on this device. Enter a course code to add it manually.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = status,
+                )
+            } else if (state.isMerged) {
+                Text(
+                    "The ${term.name} catalog is unavailable. Searching all Northeastern catalogs on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            when {
+                query.isBlank() -> if (state.hasCatalogs) AddCourseSuggestions(plan, term, state, courseInfo, addResult)
+                state.results.isNotEmpty() -> {
+                    state.results.take(100).forEach { result ->
+                        AddCourseResultRow(plan, term, result.course, state.searchIndex, courseInfo, addResult)
+                    }
+                    if (state.results.size > 100) {
+                        Text(
+                            "Showing the first 100 of ${state.results.size} results. Keep typing to narrow them down.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                byCode != null -> {
+                    val credits = VariableCredits.defaultChosen(byCode.creditHours, byCode.minCredits, byCode.maxCredits)
+                    Text(
+                        "Add ${byCode.code} to ${term.name} for ${CreditFormatter.label(credits, credits)}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = status,
+                    )
+                    if (state.listedByCode != null) {
+                        Text(byCode.title, style = MaterialTheme.typography.bodyMedium)
+                        if (!state.isMerged && state.searchIndex?.course(byCode.key) == null) {
+                            Text(
+                                "Not listed in the ${term.name} catalog. Title and credits come from another semester.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    planNote(byCode, plan, term)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Button(
+                        onClick = { addResult(byCode) },
+                        modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp).testTag("add-by-code"),
+                    ) { Text("Add ${byCode.code}") }
+                }
+                state.hasCatalogs -> Text(
+                    "No courses match \"${query.trim()}\".",
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = status,
+                )
+            }
+        }
+    }
+}
+
+/** Saved and recently viewed courses while the search field is empty. */
+@Composable
+private fun AddCourseSuggestions(
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    state: AddCourseSearchState,
+    courseInfo: CourseInfoSnapshot,
+    onAdd: (Course) -> Unit,
+) {
+    if (state.saved.isEmpty() && state.recent.isEmpty()) {
+        Text(
+            "Try a code like CS 3000 or a title like Algorithms.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        return
+    }
+    if (state.saved.isNotEmpty()) {
+        Text("Saved", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        state.saved.forEach { course -> AddCourseResultRow(plan, term, course, state.searchIndex, courseInfo, onAdd) }
+    }
+    if (state.recent.isNotEmpty()) {
+        Text("Recently viewed", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        state.recent.forEach { course -> AddCourseResultRow(plan, term, course, state.searchIndex, courseInfo, onAdd) }
+    }
+}
+
+/** One tappable search result. Adding keeps the dialog open, so a second copy can be added. */
+@Composable
+private fun AddCourseResultRow(
+    plan: DegreePlan,
+    term: DegreePlanTerm,
+    course: Course,
+    index: CatalogIndex?,
+    courseInfo: CourseInfoSnapshot,
+    onAdd: (Course) -> Unit,
+) {
+    val missing = missingPrerequisite(course, plan, term, courseInfo.equivalences) { courseInfo.offeredForZero(it, index) }
+    val note = planNote(course, plan, term)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clickable { onAdd(course) }
+            .padding(vertical = 8.dp)
+            .testTag("add-course-result"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(course.key.description, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(course.creditsLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (course.title.isNotBlank()) {
+            Text(course.title, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (missing is DegreePlanAnalysis.PrerequisiteStatus.Missing) {
+            Text("Needs ${missing.text}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
+        if (note != null) {
+            Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("Add", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
     }
 }
 

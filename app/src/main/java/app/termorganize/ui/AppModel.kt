@@ -47,6 +47,7 @@ import app.termorganize.logic.degree.DegreeCourseAttributes
 import app.termorganize.logic.degree.DegreePlan
 import app.termorganize.logic.degree.DegreePlanAnalysis
 import app.termorganize.logic.degree.DegreePlanAutofill
+import app.termorganize.logic.degree.DegreePlanCatalogSnapshot
 import app.termorganize.logic.degree.DegreePlanEditing
 import app.termorganize.logic.degree.DegreePlanCourse
 import app.termorganize.logic.degree.DegreePlanFormat
@@ -100,12 +101,14 @@ import app.termorganize.logic.search.CourseAppSearch
 import app.termorganize.logic.search.SearchEngine
 import app.termorganize.logic.search.SearchFilters
 import app.termorganize.logic.search.SearchQuery
+import app.termorganize.logic.search.SearchResult
 import app.termorganize.logic.widget.WidgetMeeting
 import app.termorganize.logic.widget.WidgetScheduleData
 import app.termorganize.widget.AgendaWidget
 import app.termorganize.widget.UpNextWidget
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -116,9 +119,15 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.GZIPInputStream
 
+private class StampedIndex(val index: CatalogIndex, val stamp: Any?)
+
+/** Search-only indexes kept for wider searches. Terms past this are read again on each search. */
+private const val MAX_SEARCH_INDEXES = 8
+
 class AppModel internal constructor(
     app: Application,
     private val banner: BannerProvider,
+    private val beforeUserDataLoad: suspend () -> Unit = {},
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, appBannerProvider())
 
@@ -127,9 +136,17 @@ class AppModel internal constructor(
     private val catalogs = CatalogStore(File(app.filesDir, "catalogs")) { code ->
         bundledCatalog(code)
     }
+    private val degreeIndexLock = Any()
+    internal var onCatalogRead: ((String) -> Unit)? = null
+    // Besides the open term: one full index, and search-only copies of the other terms in a wider search.
+    private var degreeIndex: StampedIndex? = null
+    private val searchIndexes = HashMap<String, StampedIndex>()
+    private val addSearchLock = Mutex()
+    internal var onSearchIndexRetained: ((CatalogIndex) -> Unit)? = null
     private val offeringDirectory = File(app.filesDir, "course-info")
     private val _index = MutableStateFlow<CatalogIndex?>(null)
     private val _user = MutableStateFlow(UserData())
+    private val _userLoaded = MutableStateFlow(false)
     private val _status = MutableStateFlow("Loading the catalog…")
     private val _error = MutableStateFlow<String?>(null)
     private val _program = MutableStateFlow<ProgramRequirements?>(null)
@@ -153,6 +170,7 @@ class AppModel internal constructor(
     private val _syncLabel = MutableStateFlow("")
     val index: StateFlow<CatalogIndex?> = _index
     val user: StateFlow<UserData> = _user
+    val userLoaded: StateFlow<Boolean> = _userLoaded
     val status: StateFlow<String> = _status
     val error: StateFlow<String?> = _error
     val program: StateFlow<ProgramRequirements?> = _program
@@ -167,8 +185,12 @@ class AppModel internal constructor(
     init {
         viewModelScope.launch {
             try {
-                val stored = withContext(Dispatchers.IO) { dao.get()?.let { UserJson.decode(it.json) } }
+                val stored = withContext(Dispatchers.IO) {
+                    beforeUserDataLoad()
+                    dao.get()?.let { UserJson.decode(it.json) }
+                }
                 if (stored != null) _user.value = stored
+                _userLoaded.value = true
                 val catalog = withContext(Dispatchers.IO) {
                     catalogs.defaultTermCode()?.let { catalogs.load(it) }
                 }
@@ -178,6 +200,8 @@ class AppModel internal constructor(
             } catch (error: Throwable) {
                 _status.value = "Couldn’t load the catalog. ${error::class.java.simpleName}: ${error.message}"
                 _error.value = error.message ?: error.javaClass.simpleName
+            } finally {
+                _userLoaded.value = true
             }
         }
     }
@@ -191,6 +215,10 @@ class AppModel internal constructor(
             }
         }
         _index.value = CatalogIndex.build(catalog)
+        synchronized(degreeIndexLock) {
+            degreeIndex = null
+            searchIndexes.clear()
+        }
         _status.value = ""
         _syncLabel.value = ""
         if (_availableTerms.value.none { it.code == catalog.term.code }) {
@@ -347,6 +375,113 @@ class AppModel internal constructor(
         val history = _offering.value
         if (!history.isChecked(key)) return null
         return if (season == null) history.summary(key) else history.summary(key, season)
+    }
+
+    /** Term codes determine college, season and year even before Banner returns. */
+    fun degreePlanSnapshot(checkpoint: () -> Unit = {}): DegreePlanCatalogSnapshot {
+        val open = _index.value
+        val local = (catalogs.candidateCodes() + listOfNotNull(open?.term?.code))
+            .distinct().sortedDescending()
+            .map { Term(it, "Term $it") }
+            .filter { it.college == Term.College.NEU }
+        val terms = (_otherTerms.value + _availableTerms.value + local).distinctBy { it.code }
+
+        // A cached entry stands until the download it was read from changes.
+        fun StampedIndex.ifCurrent(code: String) =
+            index.takeIf { it.term.code == code && stamp == catalogs.downloadStamp(code) }
+        fun cached(code: String): CatalogIndex? {
+            if (open?.term?.code == code) return open
+            return synchronized(degreeIndexLock) { degreeIndex?.ifCurrent(code) }
+        }
+        fun cachedSearch(code: String): CatalogIndex? =
+            cached(code) ?: synchronized(degreeIndexLock) { searchIndexes[code]?.ifCurrent(code) }
+        fun read(code: String): TermCatalog? {
+            onCatalogRead?.invoke(code)
+            return catalogs.load(code)?.takeIf { it.term.code == code }
+        }
+        fun build(code: String, keep: (StampedIndex) -> CatalogIndex): CatalogIndex? {
+            // Taken before the read, so a save during the read is picked up by the next search.
+            val stamp = catalogs.downloadStamp(code)
+            val built = CatalogIndex.build(read(code) ?: return null)
+            return keep(StampedIndex(built, stamp))
+        }
+
+        return DegreePlanCatalogSnapshot(
+            terms = terms,
+            localCodes = local.map { it.code },
+            loadIndex = { code ->
+                cached(code) ?: build(code) { built ->
+                    synchronized(degreeIndexLock) {
+                        if (open === _index.value) degreeIndex = built
+                    }
+                    built.index
+                }
+            },
+            loadSearchIndex = { code ->
+                cachedSearch(code) ?: build(code) { built ->
+                    val slim = StampedIndex(built.index.searchOnly(), built.stamp)
+                    val retained = synchronized(degreeIndexLock) {
+                        // Entries are never evicted to make room, so a scan cannot push out its own next term.
+                        if (open === _index.value && (code in searchIndexes || searchIndexes.size < MAX_SEARCH_INDEXES)) {
+                            searchIndexes[code] = slim
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (retained) onSearchIndexRetained?.invoke(slim.index)
+                    slim.index
+                }
+            },
+            // An exact code needs no section, room or search index from another term.
+            lookup = { code, key ->
+                val index = cachedSearch(code)
+                if (index != null) index.course(key) else read(code)?.courses?.firstOrNull { it.key == key }
+            },
+            checkpoint = checkpoint,
+        )
+    }
+
+    /**
+     * The dialog's entry point. One search runs at a time, and a search that an edit cancelled
+     * stops before its next catalog.
+     */
+    internal suspend fun searchForAdding(query: String, semester: DegreePlanTerm): AddCourseSearchState =
+        addSearchLock.withLock {
+            withContext(Dispatchers.IO) { addCourseSearchState(query, semester) { ensureActive() } }
+        }
+
+    /** File reads and index construction run off the main thread. */
+    fun addCourseSearchState(
+        query: String,
+        semester: DegreePlanTerm,
+        checkpoint: () -> Unit = {},
+    ): AddCourseSearchState {
+        val found = degreePlanSnapshot(checkpoint).searchForAdding(SearchQuery(text = query.trim()), semester)
+        val searchIndex = found.reference
+        val code = searchIndex?.term?.code
+        val user = _user.value
+        val savedKeys = if (code == null) emptyList() else user.saved
+            .filter { it.termCode == code }
+            .sortedByDescending { it.savedAt }
+            .map { it.key }
+        val saved = if (searchIndex == null) emptyList() else savedKeys.mapNotNull { searchIndex.course(it) }.take(20)
+        val recent = if (searchIndex == null || code == null) emptyList() else user.recents
+            .filter { it.termCode == code }
+            .sortedByDescending { it.openedAt }
+            .map { it.key }
+            .filter { it !in savedKeys }
+            .mapNotNull { searchIndex.course(it) }
+            .take(12)
+        return AddCourseSearchState(
+            results = found.results,
+            isMerged = found.isMerged,
+            hasCatalogs = searchIndex != null,
+            listedByCode = found.listedByCode,
+            searchIndex = searchIndex,
+            saved = saved,
+            recent = recent,
+        )
     }
 
     fun moveSuggestions(plan: DegreePlan, term: DegreePlanTerm): List<DegreePlanReordering.Suggestion> {
@@ -671,6 +806,12 @@ class AppModel internal constructor(
             if (!plan.admits(course)) plan
             else plan.copy(terms = plan.terms.map { term -> if (term.id == termId) term.copy(courses = term.courses + course) else term })
         }
+    }
+
+    /** Adds a catalog course to a semester, with the catalog's title and default credit choice. */
+    fun addCourseToSemester(planId: String, termId: String, course: Course) {
+        val credits = VariableCredits.defaultChosen(course.creditHours, course.minCredits, course.maxCredits)
+        addPlanned(planId, termId, DegreePlanAnalysis.courseFromDraft(course.key.description, course.title, credits, course))
     }
 
     fun addTerm(planId: String, season: PlanSeason, year: Int) {
@@ -1062,6 +1203,21 @@ private class BannerCourseInfoFetcher(private val banner: BannerProvider) : Cour
             subjects[term] ?: BannerParsers.SubjectLookup(client.fetchSubjects(term)).also { subjects[term] = it }
         }
     }
+}
+
+/** Everything the add-course sheet shows for one query against one semester. */
+data class AddCourseSearchState(
+    val results: List<SearchResult> = emptyList(),
+    /** The semester's own catalog is missing, so searches span local catalogs. */
+    val isMerged: Boolean = false,
+    val listedByCode: Course? = null,
+    val hasCatalogs: Boolean = false,
+    /** The semester's index, or the newest index for merged searches. */
+    val searchIndex: CatalogIndex? = null,
+    val saved: List<Course> = emptyList(),
+    val recent: List<Course> = emptyList(),
+) {
+    val searchTermCode: String? get() = searchIndex?.term?.code
 }
 
 /** Prerequisites learned for courses the open term does not list, plus equivalences from that lookup. */
